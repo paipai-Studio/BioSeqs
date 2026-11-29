@@ -315,52 +315,73 @@ pub fn MmcifDataBlock::to_atoms(self : MmcifDataBlock) -> Array[Atom] {
 
   for row in rows {
     if name_idx >= 0 && x_idx >= 0 && y_idx >= 0 && z_idx >= 0 {
-      let atom_name = if name_idx < row.length() { row[name_idx] } else { "" }
+      let atom_name = if name_idx >= 0 && name_idx < row.length() {
+        row[name_idx]
+      } else {
+        ""
+      }
 
-      let x_val = if x_idx < row.length() { row[x_idx] } else { "0" }
+      let x_val = if x_idx >= 0 && x_idx < row.length() {
+        row[x_idx]
+      } else {
+        "0"
+      }
       let x = match parse_double(x_val) {
         Some(v) => v
         None => 0.0
       }
 
-      let y_val = if y_idx < row.length() { row[y_idx] } else { "0" }
+      let y_val = if y_idx >= 0 && y_idx < row.length() {
+        row[y_idx]
+      } else {
+        "0"
+      }
       let y = match parse_double(y_val) {
         Some(v) => v
         None => 0.0
       }
 
-      let z_val = if z_idx < row.length() { row[z_idx] } else { "0" }
+      let z_val = if z_idx >= 0 && z_idx < row.length() {
+        row[z_idx]
+      } else {
+        "0"
+      }
       let z = match parse_double(z_val) {
         Some(v) => v
         None => 0.0
       }
 
-      let resname = if resname_idx < row.length() {
+      let resname = if resname_idx >= 0 && resname_idx < row.length() {
         row[resname_idx]
       } else {
         "UNK"
       }
 
-      let chainid = if chainid_idx < row.length() &&
+      let chainid = if chainid_idx >= 0 &&
+        chainid_idx < row.length() &&
         row[chainid_idx].length() > 0 {
         row[chainid_idx].unsafe_get(0).unsafe_to_char()
       } else {
         ' '
       }
 
-      let resseq = if resseq_idx < row.length() {
+      let resseq = if resseq_idx >= 0 && resseq_idx < row.length() {
         parse_int(row[resseq_idx])
       } else {
         1
       }
 
-      let occ_val = if occ_idx < row.length() { row[occ_idx] } else { "1" }
+      let occ_val = if occ_idx >= 0 && occ_idx < row.length() {
+        row[occ_idx]
+      } else {
+        "1"
+      }
       let occupancy = match parse_double(occ_val) {
         Some(v) => v
         None => 1.0
       }
 
-      let bfactor_val = if bfactor_idx < row.length() {
+      let bfactor_val = if bfactor_idx >= 0 && bfactor_idx < row.length() {
         row[bfactor_idx]
       } else {
         "0"
@@ -370,7 +391,7 @@ pub fn MmcifDataBlock::to_atoms(self : MmcifDataBlock) -> Array[Atom] {
         None => 0.0
       }
 
-      let element = if element_idx < row.length() {
+      let element = if element_idx >= 0 && element_idx < row.length() {
         row[element_idx]
       } else {
         ""

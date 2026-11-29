@@ -264,8 +264,14 @@ pub fn CIFFile::get_block(self : CIFFile) -> MmcifDataBlock {
 
 ///|
 pub fn CIFFile::get_structure(self : CIFFile, model~ : Int32 = 0) -> AtomArray {
-  ignore(model)
-  AtomArray::from_mmcif(self.text)
+  let models = AtomArray::from_mmcif_models(self.text)
+  let array = if model >= 0 && model < models.length() {
+    models[model]
+  } else {
+    AtomArray::from_mmcif(self.text)
+  }
+  array.set_box(self.get_unit_cell())
+  array
 }
 
 ///|

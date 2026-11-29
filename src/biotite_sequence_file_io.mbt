@@ -332,6 +332,52 @@ pub fn GenBankFile::records(self : GenBankFile) -> Array[SeqRecord] {
 }
 
 ///|
+pub struct GenBankRecord {
+  id : String
+  name : String
+  description : String
+  sequence : String
+}
+
+///|
+pub fn GenBankRecord::id(self : GenBankRecord) -> String {
+  self.id
+}
+
+///|
+pub fn GenBankRecord::name(self : GenBankRecord) -> String {
+  self.name
+}
+
+///|
+pub fn GenBankRecord::description(self : GenBankRecord) -> String {
+  self.description
+}
+
+///|
+pub fn GenBankRecord::sequence(self : GenBankRecord) -> String {
+  self.sequence
+}
+
+///|
+pub fn GenBankFile::get_record(
+  self : GenBankFile,
+  header~ : String = "",
+) -> GenBankRecord? {
+  let index = biotite_genbank_index(self, header)
+  if index < 0 || index >= self.records.length() {
+    return None
+  }
+  let record = self.records[index]
+  Some({
+    id: record.id,
+    name: record.name,
+    description: record.description,
+    sequence: record.seq.to_string(),
+  })
+}
+
+///|
 fn biotite_genbank_index(file : GenBankFile, header : String) -> Int32 {
   if header.length() == 0 {
     return 0
@@ -484,6 +530,103 @@ fn biotite_genbank_replace_origin(text : String, sequence : String) -> String {
     }
   }
   sb.to_string()
+}
+
+///|
+fn biotite_genbank_location(feature : Biotite3Feature) -> String {
+  let start = if feature.loc.first < 0 { 0 } else { feature.loc.first + 1 }
+  let stop = if feature.loc.last < feature.loc.first {
+    start
+  } else {
+    feature.loc.last + 1
+  }
+  let location = if start == stop {
+    start.to_string()
+  } else {
+    start.to_string() + ".." + stop.to_string()
+  }
+  if feature.loc.strand < 0 {
+    "complement(" + location + ")"
+  } else {
+    location
+  }
+}
+
+///|
+fn biotite_genbank_features_text(annotation : Biotite3Annotation) -> String {
+  let sb = StringBuilder()
+  sb.write_string("FEATURES             Location/Qualifiers\n")
+  for feature in annotation.features {
+    sb.write_string("     ")
+    sb.write_string(pad_right(feature.key, 16, ' '))
+    sb.write_string(biotite_genbank_location(feature))
+    sb.write_char('\n')
+    for qualifier in feature.quals {
+      let (key, value) = qualifier
+      if key != "seqid" && key != "location" {
+        sb.write_string("                     /")
+        sb.write_string(key)
+        if value.length() > 0 {
+          sb.write_string("=\"")
+          sb.write_string(value)
+          sb.write_string("\"")
+        }
+        sb.write_char('\n')
+      }
+    }
+  }
+  sb.to_string()
+}
+
+///|
+fn biotite_genbank_replace_features(
+  text : String,
+  annotation : Biotite3Annotation,
+) -> String {
+  let lines = text.split("\n").to_array()
+  let mut features = -1
+  let mut origin = lines.length()
+  for i = 0; i < lines.length(); i = i + 1 {
+    if lines[i].has_prefix("FEATURES") {
+      features = i
+    } else if features >= 0 && lines[i].has_prefix("ORIGIN") {
+      origin = i
+      break
+    }
+  }
+  let sb = StringBuilder()
+  if features < 0 {
+    let mut inserted = false
+    for i = 0; i < lines.length(); i = i + 1 {
+      if !inserted && lines[i].has_prefix("ORIGIN") {
+        sb.write_string(biotite_genbank_features_text(annotation))
+        inserted = true
+      }
+      sb.write_string(lines[i].to_owned())
+      sb.write_char('\n')
+    }
+    return sb.to_string()
+  }
+  for i = 0; i < features; i = i + 1 {
+    sb.write_string(lines[i].to_owned())
+    sb.write_char('\n')
+  }
+  sb.write_string(biotite_genbank_features_text(annotation))
+  for i = origin; i < lines.length(); i = i + 1 {
+    if lines[i].length() > 0 {
+      sb.write_string(lines[i].to_owned())
+      sb.write_char('\n')
+    }
+  }
+  sb.to_string()
+}
+
+///|
+pub fn GenBankFile::set_annotation(
+  self : GenBankFile,
+  annotation : Biotite3Annotation,
+) -> Unit {
+  self.text = biotite_genbank_replace_features(self.text, annotation)
 }
 
 ///|
