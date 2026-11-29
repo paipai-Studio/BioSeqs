@@ -8,6 +8,15 @@
 ///|
 /// Unified atom array — stores atom data in parallel arrays for
 /// efficient filtering, indexing, and batch operations.
+pub enum AtomAnnotationValue {
+  AnnotationBool(Bool)
+  AnnotationInt(Int32)
+  AnnotationFloat(Double)
+  AnnotationString(String)
+  AnnotationChar(Char)
+}
+
+///|
 pub struct AtomArray {
   coords : Array[Vector3]
   names : Array[String]
@@ -18,6 +27,9 @@ pub struct AtomArray {
   b_factors : Array[Double]
   occupancies : Array[Double]
   altlocs : Array[Char]
+  annotations : Map[String, Array[AtomAnnotationValue]]
+  mut bonds : BondList
+  mut box : BiotiteBox?
 }
 
 ///|
@@ -33,6 +45,9 @@ pub fn AtomArray::new() -> AtomArray {
     b_factors: [],
     occupancies: [],
     altlocs: [],
+    annotations: Map([], capacity=0),
+    bonds: BondList::new(n_atoms=0),
+    box: None,
   }
 }
 
@@ -48,6 +63,8 @@ pub fn AtomArray::from_atoms(atoms : Array[Atom]) -> AtomArray {
   let b_factors : Array[Double] = []
   let occupancies : Array[Double] = []
   let altlocs : Array[Char] = []
+  let ins_codes : Array[AtomAnnotationValue] = Array(capacity=atoms.length())
+  let charges : Array[AtomAnnotationValue] = Array(capacity=atoms.length())
   for a in atoms {
     coords.push(a.get_coord())
     names.push(a.name)
@@ -58,7 +75,12 @@ pub fn AtomArray::from_atoms(atoms : Array[Atom]) -> AtomArray {
     b_factors.push(a.bfactor)
     occupancies.push(a.occupancy)
     altlocs.push(a.altloc)
+    ins_codes.push(AnnotationChar(a.icode))
+    charges.push(AnnotationInt(a.charge))
   }
+  let annotations : Map[String, Array[AtomAnnotationValue]] = Map([])
+  annotations["ins_code"] = ins_codes
+  annotations["charge"] = charges
   AtomArray::{
     coords,
     names,
@@ -69,7 +91,82 @@ pub fn AtomArray::from_atoms(atoms : Array[Atom]) -> AtomArray {
     b_factors,
     occupancies,
     altlocs,
+    annotations,
+    bonds: BondList::new(n_atoms=coords.length()),
+    box: None,
   }
+}
+
+///|
+fn aa_filter_annotations(
+  annotations : Map[String, Array[AtomAnnotationValue]],
+  indices : Array[Int32],
+) -> Map[String, Array[AtomAnnotationValue]] {
+  let result : Map[String, Array[AtomAnnotationValue]] = Map([])
+  for category, values in annotations {
+    let filtered : Array[AtomAnnotationValue] = Array(capacity=indices.length())
+    for idx in indices {
+      if idx >= 0 && idx < values.length() {
+        filtered.push(values[idx])
+      }
+    }
+    result[category] = filtered
+  }
+  result
+}
+
+///|
+fn aa_remap_bonds(bonds : BondList, indices : Array[Int32]) -> BondList {
+  let mapping : Array[Int32] = Array::make(bonds.n_atoms, -1)
+  for new_idx = 0; new_idx < indices.length(); new_idx = new_idx + 1 {
+    let old_idx = indices[new_idx]
+    if old_idx >= 0 && old_idx < mapping.length() {
+      mapping[old_idx] = new_idx
+    }
+  }
+  let mut result = BondList::new(n_atoms=indices.length())
+  for bond in bonds.get_bonds() {
+    let new1 = if bond.atom1 < mapping.length() {
+      mapping[bond.atom1]
+    } else {
+      -1
+    }
+    let new2 = if bond.atom2 < mapping.length() {
+      mapping[bond.atom2]
+    } else {
+      -1
+    }
+    if new1 >= 0 && new2 >= 0 {
+      result = result.add(new1, new2, bond_type=bond.bond_type)
+    }
+  }
+  result
+}
+
+///|
+fn aa_concat_annotations(
+  first : Map[String, Array[AtomAnnotationValue]],
+  second : Map[String, Array[AtomAnnotationValue]],
+) -> Map[String, Array[AtomAnnotationValue]] {
+  let result : Map[String, Array[AtomAnnotationValue]] = Map([])
+  for category, values in first {
+    match second.get(category) {
+      Some(other_values) => {
+        let merged : Array[AtomAnnotationValue] = Array(
+          capacity=values.length() + other_values.length(),
+        )
+        for value in values {
+          merged.push(value)
+        }
+        for value in other_values {
+          merged.push(value)
+        }
+        result[category] = merged
+      }
+      None => ()
+    }
+  }
+  result
 }
 
 ///|
@@ -116,6 +213,7 @@ pub fn AtomArray::filter(self : AtomArray, mask : Array[Bool]) -> AtomArray {
   let b_factors : Array[Double] = []
   let occupancies : Array[Double] = []
   let altlocs : Array[Char] = []
+  let indices : Array[Int32] = []
   for i in 0..<self.len() {
     if i < mask.length() && mask[i] {
       coords.push(self.coords[i])
@@ -127,6 +225,7 @@ pub fn AtomArray::filter(self : AtomArray, mask : Array[Bool]) -> AtomArray {
       b_factors.push(self.b_factors[i])
       occupancies.push(self.occupancies[i])
       altlocs.push(self.altlocs[i])
+      indices.push(i)
     }
   }
   AtomArray::{
@@ -139,6 +238,9 @@ pub fn AtomArray::filter(self : AtomArray, mask : Array[Bool]) -> AtomArray {
     b_factors,
     occupancies,
     altlocs,
+    annotations: aa_filter_annotations(self.annotations, indices),
+    bonds: aa_remap_bonds(self.bonds, indices),
+    box: self.box,
   }
 }
 
@@ -195,6 +297,14 @@ pub fn AtomArray::concatenate(self : AtomArray, other : AtomArray) -> AtomArray 
   let b_factors = aa_concat_dbl(self.b_factors, other.b_factors)
   let occupancies = aa_concat_dbl(self.occupancies, other.occupancies)
   let altlocs = aa_concat_char(self.altlocs, other.altlocs)
+  let mut bonds = self.bonds
+  for bond in other.bonds.get_bonds() {
+    bonds = bonds.add(
+      bond.atom1 + self.len(),
+      bond.atom2 + self.len(),
+      bond_type=bond.bond_type,
+    )
+  }
   AtomArray::{
     coords,
     names,
@@ -205,6 +315,9 @@ pub fn AtomArray::concatenate(self : AtomArray, other : AtomArray) -> AtomArray 
     b_factors,
     occupancies,
     altlocs,
+    annotations: aa_concat_annotations(self.annotations, other.annotations),
+    bonds,
+    box: None,
   }
 }
 
@@ -876,6 +989,9 @@ pub struct AtomArrayStack {
   b_factors : Array[Double]
   occupancies : Array[Double]
   altlocs : Array[Char]
+  annotations : Map[String, Array[AtomAnnotationValue]]
+  mut bonds : BondList
+  mut box : BiotiteBox?
 }
 
 ///|
@@ -895,6 +1011,9 @@ pub fn AtomArrayStack::from_atom_array(arr : AtomArray) -> AtomArrayStack {
     b_factors: arr.b_factors,
     occupancies: arr.occupancies,
     altlocs: arr.altlocs,
+    annotations: arr.annotations,
+    bonds: arr.bonds,
+    box: arr.box,
   }
 }
 
@@ -910,6 +1029,9 @@ pub fn AtomArrayStack::new(
   b_factors : Array[Double],
   occupancies : Array[Double],
   altlocs : Array[Char],
+  annotations~ : Map[String, Array[AtomAnnotationValue]] = Map([]),
+  bonds~ : BondList? = None,
+  box~ : BiotiteBox? = None,
 ) -> AtomArrayStack {
   AtomArrayStack::{
     coords_stack,
@@ -921,6 +1043,12 @@ pub fn AtomArrayStack::new(
     b_factors,
     occupancies,
     altlocs,
+    annotations,
+    bonds: match bonds {
+      Some(value) => value
+      None => BondList::new(n_atoms=names.length())
+    },
+    box,
   }
 }
 
@@ -953,6 +1081,9 @@ pub fn AtomArrayStack::get_model(
     b_factors: self.b_factors,
     occupancies: self.occupancies,
     altlocs: self.altlocs,
+    annotations: self.annotations,
+    bonds: self.bonds,
+    box: self.box,
   }
 }
 
@@ -977,6 +1108,9 @@ pub fn AtomArrayStack::append_model(
     b_factors: self.b_factors,
     occupancies: self.occupancies,
     altlocs: self.altlocs,
+    annotations: self.annotations,
+    bonds: self.bonds,
+    box: self.box,
   }
 }
 
@@ -1003,6 +1137,9 @@ pub fn AtomArrayStack::concatenate_models(
     b_factors: first.b_factors,
     occupancies: first.occupancies,
     altlocs: first.altlocs,
+    annotations: first.annotations,
+    bonds: first.bonds,
+    box: first.box,
   }
 }
 
@@ -1200,6 +1337,9 @@ pub fn AtomArray::orient_principal_components(self : AtomArray) -> AtomArray {
     b_factors: self.b_factors,
     occupancies: self.occupancies,
     altlocs: self.altlocs,
+    annotations: self.annotations,
+    bonds: self.bonds,
+    box: self.box,
   }
 }
 
@@ -1321,6 +1461,9 @@ pub fn AtomArray::center(self : AtomArray) -> AtomArray {
     b_factors: self.b_factors,
     occupancies: self.occupancies,
     altlocs: self.altlocs,
+    annotations: self.annotations,
+    bonds: self.bonds,
+    box: self.box,
   }
 }
 

@@ -17,6 +17,31 @@ pub enum BondType {
 }
 
 ///|
+pub fn bond_type_single() -> BondType {
+  BondType::Single
+}
+
+///|
+pub fn bond_type_double() -> BondType {
+  BondType::Double
+}
+
+///|
+pub fn bond_type_triple() -> BondType {
+  BondType::Triple
+}
+
+///|
+pub fn bond_type_aromatic() -> BondType {
+  BondType::Aromatic
+}
+
+///|
+pub fn bond_type_any() -> BondType {
+  BondType::Any
+}
+
+///|
 /// Get bond type as a string.
 pub fn BondType::to_string(self : BondType) -> String {
   match self {

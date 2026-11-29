@@ -120,6 +120,9 @@ pub fn AtomArray::infer_elements(self : AtomArray) -> AtomArray {
     b_factors: self.b_factors,
     occupancies: self.occupancies,
     altlocs: self.altlocs,
+    annotations: self.annotations,
+    bonds: self.bonds,
+    box: self.box,
   }
 }
 
@@ -220,6 +223,9 @@ pub fn AtomArray::create_continuous_res_ids(self : AtomArray) -> AtomArray {
     b_factors: self.b_factors,
     occupancies: self.occupancies,
     altlocs: self.altlocs,
+    annotations: self.annotations,
+    bonds: self.bonds,
+    box: self.box,
   }
 }
 

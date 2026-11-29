@@ -28,6 +28,7 @@ fn biotite_geometry_slice(
   let b_factors : Array[Double] = Array(capacity=e - s)
   let occupancies : Array[Double] = Array(capacity=e - s)
   let altlocs : Array[Char] = Array(capacity=e - s)
+  let indices : Array[Int32] = Array(capacity=e - s)
   for i in s..<e {
     coords.push(arr.coords[i])
     names.push(arr.names[i])
@@ -38,6 +39,7 @@ fn biotite_geometry_slice(
     b_factors.push(arr.b_factors[i])
     occupancies.push(arr.occupancies[i])
     altlocs.push(arr.altlocs[i])
+    indices.push(i)
   }
   AtomArray::{
     coords,
@@ -49,6 +51,9 @@ fn biotite_geometry_slice(
     b_factors,
     occupancies,
     altlocs,
+    annotations: aa_filter_annotations(arr.annotations, indices),
+    bonds: aa_remap_bonds(arr.bonds, indices),
+    box: arr.box,
   }
 }
 
@@ -64,6 +69,7 @@ fn biotite_geometry_take(arr : AtomArray, indices : Array[Int32]) -> AtomArray {
   let b_factors : Array[Double] = Array(capacity=indices.length())
   let occupancies : Array[Double] = Array(capacity=indices.length())
   let altlocs : Array[Char] = Array(capacity=indices.length())
+  let kept_indices : Array[Int32] = Array(capacity=indices.length())
   let n = arr.len()
   for idx in indices {
     if idx < 0 || idx >= n {
@@ -78,6 +84,7 @@ fn biotite_geometry_take(arr : AtomArray, indices : Array[Int32]) -> AtomArray {
     b_factors.push(arr.b_factors[idx])
     occupancies.push(arr.occupancies[idx])
     altlocs.push(arr.altlocs[idx])
+    kept_indices.push(idx)
   }
   AtomArray::{
     coords,
@@ -89,6 +96,9 @@ fn biotite_geometry_take(arr : AtomArray, indices : Array[Int32]) -> AtomArray {
     b_factors,
     occupancies,
     altlocs,
+    annotations: aa_filter_annotations(arr.annotations, kept_indices),
+    bonds: aa_remap_bonds(arr.bonds, kept_indices),
+    box: arr.box,
   }
 }
 
@@ -131,6 +141,9 @@ pub fn AtomArray::translate(
     b_factors: self.b_factors,
     occupancies: self.occupancies,
     altlocs: self.altlocs,
+    annotations: self.annotations,
+    bonds: self.bonds,
+    box: self.box,
   }
 }
 
@@ -154,6 +167,9 @@ pub fn AtomArray::rotate(
     b_factors: self.b_factors,
     occupancies: self.occupancies,
     altlocs: self.altlocs,
+    annotations: self.annotations,
+    bonds: self.bonds,
+    box: self.box,
   }
 }
 
@@ -178,6 +194,9 @@ pub fn AtomArray::rotate_centered(
     b_factors: self.b_factors,
     occupancies: self.occupancies,
     altlocs: self.altlocs,
+    annotations: self.annotations,
+    bonds: self.bonds,
+    box: self.box,
   }
 }
 
@@ -204,6 +223,9 @@ pub fn AtomArray::rotate_about_axis(
     b_factors: self.b_factors,
     occupancies: self.occupancies,
     altlocs: self.altlocs,
+    annotations: self.annotations,
+    bonds: self.bonds,
+    box: self.box,
   }
 }
 

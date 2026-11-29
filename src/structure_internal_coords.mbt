@@ -402,6 +402,9 @@ pub fn BackboneAngleChain::build_backbone(
       b_factors,
       occupancies,
       altlocs,
+      annotations: Map([]),
+      bonds: BondList::new(n_atoms=coords.length()),
+      box: None,
     }
   }
 
@@ -509,6 +512,9 @@ pub fn BackboneAngleChain::build_backbone(
     b_factors,
     occupancies,
     altlocs,
+    annotations: Map([]),
+    bonds: BondList::new(n_atoms=coords.length()),
+    box: None,
   }
 }
 
@@ -1358,6 +1364,9 @@ fn pool_to_atomarray(
     b_factors,
     occupancies,
     altlocs,
+    annotations: Map([]),
+    bonds: BondList::new(n_atoms=coords.length()),
+    box: None,
   }
 }
 

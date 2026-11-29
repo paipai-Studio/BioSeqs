@@ -58,6 +58,21 @@ pub fn biotite_detect_structure_format(content : String) -> String {
   if biotite_structure_is_digits(second) && third.length() >= 40 {
     return "gro"
   }
+  if first.has_prefix("ATOM") || first.has_prefix("HETATM") {
+    let tokens : Array[String] = Array(capacity=0)
+    for part in first.split(" ") {
+      let token = part.trim()
+      if token.length() > 0 {
+        tokens.push(token.to_owned())
+      }
+    }
+    if tokens.length() >= 10 {
+      let last = tokens[tokens.length() - 1]
+      if parse_double(last).is_some() {
+        return "pqr"
+      }
+    }
+  }
   if first.has_prefix("ATOM") ||
     first.has_prefix("HETATM") ||
     first.has_prefix("HEADER") ||
@@ -77,6 +92,24 @@ pub fn load_structure_auto(
 ) -> AtomArray raise StructureIOError {
   let format = biotite_detect_structure_format(content)
   load_structure(content, format~)
+}
+
+///|
+pub fn biotite_detect_binary_structure_format(data : Array[Int32]) -> String {
+  if data.length() >= 2 && data[0] == 0x1F && data[1] == 0x8B {
+    return "gzip"
+  }
+  let valid = try {
+    ignore(binary_cif_parse(data))
+    true
+  } catch {
+    _ => false
+  }
+  if valid {
+    "bcif"
+  } else {
+    "unknown"
+  }
 }
 
 ///|
@@ -165,7 +198,16 @@ pub fn PDBFile::get_structure(
   if model < 0 || model >= structure.get_num_models() {
     raise StructureIOError("model index out of range")
   }
-  AtomArray::from_structure(structure, model_index=model)
+  let array = AtomArray::from_structure(structure, model_index=model)
+  array.set_box(pdb_get_unit_cell(self.text))
+  array
+}
+
+///|
+pub fn PDBFile::get_structure_stack(
+  self : PDBFile,
+) -> AtomArrayStack raise StructureIOError {
+  load_structure_stack(self.text, format="pdb")
 }
 
 ///|
@@ -233,8 +275,8 @@ pub fn CIFFile::set_structure(self : CIFFile, array : AtomArray) -> Unit {
 
 ///|
 pub struct BinaryCIFFile {
-  data : Array[Int32]
-  file : BinaryCifFile
+  mut data : Array[Int32]
+  mut file : BinaryCifFile
 }
 
 ///|
@@ -265,6 +307,130 @@ pub fn BinaryCIFFile::to_bytes(self : BinaryCIFFile) -> Array[Int32] {
 ///|
 pub fn BinaryCIFFile::num_blocks(self : BinaryCIFFile) -> Int32 {
   self.file.data_blocks.length()
+}
+
+///|
+fn biotite_bcif_column(
+  name : String,
+  data : BinaryCifColumnData,
+) -> BinaryCifColumn {
+  let n = match data {
+    BinaryCifIntegers(values) => values.length()
+    BinaryCifFloats(values) => values.length()
+    BinaryCifStrings(values) => values.length()
+  }
+  BinaryCifColumn::{ name, data, mask: Array::make(n, 0), }
+}
+
+///|
+pub fn BinaryCIFFile::set_structure(
+  self : BinaryCIFFile,
+  array : AtomArray,
+) -> Unit {
+  let n = array.len()
+  let atom_ids = array.get_annotation_int("atom_id")
+  let ins_codes = array.get_annotation_char("ins_code")
+  let hetero = array.get_annotation_bool("hetero")
+  let group_pdb : Array[String] = Array(capacity=n)
+  let ids : Array[Int32] = Array(capacity=n)
+  let types : Array[String] = Array(capacity=n)
+  let atom_names : Array[String] = Array(capacity=n)
+  let comp_names : Array[String] = Array(capacity=n)
+  let asym_ids : Array[String] = Array(capacity=n)
+  let seq_ids : Array[Int32] = Array(capacity=n)
+  let xs : Array[Double] = Array(capacity=n)
+  let ys : Array[Double] = Array(capacity=n)
+  let zs : Array[Double] = Array(capacity=n)
+  let occupancies : Array[Double] = Array(capacity=n)
+  let b_factors : Array[Double] = Array(capacity=n)
+  let alt_ids : Array[String] = Array(capacity=n)
+  let ins_code_values : Array[String] = Array(capacity=n)
+  let model_numbers : Array[Int32] = Array(capacity=n)
+  for i = 0; i < n; i = i + 1 {
+    group_pdb.push(
+      match hetero {
+        Some(values) =>
+          if i < values.length() && values[i] {
+            "HETATM"
+          } else {
+            "ATOM"
+          }
+        None => "ATOM"
+      },
+    )
+    ids.push(
+      match atom_ids {
+        Some(values) => if i < values.length() { values[i] } else { i + 1 }
+        None => i + 1
+      },
+    )
+    types.push(array.elements[i])
+    atom_names.push(array.names[i])
+    comp_names.push(array.res_names[i])
+    asym_ids.push(array.chain_ids[i].to_string())
+    seq_ids.push(array.res_ids[i])
+    xs.push(array.coords[i].x)
+    ys.push(array.coords[i].y)
+    zs.push(array.coords[i].z)
+    occupancies.push(array.occupancies[i])
+    b_factors.push(array.b_factors[i])
+    alt_ids.push(
+      if array.altlocs[i] == ' ' {
+        ""
+      } else {
+        array.altlocs[i].to_string()
+      },
+    )
+    ins_code_values.push(
+      match ins_codes {
+        Some(values) =>
+          if i < values.length() && values[i] != ' ' {
+            values[i].to_string()
+          } else {
+            ""
+          }
+        None => ""
+      },
+    )
+    model_numbers.push(1)
+  }
+  let category = BinaryCifCategory::{
+    name: "_atom_site",
+    row_count: n,
+    columns: [
+      biotite_bcif_column("group_PDB", BinaryCifStrings(group_pdb)),
+      biotite_bcif_column("id", BinaryCifIntegers(ids)),
+      biotite_bcif_column("type_symbol", BinaryCifStrings(types)),
+      biotite_bcif_column("label_atom_id", BinaryCifStrings(atom_names)),
+      biotite_bcif_column("label_comp_id", BinaryCifStrings(comp_names)),
+      biotite_bcif_column("label_asym_id", BinaryCifStrings(asym_ids)),
+      biotite_bcif_column("auth_seq_id", BinaryCifIntegers(seq_ids)),
+      biotite_bcif_column("Cartn_x", BinaryCifFloats(xs)),
+      biotite_bcif_column("Cartn_y", BinaryCifFloats(ys)),
+      biotite_bcif_column("Cartn_z", BinaryCifFloats(zs)),
+      biotite_bcif_column("occupancy", BinaryCifFloats(occupancies)),
+      biotite_bcif_column("B_iso_or_equiv", BinaryCifFloats(b_factors)),
+      biotite_bcif_column("label_alt_id", BinaryCifStrings(alt_ids)),
+      biotite_bcif_column(
+        "pdbx_PDB_ins_code",
+        BinaryCifStrings(ins_code_values),
+      ),
+      biotite_bcif_column(
+        "pdbx_PDB_model_num",
+        BinaryCifIntegers(model_numbers),
+      ),
+    ],
+  }
+  let block = BinaryCifDataBlock::{
+    header: "structure",
+    categories: [category],
+  }
+  self.file = BinaryCifFile::{
+    version: "0.3.0",
+    encoder: "BioSeqs",
+    data_blocks: [block],
+  }
+  self.data = binary_cif_write(self.file)
 }
 
 ///|
@@ -378,7 +544,7 @@ pub fn MOLFile::get_molecule(self : MOLFile) -> SdfMolecule {
 
 ///|
 pub fn MOLFile::get_structure(self : MOLFile) -> AtomArray {
-  AtomArray::from_chain(sdf_to_chain(self.molecule))
+  AtomArray::from_sdf_molecule(self.molecule)
 }
 
 ///|
@@ -387,11 +553,10 @@ pub fn MOLFile::set_structure(
   array : AtomArray,
   name~ : String = "MOL",
 ) -> Unit raise StructureIOError {
-  let chains = array.to_chains()
-  if chains.length() == 0 {
+  if array.len() == 0 {
     raise StructureIOError("cannot write an empty structure as MOL")
   }
-  self.molecule = chain_to_sdf(chains[0], name)
+  self.molecule = array.to_sdf_molecule(name)
 }
 
 ///|
@@ -432,7 +597,7 @@ pub fn SDFile::get_structure(
   if index < 0 || index >= self.molecules.length() {
     raise StructureIOError("SDF record index out of range")
   }
-  AtomArray::from_chain(sdf_to_chain(self.molecules[index]))
+  AtomArray::from_sdf_molecule(self.molecules[index])
 }
 
 ///|
@@ -441,12 +606,11 @@ pub fn SDFile::set_structure(
   array : AtomArray,
   name~ : String = "MOL",
 ) -> Unit raise StructureIOError {
-  let chains = array.to_chains()
-  if chains.length() == 0 {
+  if array.len() == 0 {
     raise StructureIOError("cannot write an empty structure as SDF")
   }
   self.molecules.clear()
-  self.molecules.push(chain_to_sdf(chains[0], name))
+  self.molecules.push(array.to_sdf_molecule(name))
 }
 
 ///|
@@ -476,9 +640,23 @@ pub fn PDBQTFile::get_structure(self : PDBQTFile) -> AtomArray {
 ///|
 fn biotite_pdbqt_write(array : AtomArray) -> String {
   let sb = StringBuilder()
+  let charges = array.get_annotation_float("charge")
+  let types = array.get_annotation_str("atom_type")
   for i = 0; i < array.len(); i = i + 1 {
     let coord = array.get_coord(i)
-    let atom_type = pdbqt_atom_type(array.elements[i], false)
+    let atom_type = match types {
+      Some(values) =>
+        if i < values.length() && values[i].length() > 0 {
+          values[i]
+        } else {
+          pdbqt_atom_type(array.elements[i], false)
+        }
+      None => pdbqt_atom_type(array.elements[i], false)
+    }
+    let charge = match charges {
+      Some(values) => if i < values.length() { values[i] } else { 0.0 }
+      None => 0.0
+    }
     sb.write_string("ATOM  ")
     sb.write_string(pad_left((i + 1).to_string(), 5, ' '))
     sb.write_char(' ')
@@ -495,7 +673,7 @@ fn biotite_pdbqt_write(array : AtomArray) -> String {
     sb.write_string(format_float(array.occupancies[i], 6, 2))
     sb.write_string(format_float(array.b_factors[i], 6, 2))
     sb.write_string("    ")
-    sb.write_string(format_float(0.0, 6, 3))
+    sb.write_string(format_float(charge, 6, 3))
     sb.write_char(' ')
     sb.write_string(atom_type)
     sb.write_char('\n')
@@ -538,8 +716,18 @@ pub fn PQRFile::get_structure(
 ///|
 pub fn PQRFile::set_structure(self : PQRFile, array : AtomArray) -> Unit {
   let atoms : Array[PqrAtom] = Array(capacity=array.len())
+  let charges = array.get_annotation_float("charge")
+  let radii = array.get_annotation_float("radius")
   for i = 0; i < array.len(); i = i + 1 {
     let coord = array.get_coord(i)
+    let charge = match charges {
+      Some(values) => if i < values.length() { values[i] } else { 0.0 }
+      None => 0.0
+    }
+    let radius = match radii {
+      Some(values) => if i < values.length() { values[i] } else { 1.5 }
+      None => 1.5
+    }
     atoms.push(PqrAtom::{
       serial: i + 1,
       name: array.names[i],
@@ -549,8 +737,8 @@ pub fn PQRFile::set_structure(self : PQRFile, array : AtomArray) -> Unit {
       x: coord.x,
       y: coord.y,
       z: coord.z,
-      charge: 0.0,
-      radius: 1.5,
+      charge,
+      radius,
     })
   }
   self.text = pqr_write(PqrStructure::new(atoms))

@@ -105,11 +105,15 @@ fn biotite_io_element_from_pdbqt_type(atom_type : String) -> String {
 pub fn AtomArray::from_pdbqt_text(content : String) -> AtomArray {
   let records = pdbqt_parse(content)
   let atoms : Array[Atom] = Array(capacity=records.length())
+  let charges : Array[Double] = Array(capacity=records.length())
+  let atom_types : Array[String] = Array(capacity=records.length())
   for r in records {
     let chainid = match r.chain.get_char(0) {
       Some(c) => c
       None => 'A'
     }
+    charges.push(r.partial_charge)
+    atom_types.push(r.atom_type)
     atoms.push(
       Atom::new(
         name=r.atom_name,
@@ -121,7 +125,10 @@ pub fn AtomArray::from_pdbqt_text(content : String) -> AtomArray {
       ),
     )
   }
-  AtomArray::from_atoms(atoms)
+  let array = AtomArray::from_atoms(atoms)
+  array.set_annotation_float("charge", charges)
+  array.set_annotation_str("atom_type", atom_types)
+  array
 }
 
 ///|
@@ -153,11 +160,15 @@ pub fn AtomArray::from_pqr_text(
     PqrError(msg) => raise StructureIOError(msg)
   }
   let atoms : Array[Atom] = Array(capacity=structure.atoms.length())
+  let charges : Array[Double] = Array(capacity=structure.atoms.length())
+  let radii : Array[Double] = Array(capacity=structure.atoms.length())
   for a in structure.atoms {
     let chainid = match a.chain.get_char(0) {
       Some(c) => c
       None => 'A'
     }
+    charges.push(a.charge)
+    radii.push(a.radius)
     atoms.push(
       Atom::new(
         name=a.name,
@@ -169,7 +180,10 @@ pub fn AtomArray::from_pqr_text(
       ),
     )
   }
-  AtomArray::from_atoms(atoms)
+  let array = AtomArray::from_atoms(atoms)
+  array.set_annotation_float("charge", charges)
+  array.set_annotation_float("radius", radii)
+  array
 }
 
 ///|

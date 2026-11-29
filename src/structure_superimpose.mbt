@@ -60,6 +60,9 @@ pub fn AtomArray::superimpose_to(
       b_factors: self.b_factors,
       occupancies: self.occupancies,
       altlocs: self.altlocs,
+      annotations: self.annotations,
+      bonds: self.bonds,
+      box: self.box,
     },
     rmsd_val,
   )
