@@ -48,6 +48,35 @@ pub fn MmcifDataBlock::set_category(
 }
 
 ///|
+/// Commit a completed loop_ block into its category table.
+fn mmcif_commit_loop(
+  block : MmcifDataBlock,
+  headers : Array[String],
+  rows : Array[Array[String]],
+) -> Unit {
+  if headers.length() == 0 || rows.length() == 0 {
+    return
+  }
+  let h = headers[0]
+  let mut dot_idx = -1
+  let mut j = 0
+  while j < h.length() {
+    if h.unsafe_get(j).unsafe_to_char() == '.' {
+      dot_idx = j
+      break
+    }
+    j = j + 1
+  }
+  let cat_name = if dot_idx >= 0 { substring(h, 0, dot_idx) } else { "unknown" }
+  let result : Array[Array[String]] = Array(capacity=rows.length() + 1)
+  result.push(headers)
+  for row in rows {
+    result.push(row)
+  }
+  block.categories[cat_name] = result
+}
+
+///|
 /// Parse mmCIF content into a data block.
 pub fn parse_mmcif(content : String) -> MmcifDataBlock {
   let lines = split_by_char(content, '\n'.to_int())
@@ -60,12 +89,25 @@ pub fn parse_mmcif(content : String) -> MmcifDataBlock {
   let mut i = 0
   while i < lines.length() {
     let line = trim(lines[i])
-    if line.length() == 0 || line.unsafe_get(0).unsafe_to_char() == '#' {
+    if line.length() == 0 {
+      i = i + 1
+      continue
+    }
+    if line.unsafe_get(0).unsafe_to_char() == '#' {
+      if in_loop {
+        mmcif_commit_loop(block, headers, current_data)
+        in_loop = false
+        headers = Array(capacity=0)
+        current_data = Array(capacity=0)
+      }
       i = i + 1
       continue
     }
 
     if starts_with(line, 0, "data_") {
+      if in_loop {
+        mmcif_commit_loop(block, headers, current_data)
+      }
       let name = substring(line, 5, line.length() - 5)
       block.name = if name.length() > 0 { name } else { "default" }
       in_loop = false
@@ -75,6 +117,9 @@ pub fn parse_mmcif(content : String) -> MmcifDataBlock {
     }
 
     if starts_with(line, 0, "loop_") {
+      if in_loop {
+        mmcif_commit_loop(block, headers, current_data)
+      }
       in_loop = true
       headers = Array(capacity=0)
       current_data = Array(capacity=0)
@@ -159,33 +204,8 @@ pub fn parse_mmcif(content : String) -> MmcifDataBlock {
     i = i + 1
   }
 
-  if in_loop && headers.length() > 0 && current_data.length() > 0 {
-    let dot_idx = if headers.length() > 0 {
-      let h = headers[0]
-      let mut idx = -1
-      let mut j = 0
-      while j < h.length() {
-        if h.unsafe_get(j).unsafe_to_char() == '.' {
-          idx = j
-          break
-        }
-        j = j + 1
-      }
-      idx
-    } else {
-      -1
-    }
-    let cat_name = if dot_idx >= 0 {
-      substring(headers[0], 0, dot_idx)
-    } else {
-      "unknown"
-    }
-    let result : Array[Array[String]] = Array(capacity=0)
-    result.push(headers)
-    for row in current_data {
-      result.push(row)
-    }
-    block.categories[cat_name] = result
+  if in_loop {
+    mmcif_commit_loop(block, headers, current_data)
   }
 
   block

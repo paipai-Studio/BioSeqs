@@ -390,6 +390,22 @@ pub fn bio_parse_gff(content : String) -> GFFRecord {
   while i < lines.length() {
     let line = trim(lines[i])
 
+    if starts_with(line, 0, "##FASTA") {
+      let fasta = StringBuilder()
+      let mut j = i + 1
+      while j < lines.length() {
+        fasta.write_string(lines[j])
+        fasta.write_char('\n')
+        j = j + 1
+      }
+      for fasta_record in parse_fasta(fasta.to_string()) {
+        ignore(
+          record.add_sequence(fasta_record.id, fasta_record.seq.to_string()),
+        )
+      }
+      break
+    }
+
     if line == "" || starts_with(line, 0, "#") {
       if starts_with(line, 0, "##gff-version") {
         let parts = split_by_char(line, ' '.to_int())

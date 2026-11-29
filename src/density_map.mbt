@@ -616,7 +616,7 @@ pub fn density_from_atoms(
   for ai = 0; ai < atoms.length(); ai = ai + 1 {
     let atom = atoms[ai]
     // Atomic number (approximate from element)
-    let z = atomic_number(atom.element)
+    let z = density_map_atomic_number(atom.element)
     if z == 0 {
       continue
     }
@@ -688,7 +688,7 @@ pub fn density_from_atoms(
 
 ///|
 /// Approximate atomic number from element symbol.
-fn atomic_number(element : String) -> Int32 {
+fn density_map_atomic_number(element : String) -> Int32 {
   let e = element.to_lower()
   match e {
     "h" => 1
