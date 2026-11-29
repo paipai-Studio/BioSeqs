@@ -65,7 +65,10 @@ pub fn BiotiteKmerTable::build(
   alphabet : BiotiteKmerAlphabet,
   sequence : Array[Int32],
 ) -> BiotiteKmerTable {
-  let table : Array[Array[Int32]] = Array::make(alphabet.alphabet_size, [])
+  let table : Array[Array[Int32]] = Array(capacity=alphabet.alphabet_size)
+  for _i = 0; _i < alphabet.alphabet_size; _i = _i + 1 {
+    table.push([])
+  }
   let n = sequence.length()
   if n >= alphabet.k {
     for pos = 0; pos <= n - alphabet.k; pos = pos + 1 {
@@ -146,7 +149,10 @@ pub fn BiotiteBucketKmerTable::build(
   sequence : Array[Int32],
   n_buckets~ : Int32 = 1024,
 ) -> BiotiteBucketKmerTable {
-  let buckets : Array[Array[(Int32, Array[Int32])]] = Array::make(n_buckets, [])
+  let buckets : Array[Array[(Int32, Array[Int32])]] = Array(capacity=n_buckets)
+  for _i = 0; _i < n_buckets; _i = _i + 1 {
+    buckets.push([])
+  }
   let n = sequence.length()
   if n >= alphabet.k {
     for pos = 0; pos <= n - alphabet.k; pos = pos + 1 {
