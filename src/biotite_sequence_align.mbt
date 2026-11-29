@@ -116,27 +116,29 @@ pub fn align_ungapped(
   match_score~ : Double = 1.0,
   mismatch_score~ : Double = -1.0,
 ) -> Alignment {
-  let n = if seq1.length() < seq2.length() {
-    seq1.length()
-  } else {
-    seq2.length()
-  }
+  let len1 = seq1.length()
+  let len2 = seq2.length()
+  let n = if len1 > len2 { len1 } else { len2 }
   let mut score = 0.0
-  let mut first = ""
-  let mut second = ""
+  let first = StringBuilder()
+  let second = StringBuilder()
   for i = 0; i < n; i = i + 1 {
-    let a = seq1.unsafe_get(i).unsafe_to_char()
-    let b = seq2.unsafe_get(i).unsafe_to_char()
-    first = first + a.to_string()
-    second = second + b.to_string()
-    if a == b {
-      score = score + match_score
-    } else {
-      score = score + mismatch_score
+    let in_first = i < len1
+    let in_second = i < len2
+    let a = if in_first { seq1.unsafe_get(i).unsafe_to_char() } else { '-' }
+    let b = if in_second { seq2.unsafe_get(i).unsafe_to_char() } else { '-' }
+    first.write_char(a)
+    second.write_char(b)
+    if in_first && in_second {
+      if a == b {
+        score = score + match_score
+      } else {
+        score = score + mismatch_score
+      }
     }
   }
   alignment_with_score(
-    [("target", first), ("query", second)],
+    [("target", first.to_string()), ("query", second.to_string())],
     "DNA",
     "ungapped alignment",
     score,
@@ -332,6 +334,94 @@ pub fn KmerAligner::get_target(self : KmerAligner) -> String {
 }
 
 ///|
+fn biotite_kmer_alignment_fallback(
+  target : String,
+  query : String,
+  target_name : String,
+  query_name : String,
+) -> Alignment {
+  let pair = align_optimal(target, query)
+  alignment_with_score(
+    [(target_name, pair.sequences[0].1), (query_name, pair.sequences[1].1)],
+    pair.alphabet,
+    "k-mer alignment fallback",
+    pair.score,
+  )
+}
+
+///|
+fn biotite_kmer_seed_chain(
+  target : String,
+  query : String,
+  index : Map[String, Array[Int32]],
+  k : Int32,
+) -> Array[(Int32, Int32)] {
+  let seeds : Array[(Int32, Int32)] = []
+  let mut overflow = false
+  for qpos = 0; qpos + k <= query.length() && !overflow; qpos = qpos + 1 {
+    let kmer = query[qpos:qpos + k].to_owned()
+    match index.get(kmer) {
+      Some(positions) =>
+        for tpos in positions {
+          seeds.push((tpos, qpos))
+          if seeds.length() >= 20000 {
+            overflow = true
+            break
+          }
+        }
+      None => ()
+    }
+  }
+  if seeds.length() == 0 {
+    return []
+  }
+  seeds.sort_by(fn(a, b) {
+    if a.0 < b.0 {
+      -1
+    } else if a.0 > b.0 {
+      1
+    } else if a.1 < b.1 {
+      -1
+    } else if a.1 > b.1 {
+      1
+    } else {
+      0
+    }
+  })
+  let n = seeds.length()
+  let score : Array[Int32] = Array::make(n, 1)
+  let prev : Array[Int32] = Array::make(n, -1)
+  let mut best = 0
+  for i = 1; i < n; i = i + 1 {
+    let (ti, qi) = seeds[i]
+    for j = 0; j < i; j = j + 1 {
+      let (tj, qj) = seeds[j]
+      let dt = ti - tj
+      let dq = qi - qj
+      if dt < k || dq < k {
+        continue
+      }
+      let diff = dt - dq
+      let abs_diff = if diff < 0 { -diff } else { diff }
+      if abs_diff <= k && score[j] + 1 > score[i] {
+        score[i] = score[j] + 1
+        prev[i] = j
+      }
+    }
+    if score[i] > score[best] {
+      best = i
+    }
+  }
+  let chain : Array[(Int32, Int32)] = []
+  let mut cursor = best
+  while cursor >= 0 {
+    chain.push(seeds[cursor])
+    cursor = prev[cursor]
+  }
+  chain
+}
+
+///|
 pub fn KmerAligner::align(
   self : KmerAligner,
   query : String,
@@ -340,75 +430,57 @@ pub fn KmerAligner::align(
 ) -> Alignment {
   let k = self.k
   if k <= 0 || self.target.length() < k || query.length() < k {
-    let fallback = align_optimal(self.target, query)
-    return alignment_with_score(
-      [
-        (target_name, fallback.sequences[0].1),
-        (query_name, fallback.sequences[1].1),
-      ],
-      fallback.alphabet,
-      "k-mer alignment fallback",
-      fallback.score,
+    return biotite_kmer_alignment_fallback(
+      self.target,
+      query,
+      target_name,
+      query_name,
     )
   }
-  let counts : Map[Int32, Int32] = Map([])
-  let mut best_diagonal = 0
-  let mut best_count = 0
-  for qpos = 0; qpos + k <= query.length(); qpos = qpos + 1 {
-    let kmer = query[qpos:qpos + k].to_owned()
-    match self.index.get(kmer) {
-      Some(positions) =>
-        for tpos in positions {
-          let diagonal = tpos - qpos
-          let count = counts.get(diagonal).unwrap_or(0) + 1
-          counts[diagonal] = count
-          if count > best_count {
-            best_count = count
-            best_diagonal = diagonal
-          }
-        }
-      None => ()
+  let chain = biotite_kmer_seed_chain(self.target, query, self.index, k)
+  if chain.length() == 0 {
+    return biotite_kmer_alignment_fallback(
+      self.target,
+      query,
+      target_name,
+      query_name,
+    )
+  }
+  let mut t_min = self.target.length()
+  let mut q_min = query.length()
+  let mut t_max = 0
+  let mut q_max = 0
+  for seed in chain {
+    let (tpos, qpos) = seed
+    if tpos < t_min {
+      t_min = tpos
+    }
+    if qpos < q_min {
+      q_min = qpos
+    }
+    if tpos + k > t_max {
+      t_max = tpos + k
+    }
+    if qpos + k > q_max {
+      q_max = qpos + k
     }
   }
-  if best_count == 0 {
-    let fallback = align_optimal(self.target, query)
-    return alignment_with_score(
-      [
-        (target_name, fallback.sequences[0].1),
-        (query_name, fallback.sequences[1].1),
-      ],
-      fallback.alphabet,
-      "k-mer alignment fallback",
-      fallback.score,
+  if t_max <= t_min || q_max <= q_min {
+    return biotite_kmer_alignment_fallback(
+      self.target,
+      query,
+      target_name,
+      query_name,
     )
   }
-  let q_start = if best_diagonal < 0 { -best_diagonal } else { 0 }
-  let t_start = q_start + best_diagonal
-  let available = if query.length() - q_start < self.target.length() - t_start {
-    query.length() - q_start
-  } else {
-    self.target.length() - t_start
-  }
-  if available <= 0 {
-    let fallback = align_optimal(self.target, query)
-    return alignment_with_score(
-      [
-        (target_name, fallback.sequences[0].1),
-        (query_name, fallback.sequences[1].1),
-      ],
-      fallback.alphabet,
-      "k-mer alignment fallback",
-      fallback.score,
-    )
-  }
-  let target_window = self.target[t_start:t_start + available].to_owned()
-  let query_window = query[q_start:q_start + available].to_owned()
+  let target_window = self.target[t_min:t_max].to_owned()
+  let query_window = query[q_min:q_max].to_owned()
   let pair = align_optimal(target_window, query_window)
   alignment_with_score(
     [(target_name, pair.sequences[0].1), (query_name, pair.sequences[1].1)],
     pair.alphabet,
     "k-mer alignment",
-    pair.score + best_count.to_double(),
+    pair.score,
   )
 }
 

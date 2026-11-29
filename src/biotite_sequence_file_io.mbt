@@ -830,3 +830,63 @@ pub fn ClustalFile::to_text(
 ) -> String raise AlignClustalError {
   align_clustal_write(self.alignment)
 }
+
+///|
+pub fn GenBankFile::get_raw_sequence(self : GenBankFile) -> String {
+  let lines = self.text.split("\n").to_array()
+  let sb = StringBuilder()
+  let mut in_origin = false
+  for line in lines {
+    if line.has_prefix("ORIGIN") {
+      in_origin = true
+    } else if in_origin && line.has_prefix("//") {
+      break
+    } else if in_origin {
+      for i = 0; i < line.length(); i = i + 1 {
+        let c = line.unsafe_get(i).unsafe_to_char()
+        if (c.to_int() >= 65 && c.to_int() <= 90) ||
+          (c.to_int() >= 97 && c.to_int() <= 122) {
+          sb.write_char(c)
+        }
+      }
+    }
+  }
+  sb.to_string()
+}
+
+///|
+pub fn GenBankFile::set_locus(self : GenBankFile, locus : GenBankLocus) -> Unit {
+  let lines = self.text.split("\n").to_array()
+  let sb = StringBuilder()
+  let mut replaced = false
+  for line in lines {
+    if !replaced && line.has_prefix("LOCUS") {
+      sb.write_string("LOCUS       ")
+      sb.write_string(pad_right(locus.name, 16, ' '))
+      sb.write_string(pad_left(locus.length.to_string(), 11, ' '))
+      sb.write_string(" bp ")
+      sb.write_string(locus.molecule_type)
+      sb.write_char(' ')
+      sb.write_string(locus.topology)
+      sb.write_char(' ')
+      sb.write_string(locus.division)
+      sb.write_char(' ')
+      sb.write_string(locus.date)
+      sb.write_char('\n')
+      replaced = true
+    } else {
+      sb.write_string(line.to_owned())
+      sb.write_char('\n')
+    }
+  }
+  self.text = sb.to_string()
+}
+
+///|
+pub fn GenBankFile::set_annotated_sequence(
+  self : GenBankFile,
+  annotated : Biotite3AnnotatedSequence,
+) -> Unit {
+  self.set_sequence(annotated.sequence)
+  self.set_annotation(annotated.annotation)
+}

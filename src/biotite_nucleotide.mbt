@@ -95,6 +95,59 @@ fn biotite_nucleotide_one_letter(res_name : String) -> String {
 }
 
 ///|
+fn biotite_nucleotide_geometry_rmsd(
+  first : Array[AtomCoordinate],
+  second : Array[AtomCoordinate],
+) -> Double {
+  let n = first.length()
+  if n < 2 || second.length() != n {
+    return 0.0
+  }
+  let mut sum = 0.0
+  let mut count = 0
+  for i = 0; i < n; i = i + 1 {
+    for j = i + 1; j < n; j = j + 1 {
+      let first_distance = first[i].distance(first[j])
+      let second_distance = second[i].distance(second[j])
+      let difference = first_distance - second_distance
+      sum = sum + difference * difference
+      count = count + 1
+    }
+  }
+  (sum / count.to_double()).sqrt()
+}
+
+///|
+fn biotite_nucleotide_reference_coords(code : String) -> Map[String, Vector3] {
+  let result : Map[String, Vector3] = Map([])
+  result["C4"] = Vector3::new(0.0, 0.0, 0.0)
+  result["C5"] = Vector3::new(1.39, 0.0, 0.0)
+  result["C6"] = Vector3::new(2.085, 1.204, 0.0)
+  result["N1"] = Vector3::new(1.39, 2.408, 0.0)
+  result["C2"] = Vector3::new(0.0, 2.408, 0.0)
+  result["N3"] = Vector3::new(-0.695, 1.204, 0.0)
+  if code == "A" || code == "G" {
+    result["N9"] = Vector3::new(-0.423, -1.303, 0.0)
+    result["C8"] = Vector3::new(0.272, -2.483, 0.0)
+    result["N7"] = Vector3::new(0.967, -1.303, 0.0)
+    if code == "A" {
+      result["N6"] = Vector3::new(3.315, 1.737, 0.0)
+    } else {
+      result["O6"] = Vector3::new(3.214, 1.694, 0.0)
+      result["N2"] = Vector3::new(-0.481, 3.658, 0.0)
+    }
+  } else {
+    result["O2"] = Vector3::new(-0.615, 3.473, 0.0)
+    if code == "C" {
+      result["N4"] = Vector3::new(-0.665, -1.152, 0.0)
+    } else {
+      result["O4"] = Vector3::new(-0.615, -1.065, 0.0)
+    }
+  }
+  result
+}
+
+///|
 pub fn map_nucleotide(
   residue : AtomArray,
   min_atoms_per_base~ : Int32 = 3,
@@ -106,24 +159,47 @@ pub fn map_nucleotide(
   if exact {
     return (Some(biotite_nucleotide_one_letter(res_name)), true)
   }
-  let names : Map[String, Bool] = Map([])
+  if residue.len() == 0 {
+    return (None, false)
+  }
+  let coords : Map[String, Vector3] = Map([])
   for i = 0; i < residue.len(); i = i + 1 {
-    names[to_uppercase(residue.names[i])] = true
+    coords[to_uppercase(residue.names[i])] = residue.coords[i]
   }
   let candidates = ["A", "G", "C", "T", "U"]
   let mut best = ""
   let mut best_count = 0
+  let mut best_rmsd = 1.0e30
   for code in candidates {
-    let common = biotite_nucleotide_common_atoms(code)
-    let mut count = 0
-    for atom_name in common {
-      if names.contains(atom_name) {
-        count = count + 1
+    let reference = biotite_nucleotide_reference_coords(code)
+    let residue_points : Array[AtomCoordinate] = []
+    let reference_points : Array[AtomCoordinate] = []
+    for atom_name in biotite_nucleotide_common_atoms(code) {
+      match (coords.get(atom_name), reference.get(atom_name)) {
+        (Some(point), Some(ref_point)) => {
+          residue_points.push(AtomCoordinate::new(point.x, point.y, point.z))
+          reference_points.push(
+            AtomCoordinate::new(ref_point.x, ref_point.y, ref_point.z),
+          )
+        }
+        _ => ()
       }
     }
-    if count > best_count {
-      best_count = count
+    let count = residue_points.length()
+    if count < min_atoms_per_base {
+      continue
+    }
+    let rmsd = if count >= 3 {
+      biotite_nucleotide_geometry_rmsd(residue_points, reference_points)
+    } else {
+      0.0
+    }
+    let clearly_better = rmsd < best_rmsd - 1.0e-9
+    let nearly_equal = rmsd <= best_rmsd + 1.0e-9
+    if clearly_better || (nearly_equal && count > best_count) {
       best = code
+      best_count = count
+      best_rmsd = rmsd
     }
   }
   if best_count < min_atoms_per_base {
@@ -188,6 +264,124 @@ pub fn AtomArray::base_pairs(
 }
 
 ///|
+fn biotite_nucleotide_edge_atoms(
+  code : String,
+  edge : NucleotideEdge,
+) -> Array[String] {
+  let purine = code == "A" || code == "G"
+  match edge {
+    NucleotideEdge::WatsonCrick =>
+      if purine {
+        ["N1", "C2", "N6", "O6"]
+      } else {
+        ["N3", "C4", "N4", "O4"]
+      }
+    NucleotideEdge::Hoogsteen =>
+      if purine {
+        ["N7", "C8", "N6", "O6"]
+      } else {
+        ["N3", "C2", "O2"]
+      }
+    NucleotideEdge::Sugar =>
+      if purine {
+        ["N3", "C4", "N9"]
+      } else {
+        ["N1", "C2", "O2"]
+      }
+  }
+}
+
+///|
+fn biotite_nucleotide_edge_atom_set(code : String) -> Map[String, Bool] {
+  let result : Map[String, Bool] = Map([])
+  for
+    edge in [
+      NucleotideEdge::WatsonCrick,
+      NucleotideEdge::Hoogsteen,
+      NucleotideEdge::Sugar,
+    ] {
+    for atom_name in biotite_nucleotide_edge_atoms(code, edge) {
+      result[atom_name] = true
+    }
+  }
+  result
+}
+
+///|
+fn AtomArray::biotite_residue_edge_from_hbonds(
+  self : AtomArray,
+  start : Int32,
+  end : Int32,
+  other_start : Int32,
+  other_end : Int32,
+) -> NucleotideEdge? {
+  let code = biotite_nucleotide_one_letter(self.res_names[start])
+  let other_code = biotite_nucleotide_one_letter(self.res_names[other_start])
+  if code.length() == 0 || other_code.length() == 0 {
+    return None
+  }
+  let code_set = biotite_nucleotide_edge_atom_set(code)
+  let other_set = biotite_nucleotide_edge_atom_set(other_code)
+  let participating : Map[String, Bool] = Map([])
+  let mut has_hbond = false
+  for i = start; i < end; i = i + 1 {
+    let atom_name = to_uppercase(self.names[i])
+    if !code_set.contains(atom_name) {
+      continue
+    }
+    for j = other_start; j < other_end; j = j + 1 {
+      let other_name = to_uppercase(self.names[j])
+      if !other_set.contains(other_name) {
+        continue
+      }
+      let distance = self.coords[i].distance(self.coords[j])
+      if distance >= 2.5 && distance <= 3.4 {
+        participating[atom_name] = true
+        has_hbond = true
+      }
+    }
+  }
+  if !has_hbond {
+    return None
+  }
+  let wc_atoms = biotite_nucleotide_edge_atoms(
+    code,
+    NucleotideEdge::WatsonCrick,
+  )
+  let hoogsteen_atoms = biotite_nucleotide_edge_atoms(
+    code,
+    NucleotideEdge::Hoogsteen,
+  )
+  let sugar_atoms = biotite_nucleotide_edge_atoms(code, NucleotideEdge::Sugar)
+  let mut wc_count = 0
+  let mut hoogsteen_count = 0
+  let mut sugar_count = 0
+  for atom_name in participating.keys() {
+    if wc_atoms.contains(atom_name) {
+      wc_count = wc_count + 1
+    }
+    if hoogsteen_atoms.contains(atom_name) {
+      hoogsteen_count = hoogsteen_count + 1
+    }
+    if sugar_atoms.contains(atom_name) {
+      sugar_count = sugar_count + 1
+    }
+  }
+  if wc_count == 0 && hoogsteen_count == 0 && sugar_count == 0 {
+    return None
+  }
+  if wc_count > 0 && wc_count >= hoogsteen_count && wc_count >= sugar_count {
+    Some(NucleotideEdge::WatsonCrick)
+  } else if sugar_count > 0 && sugar_count >= hoogsteen_count {
+    Some(NucleotideEdge::Sugar)
+  } else if hoogsteen_count > 0 {
+    Some(NucleotideEdge::Hoogsteen)
+  } else {
+    Some(NucleotideEdge::WatsonCrick)
+  }
+}
+
+///|
 fn AtomArray::biotite_pair_edges(
   self : AtomArray,
   first : Int32,
@@ -209,23 +403,33 @@ fn AtomArray::biotite_pair_edges(
   let first_end = ends[first_res]
   let second_start = starts[second_res]
   let second_end = ends[second_res]
-  let first_edge = if self.biotite_residue_has_atom(
-      first_start, first_end, "N7",
+  let first_edge = match
+    self.biotite_residue_edge_from_hbonds(
+      first_start, first_end, second_start, second_end,
     ) {
-    NucleotideEdge::Hoogsteen
-  } else if self.biotite_residue_has_atom(first_start, first_end, "O2'") {
-    NucleotideEdge::Sugar
-  } else {
-    NucleotideEdge::WatsonCrick
+    Some(edge) => edge
+    None =>
+      if self.biotite_residue_has_atom(first_start, first_end, "N7") {
+        NucleotideEdge::Hoogsteen
+      } else if self.biotite_residue_has_atom(first_start, first_end, "O2'") {
+        NucleotideEdge::Sugar
+      } else {
+        NucleotideEdge::WatsonCrick
+      }
   }
-  let second_edge = if self.biotite_residue_has_atom(
-      second_start, second_end, "N7",
+  let second_edge = match
+    self.biotite_residue_edge_from_hbonds(
+      second_start, second_end, first_start, first_end,
     ) {
-    NucleotideEdge::Hoogsteen
-  } else if self.biotite_residue_has_atom(second_start, second_end, "O2'") {
-    NucleotideEdge::Sugar
-  } else {
-    NucleotideEdge::WatsonCrick
+    Some(edge) => edge
+    None =>
+      if self.biotite_residue_has_atom(second_start, second_end, "N7") {
+        NucleotideEdge::Hoogsteen
+      } else if self.biotite_residue_has_atom(second_start, second_end, "O2'") {
+        NucleotideEdge::Sugar
+      } else {
+        NucleotideEdge::WatsonCrick
+      }
   }
   (first_edge, second_edge)
 }
@@ -273,7 +477,7 @@ fn AtomArray::biotite_glycosidic_orientation(
   }
   match angle {
     Some(value) =>
-      if value >= 0.0 && value < 90.0 {
+      if value >= -90.0 && value <= 90.0 {
         GlycosidicBond::Syn
       } else {
         GlycosidicBond::Anti
@@ -493,7 +697,9 @@ pub fn nucleotide_dihedral_backbone(
         )
         match (prev_o3, p, o5, c5) {
           (Some(a), Some(b), Some(c), Some(d)) =>
-            alpha[i] = atom_array.dihedral(a, b, c, d)
+            if atom_array.coords[a].distance(atom_array.coords[b]) < 2.0 {
+              alpha[i] = atom_array.dihedral(a, b, c, d)
+            }
           _ => ()
         }
       }
@@ -525,12 +731,16 @@ pub fn nucleotide_dihedral_backbone(
       )
       match (c4, c3, o3, next_p) {
         (Some(a), Some(b), Some(c), Some(d)) =>
-          epsilon[i] = atom_array.dihedral(a, b, c, d)
+          if atom_array.coords[c].distance(atom_array.coords[d]) < 2.0 {
+            epsilon[i] = atom_array.dihedral(a, b, c, d)
+          }
         _ => ()
       }
       match (c3, o3, next_p, next_o5) {
         (Some(a), Some(b), Some(c), Some(d)) =>
-          zeta[i] = atom_array.dihedral(a, b, c, d)
+          if atom_array.coords[c].distance(atom_array.coords[d]) < 2.0 {
+            zeta[i] = atom_array.dihedral(a, b, c, d)
+          }
         _ => ()
       }
     }

@@ -151,6 +151,201 @@ pub fn CIFFile::get_component(self : CIFFile) -> CcdEntry? {
 }
 
 ///|
+fn cif_split_list(value : String) -> Array[String] {
+  let result : Array[String] = []
+  for part in value.split(",") {
+    let token = part.trim().to_owned()
+    if token.length() > 0 {
+      result.push(token)
+    }
+  }
+  result
+}
+
+///|
+fn cif_expand_oper_expression(expression : String) -> Array[String] {
+  let result : Array[String] = []
+  for part in expression.split(",") {
+    let raw = part.trim().to_owned()
+    let mut cleaned = ""
+    for i = 0; i < raw.length(); i = i + 1 {
+      let c = raw.unsafe_get(i).unsafe_to_char()
+      if c != '(' && c != ')' && c != ' ' {
+        cleaned = cleaned + c.to_string()
+      }
+    }
+    if cleaned.length() == 0 {
+      continue
+    }
+    match cleaned.find("-") {
+      Some(pos) => {
+        let first = parse_int(cleaned[0:pos].to_owned())
+        let second = parse_int(cleaned[pos + 1:].to_owned())
+        if first <= second && second - first < 100 {
+          for value = first; value <= second; value = value + 1 {
+            result.push(value.to_string())
+          }
+        } else {
+          result.push(cleaned)
+        }
+      }
+      None => result.push(cleaned)
+    }
+  }
+  result
+}
+
+///|
+fn cif_build_oper_map(
+  rows : Array[Array[String]],
+) -> Map[String, Array[Double]] {
+  let result : Map[String, Array[Double]] = Map([])
+  if rows.length() < 2 {
+    return result
+  }
+  let headers = rows[0]
+  let id_idx = cif_header_index(headers, "id")
+  if id_idx < 0 {
+    return result
+  }
+  for i = 1; i < rows.length(); i = i + 1 {
+    let row = rows[i]
+    if id_idx >= row.length() {
+      continue
+    }
+    let values : Array[Double] = Array::make(12, 0.0)
+    for r = 0; r < 3; r = r + 1 {
+      for c = 0; c < 3; c = c + 1 {
+        let key = "matrix[" +
+          (r + 1).to_string() +
+          "][" +
+          (c + 1).to_string() +
+          "]"
+        let idx = cif_header_index(headers, key)
+        if idx >= 0 && idx < row.length() {
+          let fallback = if r == c { 1.0 } else { 0.0 }
+          values[r * 3 + c] = parse_double(row[idx]).unwrap_or(fallback)
+        } else if r == c {
+          values[r * 3 + c] = 1.0
+        }
+      }
+      let vector_key = "vector[" + (r + 1).to_string() + "]"
+      let vector_idx = cif_header_index(headers, vector_key)
+      if vector_idx >= 0 && vector_idx < row.length() {
+        values[9 + r] = parse_double(row[vector_idx]).unwrap_or(0.0)
+      }
+    }
+    result[row[id_idx]] = values
+  }
+  result
+}
+
+///|
+fn cif_assembly_mask(array : AtomArray, chains : Array[String]) -> Array[Bool] {
+  let mask : Array[Bool] = Array(capacity=array.len())
+  for i = 0; i < array.len(); i = i + 1 {
+    if chains.length() == 0 {
+      mask.push(true)
+    } else {
+      let chain = array.chain_ids[i]
+      let mut selected = false
+      for value in chains {
+        if value.length() > 0 && value.unsafe_get(0).unsafe_to_char() == chain {
+          selected = true
+        }
+      }
+      mask.push(selected)
+    }
+  }
+  mask
+}
+
+///|
+fn cif_apply_oper(array : AtomArray, oper : Array[Double]) -> AtomArray {
+  let coords : Array[Vector3] = Array(capacity=array.len())
+  for i = 0; i < array.len(); i = i + 1 {
+    let point = array.coords[i]
+    let x = oper[0] * point.x + oper[1] * point.y + oper[2] * point.z + oper[9]
+    let y = oper[3] * point.x + oper[4] * point.y + oper[5] * point.z + oper[10]
+    let z = oper[6] * point.x + oper[7] * point.y + oper[8] * point.z + oper[11]
+    coords.push(Vector3::new(x, y, z))
+  }
+  AtomArray::{ ..array, coords, }
+}
+
+///|
+pub fn CIFFile::get_assembly(
+  self : CIFFile,
+  assembly_id~ : String = "",
+  model~ : Int32 = 0,
+) -> AtomArray raise StructureIOError {
+  let ids = self.list_assemblies()
+  if ids.length() == 0 {
+    raise StructureIOError("mmCIF contains no biological assembly")
+  }
+  let target = if assembly_id.length() == 0 { ids[0] } else { assembly_id }
+  if !ids.contains(target) {
+    raise StructureIOError("Unknown biological assembly: \{target}")
+  }
+  let block = parse_mmcif(self.text)
+  let gen_rows = match block.get_category("pdbx_struct_assembly_gen") {
+    Some(rows) => rows
+    None =>
+      raise StructureIOError("mmCIF contains no assembly generation table")
+  }
+  let oper_rows = match block.get_category("pdbx_struct_oper_list") {
+    Some(rows) => rows
+    None => raise StructureIOError("mmCIF contains no symmetry operation table")
+  }
+  let operations = cif_build_oper_map(oper_rows)
+  let structure = self.get_structure(model~)
+  if gen_rows.length() < 2 {
+    return structure
+  }
+  let headers = gen_rows[0]
+  let assembly_idx = cif_header_index(headers, "assembly_id")
+  let oper_idx = cif_header_index(headers, "oper_expression")
+  let asym_idx = cif_header_index(headers, "asym_id_list")
+  if assembly_idx < 0 || oper_idx < 0 {
+    raise StructureIOError("mmCIF assembly table is missing required columns")
+  }
+  let mut result = AtomArray::new()
+  let mut has_result = false
+  for i = 1; i < gen_rows.length(); i = i + 1 {
+    let row = gen_rows[i]
+    if assembly_idx >= row.length() || row[assembly_idx] != target {
+      continue
+    }
+    let oper_ids = cif_expand_oper_expression(row[oper_idx])
+    let chains = if asym_idx >= 0 && asym_idx < row.length() {
+      cif_split_list(row[asym_idx])
+    } else {
+      []
+    }
+    let subset = structure.filter(cif_assembly_mask(structure, chains))
+    for oper_id in oper_ids {
+      match operations.get(oper_id) {
+        Some(oper) => {
+          let transformed = cif_apply_oper(subset, oper)
+          if has_result {
+            result = result.concatenate(transformed)
+          } else {
+            result = transformed
+            has_result = true
+          }
+        }
+        None => ()
+      }
+    }
+  }
+  if !has_result {
+    raise StructureIOError("No symmetry operation generated the assembly")
+  }
+  result.set_box(self.get_unit_cell())
+  result
+}
+
+///|
 pub fn CIFFile::get_sse(
   self : CIFFile,
 ) -> Array[(String, Int32, Int32, String)] {

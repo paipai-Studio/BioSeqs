@@ -432,3 +432,153 @@ pub fn _biotite_graphics3_dummy() -> Unit {
   }
   let _ = Biotite3FeaturePlotter::{ feature_type: "", color: "", }
 }
+
+///|
+pub fn biotite3_plot_alignment(
+  aligned : Array[String],
+  names~ : Array[String] = [],
+) -> String {
+  biotite3_plot_alignment_similarity_based(aligned, names)
+}
+
+///|
+pub fn biotite3_plot_alignment_array(
+  alignments : Array[Array[String]],
+  names~ : Array[String] = [],
+) -> String {
+  let sb = StringBuilder()
+  for i = 0; i < alignments.length(); i = i + 1 {
+    sb.write_string("<div class=\"alignment\">")
+    sb.write_string(
+      biotite3_plot_alignment_similarity_based(alignments[i], names),
+    )
+    sb.write_string("</div>\n")
+  }
+  sb.to_string()
+}
+
+///|
+pub struct Biotite3ArrayPlotter {
+  names : Array[String]
+}
+
+///|
+pub fn biotite3_array_plotter(
+  names~ : Array[String] = [],
+) -> Biotite3ArrayPlotter {
+  { names, }
+}
+
+///|
+pub fn Biotite3ArrayPlotter::plot(
+  self : Biotite3ArrayPlotter,
+  aligned : Array[String],
+) -> String {
+  biotite3_plot_alignment_similarity_based(aligned, self.names)
+}
+
+///|
+pub fn Biotite3ArrayPlotter::plot_array(
+  self : Biotite3ArrayPlotter,
+  alignments : Array[Array[String]],
+) -> String {
+  biotite3_plot_alignment_array(alignments, names=self.names)
+}
+
+///|
+pub fn biotite3_plot_feature_map(
+  annotation : Biotite3Annotation,
+  sequence_length : Int32,
+  height~ : Int32 = 200,
+) -> String {
+  let width = if sequence_length > 0 { sequence_length * 8 + 40 } else { 400 }
+  let sb = StringBuilder()
+  sb.write_string(
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"" +
+    width.to_string() +
+    "\" height=\"" +
+    height.to_string() +
+    "\">\n",
+  )
+  sb.write_string("<rect width=\"100%\" height=\"100%\" fill=\"white\"/>\n")
+  sb.write_string(
+    "<line x1=\"20\" y1=\"" +
+    (height - 20).to_string() +
+    "\" x2=\"" +
+    (width - 20).to_string() +
+    "\" y2=\"" +
+    (height - 20).to_string() +
+    "\" stroke=\"black\"/>\n",
+  )
+  for i = 0; i < annotation.features.length(); i = i + 1 {
+    let feature = annotation.features[i]
+    let start = if feature.loc.first < 0 { 0 } else { feature.loc.first }
+    let stop = if feature.loc.last < start {
+      start + 1
+    } else {
+      feature.loc.last + 1
+    }
+    let x = 20 + start * 8
+    let w = if stop > start { (stop - start) * 8 } else { 8 }
+    let y = 20 + i % 5 * 20
+    let color = if feature.loc.strand < 0 {
+      "#D55E00"
+    } else if feature.loc.strand > 0 {
+      "#0072B2"
+    } else {
+      "#999999"
+    }
+    sb.write_string(
+      "<rect x=\"" +
+      x.to_string() +
+      "\" y=\"" +
+      y.to_string() +
+      "\" width=\"" +
+      w.to_string() +
+      "\" height=\"14\" fill=\"" +
+      color +
+      "\"/>\n",
+    )
+    sb.write_string(
+      "<text x=\"" +
+      x.to_string() +
+      "\" y=\"" +
+      (y + 32).to_string() +
+      "\" font-size=\"10\">" +
+      feature.key +
+      "</text>\n",
+    )
+  }
+  sb.write_string("</svg>\n")
+  sb.to_string()
+}
+
+///|
+pub struct Biotite3LetterPlotter {
+  color : String
+}
+
+///|
+pub fn biotite3_letter_plotter(
+  color~ : String = "#FFFFFF",
+) -> Biotite3LetterPlotter {
+  { color, }
+}
+
+///|
+pub fn Biotite3LetterPlotter::plot(
+  self : Biotite3LetterPlotter,
+  letter : String,
+) -> String {
+  "<span style=\"background:" + self.color + "\">" + letter + "</span>"
+}
+
+///|
+pub fn biotite3_letter_similarity_plotter() -> Biotite3LetterPlotter {
+  { color: "#00FF00", }
+}
+
+///|
+pub fn biotite3_letter_type_plotter() -> Biotite3LetterPlotter {
+  { color: "#DDDDDD", }
+}
