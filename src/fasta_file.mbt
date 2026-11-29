@@ -42,7 +42,7 @@ pub fn FastaFile::from_text(text : String) -> FastaFile {
   let records = parse_fasta(text)
   let contigs : Array[FastaContig] = Array(capacity=records.length())
   for r in records {
-    let seq_str = to_uppercase(r.seq.to_string())
+    let seq_str = r.seq.to_string()
     contigs.push(FastaContig::{
       name: r.id,
       description: r.description,
