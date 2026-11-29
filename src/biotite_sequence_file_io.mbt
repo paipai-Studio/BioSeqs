@@ -317,6 +317,9 @@ pub struct GenBankFile {
 }
 
 ///|
+pub type MultiFile = GenBankFile
+
+///|
 pub fn GenBankFile::from_text(content : String) -> GenBankFile {
   { text: content, records: parse_genbank(content), }
 }

@@ -156,3 +156,45 @@ pub fn AtomArray::from_ccd_mmcif(
     None => None
   }
 }
+
+///|
+pub fn ccd_entry_to_mmcif(entry : CcdEntry) -> String {
+  let sb = StringBuilder()
+  sb.write_string("data_" + entry.id + "\n")
+  sb.write_string("_chem_comp.id " + entry.id + "\n")
+  sb.write_string("_chem_comp.name \"" + entry.name + "\"\n")
+  sb.write_string("_chem_comp.type \"" + entry.comp_type + "\"\n")
+  sb.write_string("_chem_comp.formula \"" + entry.formula + "\"\n")
+  sb.write_string("_chem_comp.one_letter_code " + entry.one_letter_code + "\n")
+  sb.write_string("_chem_comp.mon_nstd_parent_comp_id " + entry.parent + "\n")
+  sb.write_string("loop_\n")
+  sb.write_string("_chem_comp_atom.comp_id\n")
+  sb.write_string("_chem_comp_atom.atom_id\n")
+  sb.write_string("_chem_comp_atom.type_symbol\n")
+  sb.write_string("_chem_comp_atom.charge\n")
+  sb.write_string("_chem_comp_atom.leaving_atom_flag\n")
+  sb.write_string("_chem_comp_atom.aromatic_flag\n")
+  sb.write_string("_chem_comp_atom.pdbx_model_Cartn_x_ideal\n")
+  sb.write_string("_chem_comp_atom.pdbx_model_Cartn_y_ideal\n")
+  sb.write_string("_chem_comp_atom.pdbx_model_Cartn_z_ideal\n")
+  for atom in entry.atoms {
+    sb.write_string(entry.id + " " + atom.name + " " + atom.element + " ")
+    sb.write_string(atom.charge.to_string() + " ")
+    sb.write_string(if atom.leaving_atom { "Y " } else { "N " })
+    sb.write_string(if atom.aromatic { "Y " } else { "N " })
+    sb.write_string("0.0 0.0 0.0\n")
+  }
+  sb.write_string("loop_\n")
+  sb.write_string("_chem_comp_bond.comp_id\n")
+  sb.write_string("_chem_comp_bond.atom_id_1\n")
+  sb.write_string("_chem_comp_bond.atom_id_2\n")
+  sb.write_string("_chem_comp_bond.value_order\n")
+  sb.write_string("_chem_comp_bond.aromatic_flag\n")
+  for bond in entry.bonds {
+    sb.write_string(entry.id + " " + bond.atom1 + " " + bond.atom2 + " ")
+    sb.write_string(bond.order + " ")
+    sb.write_string(if bond.aromatic { "Y" } else { "N" })
+    sb.write_char('\n')
+  }
+  sb.to_string()
+}

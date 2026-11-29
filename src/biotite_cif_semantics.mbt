@@ -191,3 +191,50 @@ pub fn CIFFile::get_sse(
   }
   result
 }
+
+///|
+pub fn CIFFile::set_component(self : CIFFile, entry : CcdEntry) -> Unit {
+  self.text = ccd_entry_to_mmcif(entry)
+}
+
+///|
+pub fn CIFFile::get_model_count(self : CIFFile) -> Int32 {
+  let block = parse_mmcif(self.text)
+  match block.get_category("atom_site") {
+    Some(rows) =>
+      if rows.length() < 2 {
+        0
+      } else {
+        AtomArray::from_mmcif_models(self.text).length()
+      }
+    None => 0
+  }
+}
+
+///|
+pub fn CIFFile::get_sequence(self : CIFFile) -> Map[String, String] {
+  let result : Map[String, String] = Map([])
+  let block = parse_mmcif(self.text)
+  match block.get_category("entity_poly") {
+    Some(rows) =>
+      if rows.length() >= 2 {
+        let headers = rows[0]
+        let seq_idx = cif_header_index(headers, "pdbx_seq_one_letter_code_can")
+        let id_idx = cif_header_index(headers, "entity_id")
+        if seq_idx >= 0 {
+          for i = 1; i < rows.length(); i = i + 1 {
+            if seq_idx < rows[i].length() {
+              let key = if id_idx >= 0 && id_idx < rows[i].length() {
+                rows[i][id_idx]
+              } else {
+                i.to_string()
+              }
+              result[key] = rows[i][seq_idx]
+            }
+          }
+        }
+      }
+    None => ()
+  }
+  result
+}
