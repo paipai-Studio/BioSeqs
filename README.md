@@ -316,14 +316,17 @@ BioSeqs 是一个基于 **MoonBit** 语言开发的生物信息学工具库，�
 | **BAM pileup** | htslib/pysam | BAM 比对堆垛（`pileup`）：按参考位置产出一列覆盖 reads，每条给出 `query_position`（D/N 为 None）、`is_del`/`is_refskip`（htslib 的 N 同时置双标志的语义）、`indel`（前一个碱基后的 I 正 / D 负长度）；支持 `stepper`（all/samtools/nofilter）、`flag_filter`、`ignore_overlaps`、`ignore_orphans`、`min_base_quality`、`max_depth`、`truncate`，默认对齐 pysam |
 | **BAM mpileup** | htslib/samtools | `mpileup`（`samtools/bcftools mpileup` 表格输出 1-6 列）：基于 `pileup`（`stepper="all"`）按参考位置产出 `chrom`/`pos`(1-based)/`ref_base`/`depth`/`bases`/`quals`；bases 编码 `.`/`,`（正/负链匹配）、`A..T`/`a..t` 错配、`N`/`n` 未知碱基、`>`/`<`（正/负链 N refskip）、`*` 缺失、`^`+mapq 读起始、`$` 读结束、`+<len><seq>` 插入 / `-<len><ref>` 缺失标记（对位 htslib `mplp_func`）；quals 每碱基一 Phred+33 字节（缺失/refskip/indel/标记不占质量） |
 | **BAM 统计** | htslib/samtools | `flagstat`（`bam_stat.c` 的 16 项 flag 分类计数：primary/secondary/supplementary/paired/read1/read2/proper/both-mapped/singleton/mate-diff-chr 等）+ `idxstats`（`bam_index.c` 的每参考序列 mapped/unmapped 计数 + `*` 未定位桶） |
-| **BAM index (BAI)** | Rsamtools（HTSlib） | BAI（`.bai`）索引解析：magic、n_ref、每参考序列 fixed-size bin 层级 + 16 kb linear index、末尾 n_no_coor；`bai_reg2bins` 区间→bin 映射、`bai_query` 按半开区间返回 BGZF 虚拟偏移块（配合 `BgzfReader::seek` 随机访问） |
-| **Tabix (.tbi)** | Rsamtools（HTSlib）/ htslib tabix | Tabix 索引解析：header（format/col_seq/col_beg/col_end/meta/skip/l_nm/序列名）+ 共享 BAI binning；`tabix_query` 按半开区间返回压缩块虚拟偏移 |
+| **BAM index (BAI)** | Rsamtools（HTSlib） | BAI（`.bai`）索引解析：magic、n_ref、每参考序列 fixed-size bin 层级 + 16 kb linear index、末尾 n_no_coor；`bai_reg2bins` 区间→bin 映射、`bai_query` 按半开区间返回 BGZF 虚拟偏移块（配合 `BgzfReader::seek` 随机访问）；`BamIndexedFile::open/fetch` 只解析头部并按 BAI chunks seek 取记录，`build_bai_from_bgzf` 用真实虚拟偏移构建索引 |
+| **Tabix (.tbi)** | Rsamtools（HTSlib）/ htslib tabix | Tabix 索引解析：header（format/col_seq/col_beg/col_end/meta/skip/l_nm/序列名）+ 共享 BAI binning；`tabix_query` 按半开区间返回压缩块虚拟偏移；`build_tabix_index_from_bgzf` 生成真实偏移索引，`tabix_compress`/`tabix_index` 提供 pysam 风格入口，`VcfIndexedFile::fetch` 按 chunk seek 读取 VCF.gz |
 | **bcftools ops** | bcftools | bcftools 式变体操作：`vcf_filter_pass`/`vcf_filter_min_qual`/`vcf_filter_tag`/`vcf_exclude_tag`（filter/view -i/-e）、`vcf_view_snps`/`vcf_view_indels`（view -v）、`vcf_merge`/`vcf_concat`（merge/concat + sort）、`vcf_isec`/`vcf_isec_complement`/`vcf_union`（isec 交集/补集/并集，chrom:pos:ref:alt 键匹配）、`vcf_norm_split`/`vcf_norm_merge`（norm -m -/+ 拆分/合并多等位）、`vcf_sort`（chrom+pos 排序）、`vcf_query_basic`/`vcf_query_info`（query -f 字段抽取）、`vcf_stats`（stats：SNP/indel/MNP/多等位/PASS/FAIL 计数 + qual 均值） |
 | **CRAM** | htslib/pysam | CRAM 3.0 格式：`parse_cram`（magic + version + ref/压缩/stream 头 + SAM header + 记录体）、`CramFile::to_cram_bytes`（逆向序列化，round-trip）、`CramFile::to_sam`/`CramRecord::to_sam_line`（CRAM→SAM 文本）、`CramRecord::to_bam_record`/`CramFile::to_bam`（CRAM→BAM 转换）、flag 位解码（paired/proper/unmapped/reverse/read1/read2）、ITF-8/LTF-8 变长整数编码解码（`itf8_encode`/`itf8_decode`/`ltf8_encode`/`ltf8_decode`） |
-| **CSI 索引** | htslib | CSI（Coordinate Sorted Index，VCF/BCF 的伴侣索引）：`parse_csi`（magic `CSI\1` + min_shift/n_lvls/l_aux + 每参考序列 `bin/loffset/n_chunk/chunks`，末尾 `n_no_coor`，无线性索引）+ `csi_reg2bins`（区间→bin 映射，按 min_shift/depth 泛化的 htslib `hts_reg2bins`）+ `csi_query`（按半开区间返回覆盖 chunks + 沿最深 bin 上溯取 loffset 的 `min_off`） |
+| **CSI 索引** | htslib | CSI（Coordinate Sorted Index，VCF/BCF 的伴侣索引）：`parse_csi`（magic `CSI\1` + min_shift/n_lvls/l_aux + 每参考序列 `bin/loffset/n_chunk/chunks`，末尾 `n_no_coor`，无线性索引）+ `csi_reg2bins`（区间→bin 映射，按 min_shift/depth 泛化的 htslib `hts_reg2bins`）+ `csi_query`（按半开区间返回覆盖 chunks + 沿最深 bin 上溯取 loffset 的 `min_off`）；`serialize_csi` 逆序列化，`build_csi_from_bgzf`/`csi_index` 生成真实偏移索引，`BcfIndexedFile::fetch` 按 CSI chunk seek 读取 BCF.gz |
 | **bedtools 区间运算** | bedtools | 基因组区间算术：`IntervalTree`（居中式区间树，build/重叠查询）、`bedtools_merge`（同染色体 book-ended 合并，-d 0 语义）、`bedtools_intersect`（≥1bp 重叠，-u 式全 A 去重）、`bedtools_intersect_wo`/`_wao`/`_loj`（`-wo` 报 A+B+重叠 bp、`-wao` 全 A 含无重叠的 null B+0、`-loj` 左外连接报 A+B 无重叠列）、`bedtools_intersect_overlap`（默认交集区间）、`bedtools_intersect_v`（`-v` 无重叠的 A）、`bedtools_intersect_count`（`-c` 计数，别名 `map_count`）、`bedtools_intersect_wb`（`-wb` 输出 B）、`bedtools_intersect_either`（`-e` 任一比例满足）、`bedtools_closest`（每个 A 找最近 B：重叠 0、下游正/上游负的**带符号**距离，gap+1 偏移，默认 ALL_TIES 平局全报）、`bedtools_window`（B 落在 A 的 `[start-w, end+w)` 窗口内即报告）、`bedtools_coverage`（每个 A 的重叠 count/覆盖碱基数/长度/覆盖比例）、`bedtools_genomecov_bg`（差分事件扫描成 depth≥1 的 bedgraph 段）、`bedtools_subtract`/`complement`（区间差/基因组空隙，需 genome 大小）、`bedtools_flank`/`shift`/`slop`（侧翼/平移/两端扩展，按 chrom 边界 clamp）、`bedtools_intersect_frac`/`_frac_b`/`_reciprocal`（`-f` A 比例 / `-F` B 比例 / `-r` 互惠比例）、`bedtools_intersect_stranded`/`_opposite_strand`（`-s` 同链向 / `-S` 反向链）、`bedtools_map`（数值 count/sum/mean/min/max/median/absmin/absmax/stdev/sstdev/count_distinct；字符串 mode/antimode/distinct/distinct_only/collapse/concat/first/last）、`bedtools_groupby`（数值 `-o` 聚合）+ `bedtools_groupby_text`（字符串 `-o` 聚合）、`bedtools_jaccard`（区间 Jaccard 指数 + 交点计数）、`bedtools_makewindows`/`bedtools_makewindows_count`（固定大小/固定数量窗口生成）、`bedtools_reldist`（相对距离分布直方图，A 中点相对相邻 B 中点的归一化距离，0.01 分箱）、`bedtools_getfasta`（按区间抽 FASTA 子序列）、`bedtools_nuc`（区间碱基组成 A/C/G/T/N/other 计数 + %AT/%GC）、`fisher_exact`/`bedtools_fisher`（Fisher 精确检验：超几何双侧 p 值 + 区间重叠 2×2 表） |
 | **VCF（文本 VCF）** | pysam（VariantFile） | VCF 文本解析与写出：`parse_vcf`（`##` 元信息头 + `#CHROM` 固定头 + 记录，INFO/FILTER/FORMAT/样本解析，`is_snp`/`is_insertion`/`is_deletion`/`get_genotype`）、`VcfFile::to_string`（VariantFile.write 写出：元信息头 `<...>` 结构重建 + 固定头 + 记录往返序列化） |
 | **BCF（二进制 VCF）** | Rsamtools（HTSlib）/ bcftools | BCF2.2 二进制解析：magic `BCF\2\2`、l_text 头部文本（FILTER/INFO/FORMAT/contig/sample 字典由解析文本隐式得到）、record 32 字节固定头 + shared 块（ID/REF+ALT/FILTER/INFO）+ indiv 块（FORMAT/samples）的 typed 值解码（size byte `count<<4|type`、int8/16/32、float32、char、null/flag）、GT 相位解码；`BcfFile::to_bcf_bytes` 逆序列化回 BCF 字节（round-trip） |
+| **VCF/BCF 统一打开** | pysam（VariantFile） | `open_variant` 自动识别裸 VCF / BGZF VCF / 裸 BCF / BGZF BCF；`open_indexed_variant` 按 `.tbi`/CSI magic 分派到 `VcfIndexedFile`/`BcfIndexedFile`，统一 `fetch(contig,start,stop)` 使用 1-based VCF 区间 |
+| **FASTA .gzi** | pyfaidx / bgzip | `parse_gzi`/`build_gzi_from_bgzf` 解析与生成 BGZF 块偏移表；`GziFasta::open/fetch` 将 `.fai` 解压偏移映射为 BGZF 虚拟偏移，跨行读取子序列 |
+| **samtools/bcftools argv 分派** | pysam | `samtools_run`/`bcftools_run` 解析 argv 子命令（sort/view/flagstat/idxstats/depth/index/faidx/dict/quickcheck/fastq/addreplacerg；view/filter/norm/sort/query/stats/index/head），`samtools_merge_inputs`/`bcftools_merge_inputs` 处理多输入；全部内存输入输出 |
 
 ### 注释与基因组数据库
 
@@ -688,6 +691,9 @@ MD 轨迹分析另提供与 MDAnalysis 的 Python 对拍基准：`test/python/md
 - **K-mer 比对**：`KmerAligner` 在窗口面积 ≤ 250000 时保留仿射间隙最优 DP；更大窗口改用带宽为 `8k`（且不小于长度差）的带状 Needleman-Wunsch，使用线性间隙模型，极端长度差异下可能偏离全 DP 最优解。
 - **碱基配对**：候选残基对通过网格剪枝，供体/受体按残基预分组；残基内氢键仍是供体×受体原子对枚举，未进一步空间索引。
 - **BAM pileup**：`stepper="samtools"` 使用 htslib 默认 0x704 过滤集；`truncate` 仅抑制跨区域边界的 indel 报告，不裁剪 read 本身；BAM 缺失质量（0xff）按 255 处理，不会被 `min_base_quality` 丢弃。
+- **索引随机访问**：`BamIndexedFile`/`VcfIndexedFile`/`BcfIndexedFile` 在内存 BGZF 字节上用虚拟偏移 seek，无真实文件句柄；需由调用方提供已解压的 BGZF 数据与索引字节。索引构建（`build_*_from_bgzf`）会全量扫描一次，chunks 为真实偏移，linear/loffset 为简化填充。
+- **`.gzi` FASTA**：`build_gzi_from_bgzf` 按 BGZF 块起始生成条目，不支持多流拼接的特殊 `.gzi` 变体；`GziFasta` 仅按 `.fai` 的解压偏移读取。
+- **samtools/bcftools CLI**：`samtools_run`/`bcftools_run` 只解析常用子命令与参数子集，未识别参数被忽略；`index` 返回原始索引字节而非落盘文件；`samtools sort` 仍是内存插入排序（P2-2 性能项未做）。
 - **筛查级算法**：MHC 结合、ACMG 自动分级、Vina-lite 对接等按上文标注定位为筛查/教学级，不作为临床或生产精度替代。
 
 ---
@@ -869,7 +875,7 @@ MD 轨迹分析另提供与 MDAnalysis 的 Python 对拍基准：`test/python/md
 ```
 IvanAXu/BioSeqs/
 ├── moon.mod                          # 模块配置 (name="IvanAXu/BioSeqs", version=0.1.16)
-├── src/                              # 源代码（1293 个 .mbt 模块）
+├── src/                              # 源代码（1298 个 .mbt 模块）
 │   ├── seq.mbt                       # Bio.Seq 序列对象
 │   ├── seqio.mbt / fasta_io.mbt / ... # 序列 I/O（30+ 种格式）
 │   ├── alignment.mbt / align_*.mbt   # 比对算法 + 20+ 种比对格式严格 API
@@ -953,7 +959,7 @@ IvanAXu/BioSeqs/
 │   ├── hla_typing_demo/ / sv_caller_demo/ # 第十阶段 K 系列（HLA 分型：参考序列库→读取比对→GL String 闭环；SV 检测：CIGAR/SA tag→DEL/INS/DUP/INV/BND→深度置信度闭环）
 │   └── ... （更多 examples/*_demo/）
 ├── test/
-│   ├── moonbit/                      # MoonBit 单元测试（906 个测试文件，17977 用例）
+│   ├── moonbit/                      # MoonBit 单元测试（910 个测试文件，17992 用例）
 │   │   ├── bio_seq_test.mbt / seqio_wb_test.mbt / ...
 │   │   ├── alignment_test.mbt / pdb_test.mbt / phylo_test.mbt / ...
 │   │   ├── deseq2_test.mbt / rankprod_test.mbt / seurat_test.mbt / scran_test.mbt / ...
@@ -990,7 +996,7 @@ IvanAXu/BioSeqs/
 
 ```bash
 moon build                                              # ✅ 成功
-moon test                                               # ✅ 17977 个测试全部通过（test/moonbit 包）
+moon test                                               # ✅ 17992 个测试全部通过（test/moonbit 包）
 ```
 
 ---
@@ -1025,7 +1031,7 @@ moon test                                               # ✅ 17977 个测试全
 ```bash
 moon build                              # 构建项目（默认 wasm-gc）
 moon build --target native              # 指定后端构建
-moon test                               # 运行全部测试 (17977 个测试用例，test/moonbit 包)
+moon test                               # 运行全部测试 (17992 个测试用例，test/moonbit 包)
 moon test --target native               # 指定后端运行测试
 ```
 

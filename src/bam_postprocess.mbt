@@ -298,6 +298,7 @@ pub fn sam_to_bam(sam_text : String) -> BamFile {
       0
     }
     let bin : Int32 = if pos >= 0 { bam_pp_reg2bin(pos, end) } else { 4680 }
+    let seq : String = if rec.seq == "*" { "" } else { rec.seq }
     let qual : String = if rec.qual == "*" { "" } else { rec.qual }
     records.push(BamRecord::{
       ref_id,
@@ -307,13 +308,13 @@ pub fn sam_to_bam(sam_text : String) -> BamFile {
       flag: rec.flag,
       l_read_name: rec.qname.length() + 1,
       cigar_len: cigar.length(),
-      l_seq: rec.seq.length(),
+      l_seq: seq.length(),
       next_ref_id,
       next_pos,
       tlen: rec.tlen,
       qname: rec.qname,
       cigar,
-      seq: rec.seq,
+      seq,
       qual,
       tags,
     })
