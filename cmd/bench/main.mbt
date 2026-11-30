@@ -568,42 +568,159 @@ fn main {
   println("=== MoonBit BAM benchmark ===")
   println("")
 
-  let test_bam_base64 = "QkFNAS0AAABASEQJVk46MS42CVNPOmNvb3JkaW5hdGUKQFNRCVNOOmNocjEJTE46MTAwMAoBAAAABQAAAGNocjEA6AMAADkAAAAAAAAAZAAAAAAAAAA8AAAGAAEACAAAAP////8AAAAAAAAAAHJlYWQxAIAAAAAAAAAAAAAAAAAAAAA="
+  // Build a valid one-record BAM instead of relying on a hand-written
+  // fixture; the previous base64 blob had an invalid record body and
+  // panicked inside parse_bam.
+  let bench_sam = "@HD\tVN:1.6\tSO:coordinate\n" +
+    "@SQ\tSN:chr1\tLN:1000\n" +
+    "r1\t0\tchr1\t101\t60\t8M\t*\t0\t0\tACGTACGT\tIIIIIIII\n"
+  let bam_file = @lib.sam_to_bam(bench_sam)
+  let bam_bytes = bam_file.to_bam_bytes()
 
-  // BAM parse from base64
   ignore(
-    bench_err("parse_bam_base64 (1 record)", iters_find, () => {
-      ignore(@lib.parse_bam_base64(test_bam_base64)) catch {
+    bench("parse_bam (1 record)", iters_find, fn() {
+      ignore(@lib.parse_bam(bam_bytes)) catch {
         _ => ()
       }
     }),
   )
 
-  // BAM to_sam
-  let bam_file_opt = @lib.try_parse_bam_base64(test_bam_base64)
-  if bam_file_opt is Some(_) {
-    let bam_file = bam_file_opt.unwrap()
-    ignore(
-      bench("BamFile::to_sam", iters_find, fn() { ignore(bam_file.to_sam()) }),
-    )
+  ignore(
+    bench("BamFile::to_sam", iters_find, fn() { ignore(bam_file.to_sam()) }),
+  )
+  ignore(
+    bench("BamFile::get_reference_names", iters_find, fn() {
+      ignore(bam_file.get_reference_names())
+    }),
+  )
+  ignore(
+    bench("BamFile::num_references", iters_find, fn() {
+      ignore(bam_file.num_references())
+    }),
+  )
+  ignore(bench("BamFile::len", iters_find, fn() { ignore(bam_file.len()) }))
 
-    // BAM get_reference_names
-    ignore(
-      bench("BamFile::get_reference_names", iters_find, fn() {
-        ignore(bam_file.get_reference_names())
-      }),
-    )
-
-    // BAM num_references
-    ignore(
-      bench("BamFile::num_references", iters_find, fn() {
-        ignore(bam_file.num_references())
-      }),
-    )
-
-    // BAM len
-    ignore(bench("BamFile::len", iters_find, fn() { ignore(bam_file.len()) }))
+  // Sort / pileup on a larger in-memory BAM.
+  let many_sb = StringBuilder()
+  let seq50 = StringBuilder()
+  for i = 0; i < 50; i = i + 1 {
+    seq50.write_char('A')
   }
+  let qual50 = StringBuilder()
+  for i = 0; i < 50; i = i + 1 {
+    qual50.write_char('I')
+  }
+  for i = 0; i < 500; i = i + 1 {
+    many_sb.write_string(
+      "r" +
+      i.to_string() +
+      "\t0\tchr1\t" +
+      (101 + i).to_string() +
+      "\t60\t50M\t*\t0\t0\t" +
+      seq50.to_string() +
+      "\t" +
+      qual50.to_string() +
+      "\n",
+    )
+  }
+  let many_sam = "@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:1000\n" +
+    many_sb.to_string()
+  let many_bam = @lib.sam_to_bam(many_sam)
+  ignore(
+    bench("bam_sort (500 records)", 5, fn() { ignore(@lib.bam_sort(many_bam)) }),
+  )
+  ignore(
+    bench("pileup (500 reads x 700 bp)", 3, fn() {
+      ignore(
+        many_bam.pileup(
+          "chr1",
+          0,
+          700,
+          ignore_overlaps=false,
+          ignore_orphans=false,
+          min_base_quality=0,
+        ),
+      )
+    }),
+  )
+
+  let bam_bgzf = bam_file.to_bgzf_bytes() catch { _ => "" }
+  let bam_indexed : @lib.BamIndexedFile? = try {
+    let bai = @lib.build_bai_from_bgzf(bam_bgzf)
+    Some(@lib.BamIndexedFile::open(bam_bgzf, @lib.serialize_bai(bai)))
+  } catch {
+    _ => None
+  }
+  match bam_indexed {
+    Some(idx) =>
+      ignore(
+        bench("BamIndexedFile::fetch (1 record)", iters_find, fn() {
+          ignore(idx.fetch("chr1", 0, 1000) catch { _ => [] })
+        }),
+      )
+    None => ()
+  }
+
+  // ---------------------------------------------------------------------------
+  // Indexed VCF benchmark
+  // ---------------------------------------------------------------------------
+  let bench_vcf = "##fileformat=VCFv4.2\n" +
+    "##contig=<ID=chr1,length=1000>\n" +
+    "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n" +
+    "chr1\t100\t.\tA\tC\t30\tPASS\t.\n"
+  let vcf_bgzf = @lib.tabix_compress(bench_vcf) catch { _ => "" }
+  let vcf_indexed : @lib.VcfIndexedFile? = try {
+    let tbi = @lib.build_tabix_index_from_bgzf(vcf_bgzf)
+    Some(@lib.VcfIndexedFile::open(vcf_bgzf, @lib.serialize_tabix(tbi)))
+  } catch {
+    _ => None
+  }
+  match vcf_indexed {
+    Some(idx) =>
+      ignore(
+        bench("VcfIndexedFile::fetch (1 record)", iters_find, fn() {
+          ignore(idx.fetch("chr1", 1, 1000) catch { _ => [] })
+        }),
+      )
+    None => ()
+  }
+
+  // ---------------------------------------------------------------------------
+  // Structure / k-mer benchmarks
+  // ---------------------------------------------------------------------------
+  println("")
+  println("=== MoonBit Structure/NGS benchmark ===")
+  let atoms : Array[@lib.Atom] = Array(capacity=1000)
+  for x = 0; x < 10; x = x + 1 {
+    for y = 0; y < 10; y = y + 1 {
+      for z = 0; z < 10; z = z + 1 {
+        atoms.push(
+          @lib.Atom::new(
+            name="C",
+            coord=@lib.Vector3::new(
+              x.to_double() * 3.0,
+              y.to_double() * 3.0,
+              z.to_double() * 3.0,
+            ),
+            resname="C",
+            element="C",
+          ),
+        )
+      }
+    }
+  }
+  ignore(
+    bench("compute_rdf (1000 atoms)", 3, fn() {
+      ignore(@lib.compute_rdf(atoms, r_max=8.0, n_bins=64))
+    }),
+  )
+  let kmer_target = gen_dna(900)
+  let kmer_aligner = @lib.KmerAligner::build(kmer_target, k=15)
+  ignore(
+    bench("KmerAligner::align (900 bp)", 1, fn() {
+      ignore(kmer_aligner.align(kmer_target))
+    }),
+  )
 
   // ---------------------------------------------------------------------------
   // CRAM benchmarks

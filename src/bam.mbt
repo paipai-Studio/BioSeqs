@@ -1892,17 +1892,74 @@ pub fn BamFile::pileup(
     }
   }
   let effective_filter = bam_pileup_flag_filter(stepper, flag_filter)
+  // Event sweep: only reads covering the current column are visited. The
+  // previous implementation rescanned every record for every position.
+  let n_records = self.records.length()
+  let eligible : Array[Bool] = Array::make(n_records, false)
+  let alive : Array[Bool] = Array::make(n_records, false)
+  let starts : Map[Int32, Array[Int32]] = Map([])
+  let ends : Map[Int32, Array[Int32]] = Map([])
+  for i = 0; i < n_records; i = i + 1 {
+    let r = self.records[i]
+    if r.ref_id != ref_id ||
+      !bam_pileup_record_passes(r, effective_filter, ignore_orphans) ||
+      r.pos < 0 ||
+      r.cigar.length() == 0 {
+      continue
+    }
+    eligible[i] = true
+    let s = r.pos
+    let e = r.get_end() + 1
+    match starts.get(s) {
+      Some(list) => list.push(i)
+      None => starts[s] = [i]
+    }
+    match ends.get(e) {
+      Some(list) => list.push(i)
+      None => ends[e] = [i]
+    }
+  }
+  let mut active : Array[Int32] = []
+  for i = 0; i < n_records; i = i + 1 {
+    if eligible[i] {
+      let r = self.records[i]
+      if r.pos < start && r.get_end() + 1 > start {
+        active.push(i)
+        alive[i] = true
+      }
+    }
+  }
   let columns : Array[PileupColumn] = Array(capacity=0)
   for p = start; p < stop; p = p + 1 {
+    match starts.get(p) {
+      Some(list) =>
+        for idx in list {
+          if !alive[idx] {
+            alive[idx] = true
+            active.push(idx)
+          }
+        }
+      None => ()
+    }
+    let mut ended = false
+    match ends.get(p) {
+      Some(list) => {
+        for idx in list {
+          alive[idx] = false
+        }
+        ended = true
+      }
+      None => ()
+    }
+    if ended {
+      active = active.filter(fn(idx) { alive[idx] })
+    }
+    if active.length() > 1 {
+      active.sort_by(fn(a, b) { if a < b { -1 } else if a > b { 1 } else { 0 } })
+    }
     let pileups : Array[PileupRead] = Array(capacity=0)
-    for i = 0; i < self.records.length(); i = i + 1 {
+    for i in active {
       let r = self.records[i]
-      if r.ref_id != ref_id {
-        continue
-      }
-      if !bam_pileup_record_passes(r, effective_filter, ignore_orphans) {
-        continue
-      }
       match bam_pileup_state(r, p) {
         Some((qp, is_del, is_refskip, ind)) => {
           let q = bam_pileup_base_qual(r, qp)
@@ -2277,17 +2334,47 @@ pub fn BamFile::new(header : BamHeader, records : Array[BamRecord]) -> BamFile {
 /// Coordinate-sort a BAM file by `(ref_id, pos)` — `samtools sort` (header
 /// preserved, records reordered in place).
 pub fn bam_sort(bam : BamFile) -> BamFile {
+  let n = bam.records.length()
+  if n <= 1 {
+    return BamFile::{ header: bam.header, records: bam.records.copy(), }
+  }
   let records = bam.records.copy()
-  let mut i = 1
-  while i < records.length() {
-    let key = records[i]
-    let mut j = i - 1
-    while j >= 0 && bam_record_less(key, records[j]) {
-      records[j + 1] = records[j]
-      j = j - 1
+  let scratch = Array::make(n, bam.records[0])
+  let mut width = 1
+  while width < n {
+    let mut i = 0
+    while i < n {
+      let mid = if i + width < n { i + width } else { n }
+      let end = if i + 2 * width < n { i + 2 * width } else { n }
+      let mut l = i
+      let mut r = mid
+      let mut k = i
+      while l < mid && r < end {
+        if bam_record_less(records[r], records[l]) {
+          scratch[k] = records[r]
+          r = r + 1
+        } else {
+          scratch[k] = records[l]
+          l = l + 1
+        }
+        k = k + 1
+      }
+      while l < mid {
+        scratch[k] = records[l]
+        l = l + 1
+        k = k + 1
+      }
+      while r < end {
+        scratch[k] = records[r]
+        r = r + 1
+        k = k + 1
+      }
+      i = i + 2 * width
     }
-    records[j + 1] = key
-    i = i + 1
+    for j = 0; j < n; j = j + 1 {
+      records[j] = scratch[j]
+    }
+    width = width * 2
   }
   BamFile::{ header: bam.header, records, }
 }

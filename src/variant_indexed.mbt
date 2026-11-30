@@ -144,6 +144,7 @@ fn vi_read_vcf_header(
 ) -> Array[String] raise VariantIndexedError {
   let samples : Array[String] = []
   while true {
+    let vo = reader.tell()
     let line = reader.readline() catch {
       _ => raise VariantIndexedError("Cannot read VCF header")
     }
@@ -155,6 +156,10 @@ fn vi_read_vcf_header(
       continue
     }
     if text.unsafe_get(0).to_int() != '#'.to_int() {
+      // Leave the reader positioned at the first data line.
+      reader.seek(vo) catch {
+        _ => raise VariantIndexedError("Cannot rewind to VCF data")
+      }
       break
     }
     if text.length() > 1 && text.unsafe_get(1).to_int() != '#'.to_int() {
@@ -647,4 +652,96 @@ pub fn build_csi_from_bgzf(
     references.push(CsiReference::{ bins, })
   }
   CsiIndex::{ min_shift, n_lvls, n_no_coor, references, }
+}
+
+///|
+/// Streaming VCF reader over BGZF bytes (one record at a time).
+pub struct VcfRecordReader {
+  reader : BgzfReader
+  samples : Array[String]
+}
+
+///|
+pub fn VcfRecordReader::open(
+  bgzf_data : String,
+) -> VcfRecordReader raise VariantIndexedError {
+  let reader = BgzfReader::new(bgzf_data) catch {
+    _ => raise VariantIndexedError("Cannot open BGZF stream")
+  }
+  let samples = vi_read_vcf_header(reader)
+  VcfRecordReader::{ reader, samples, }
+}
+
+///|
+pub fn VcfRecordReader::samples(self : VcfRecordReader) -> Array[String] {
+  self.samples
+}
+
+///|
+pub fn VcfRecordReader::next(
+  self : VcfRecordReader,
+) -> VcfRecord? raise VariantIndexedError {
+  while true {
+    let line = self.reader.readline() catch {
+      _ => raise VariantIndexedError("Cannot read VCF line")
+    }
+    if line.length() == 0 {
+      return None
+    }
+    let text = vi_strip_eol(line)
+    if text.length() == 0 || text.unsafe_get(0).to_int() == '#'.to_int() {
+      continue
+    }
+    match parse_vcf_record(text, self.samples) {
+      Some(rec) => return Some(rec)
+      None => ()
+    }
+  }
+  None
+}
+
+///|
+/// Streaming BCF reader over BGZF bytes (one record at a time).
+pub struct BcfRecordReader {
+  reader : BgzfReader
+  header : BcfHeader
+}
+
+///|
+pub fn BcfRecordReader::open(
+  bgzf_data : String,
+) -> BcfRecordReader raise VariantIndexedError {
+  let reader = BgzfReader::new(bgzf_data) catch {
+    _ => raise VariantIndexedError("Cannot open BGZF stream")
+  }
+  let header = vi_read_bcf_header(reader)
+  BcfRecordReader::{ reader, header, }
+}
+
+///|
+pub fn BcfRecordReader::header(self : BcfRecordReader) -> BcfHeader {
+  self.header
+}
+
+///|
+pub fn BcfRecordReader::next(
+  self : BcfRecordReader,
+) -> BcfRecord? raise VariantIndexedError {
+  let head = vi_read(self.reader, 8)
+  if head.length() < 8 {
+    return None
+  }
+  let l_shared = vi_i32(head[0:4].to_owned())
+  let l_indiv = vi_i32(head[4:8].to_owned())
+  if l_shared < 24 || l_indiv < 0 {
+    return None
+  }
+  let rest = vi_read(self.reader, l_shared + l_indiv)
+  if rest.length() < l_shared + l_indiv {
+    return None
+  }
+  let parsed = bcf_parse_record(head + rest, 0, self.header) catch {
+    _ => raise VariantIndexedError("Invalid BCF record")
+  }
+  Some(parsed.0)
 }
