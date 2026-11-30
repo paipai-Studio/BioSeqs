@@ -292,3 +292,111 @@ test "p0_7_create_atom_names_nucleotide" {
   assert_eq(named.names[11], "N9")
   assert_eq(named.names[20], "C4")
 }
+
+///|
+fn p08_wc_pair_array() -> @src.AtomArray {
+  let atoms : Array[@src.Atom] = [
+    @src.Atom::new(
+      name="N1",
+      coord=@src.Vector3::new(0.0, 0.0, 0.0),
+      resname="G",
+      chainid='A',
+      resseq=1,
+      element="N",
+    ),
+    @src.Atom::new(
+      name="O6",
+      coord=@src.Vector3::new(0.0, 3.0, 0.0),
+      resname="G",
+      chainid='A',
+      resseq=1,
+      element="O",
+    ),
+    @src.Atom::new(
+      name="N2",
+      coord=@src.Vector3::new(3.0, 0.0, 0.0),
+      resname="G",
+      chainid='A',
+      resseq=1,
+      element="N",
+    ),
+    @src.Atom::new(
+      name="N9",
+      coord=@src.Vector3::new(2.0, 0.0, 0.0),
+      resname="G",
+      chainid='A',
+      resseq=1,
+      element="N",
+    ),
+    @src.Atom::new(
+      name="C2",
+      coord=@src.Vector3::new(0.0, 1.0, 0.0),
+      resname="G",
+      chainid='A',
+      resseq=1,
+      element="C",
+    ),
+    @src.Atom::new(
+      name="N3",
+      coord=@src.Vector3::new(0.0, 0.0, 2.9),
+      resname="C",
+      chainid='A',
+      resseq=2,
+      element="N",
+    ),
+    @src.Atom::new(
+      name="N4",
+      coord=@src.Vector3::new(0.0, 3.0, 2.9),
+      resname="C",
+      chainid='A',
+      resseq=2,
+      element="N",
+    ),
+    @src.Atom::new(
+      name="O2",
+      coord=@src.Vector3::new(3.0, 0.0, 2.9),
+      resname="C",
+      chainid='A',
+      resseq=2,
+      element="O",
+    ),
+    @src.Atom::new(
+      name="N1",
+      coord=@src.Vector3::new(4.0, 0.0, 2.9),
+      resname="C",
+      chainid='A',
+      resseq=2,
+      element="N",
+    ),
+  ]
+  @src.AtomArray::from_atoms(atoms)
+}
+
+///|
+test "p0_8_base_pair_interaction" {
+  let interactions = @src.base_pairs_interaction(p08_wc_pair_array(), [(0, 5)])
+  assert_eq(interactions.length(), 1)
+  assert_true(interactions[0].donor_acceptor_pairs().length() >= 3)
+  let description = interactions[0].to_string()
+  assert_true(description.contains("N1>N3"))
+  assert_true(description.contains("N4>O6"))
+  assert_true(description.contains("cis"))
+}
+
+///|
+test "p0_8_evalue_matrix_table" {
+  let from_table = @src.BiotiteEValueEstimator::for_matrix("BLOSUM62")
+  let explicit = @src.BiotiteEValueEstimator::new(
+    lambda=0.3176,
+    k=0.134,
+    h=0.40,
+  )
+  assert_true(
+    (from_table.bit_score(10.0) - explicit.bit_score(10.0)).abs() < 1.0e-12,
+  )
+  let unknown = @src.BiotiteEValueEstimator::for_matrix("unknown")
+  let default = @src.BiotiteEValueEstimator::new()
+  assert_true(
+    (unknown.bit_score(10.0) - default.bit_score(10.0)).abs() < 1.0e-12,
+  )
+}

@@ -1,4 +1,7 @@
 ///|
+/// Average coordinates over all models.
+/// B-factors, occupancies, altlocs and annotations are inherited from the
+/// first model; bonds and the unit cell are preserved unchanged.
 pub fn AtomArrayStack::average(self : AtomArrayStack) -> AtomArray {
   if self.n_models() == 0 || self.len() == 0 {
     return AtomArray::new()
@@ -113,6 +116,10 @@ fn biotite3_residue_name_template(res_name : String) -> Array[String] {
     "LEU" => ["N", "CA", "C", "O", "CB", "CG", "CD1", "CD2"]
     "LYS" => ["N", "CA", "C", "O", "CB", "CG", "CD", "CE", "NZ"]
     "MET" => ["N", "CA", "C", "O", "CB", "CG", "SD", "CE"]
+    "MSE" => ["N", "CA", "C", "O", "CB", "CG", "SE", "CE"]
+    "SEC" => ["N", "CA", "C", "O", "CB", "SE"]
+    "PYL" => ["N", "CA", "C", "O", "CB", "CG", "CD", "CE", "NZ"]
+    "HOH" => ["O"]
     "PHE" => ["N", "CA", "C", "O", "CB", "CG", "CD1", "CD2", "CE1", "CE2", "CZ"]
     "PRO" => ["N", "CA", "C", "O", "CB", "CG", "CD"]
     "SER" => ["N", "CA", "C", "O", "CB", "OG"]

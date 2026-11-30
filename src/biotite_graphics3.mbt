@@ -213,24 +213,175 @@ pub fn biotite3_plot_alignment_type_based(
 // #18 plot_dendrogram — dendrogram from tree (Newick-like)
 
 ///|
+fn biotite3_count_leaves(clade : Clade) -> Int32 {
+  if clade.clades.length() == 0 {
+    1
+  } else {
+    let mut total = 0
+    for child in clade.clades {
+      total = total + biotite3_count_leaves(child)
+    }
+    total
+  }
+}
+
+///|
+fn biotite3_clade_depth(clade : Clade) -> Int32 {
+  if clade.clades.length() == 0 {
+    0
+  } else {
+    let mut maximum = 0
+    for child in clade.clades {
+      let child_depth = biotite3_clade_depth(child)
+      if child_depth > maximum {
+        maximum = child_depth
+      }
+    }
+    maximum + 1
+  }
+}
+
+///|
+fn biotite3_layout_clade(
+  clade : Clade,
+  depth : Int32,
+  x_step : Double,
+  y_step : Double,
+  top : Double,
+  leaf_state : Array[Int32],
+  sb : StringBuilder,
+  color : String,
+  font_size : Int32,
+) -> (Double, Double) {
+  let x = 20.0 + depth.to_double() * x_step
+  if clade.clades.length() == 0 {
+    let y = top + leaf_state[0].to_double() * y_step
+    leaf_state[0] = leaf_state[0] + 1
+    match clade.name {
+      Some(name) =>
+        sb.write_string(
+          "<text x=\"" +
+          (x + 4.0).to_string() +
+          "\" y=\"" +
+          (y + 3.0).to_string() +
+          "\" font-size=\"" +
+          font_size.to_string() +
+          "\">" +
+          name +
+          "</text>\n",
+        )
+      None => ()
+    }
+    (x, y)
+  } else {
+    let mut sum_y = 0.0
+    let mut count = 0
+    let mut first_y = 0.0
+    let mut last_y = 0.0
+    for child in clade.clades {
+      let (child_x, child_y) = biotite3_layout_clade(
+        child,
+        depth + 1,
+        x_step,
+        y_step,
+        top,
+        leaf_state,
+        sb,
+        color,
+        font_size,
+      )
+      sb.write_string(
+        "<line x1=\"" +
+        x.to_string() +
+        "\" y1=\"" +
+        child_y.to_string() +
+        "\" x2=\"" +
+        child_x.to_string() +
+        "\" y2=\"" +
+        child_y.to_string() +
+        "\" stroke=\"" +
+        color +
+        "\" stroke-width=\"2\"/>\n",
+      )
+      if count == 0 {
+        first_y = child_y
+      }
+      last_y = child_y
+      sum_y = sum_y + child_y
+      count = count + 1
+    }
+    let y = sum_y / count.to_double()
+    sb.write_string(
+      "<line x1=\"" +
+      x.to_string() +
+      "\" y1=\"" +
+      first_y.to_string() +
+      "\" x2=\"" +
+      x.to_string() +
+      "\" y2=\"" +
+      last_y.to_string() +
+      "\" stroke=\"" +
+      color +
+      "\" stroke-width=\"2\"/>\n",
+    )
+    (x, y)
+  }
+}
+
+///|
 pub fn biotite3_plot_dendrogram(
   newick : String,
   width : Int32,
   height : Int32,
+  color~ : String = "#333333",
+  font_size~ : Int32 = 10,
 ) -> String {
   let sb = StringBuilder()
-  let _ = sb.write(
+  sb.write_string(
     "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"" +
     width.to_string() +
     "\" height=\"" +
     height.to_string() +
     "\">\n",
   )
-  let _ = sb.write("<rect width=\"100%\" height=\"100%\" fill=\"white\"/>\n")
-  let _ = sb.write(
-    "<text x=\"10\" y=\"20\" font-size=\"12\">" + newick + "</text>\n",
-  )
-  let _ = sb.write("</svg>")
+  sb.write_string("<rect width=\"100%\" height=\"100%\" fill=\"white\"/>\n")
+  match from_newick(newick) {
+    Some(tree) => {
+      let total = biotite3_count_leaves(tree.root)
+      let depth = biotite3_clade_depth(tree.root)
+      let x_step = if depth > 0 {
+        (width.to_double() - 120.0) / depth.to_double()
+      } else {
+        0.0
+      }
+      let y_step = if total > 1 {
+        (height.to_double() - 40.0) / (total - 1).to_double()
+      } else {
+        0.0
+      }
+      let state : Array[Int32] = [0]
+      let _ = biotite3_layout_clade(
+        tree.root,
+        0,
+        x_step,
+        y_step,
+        20.0,
+        state,
+        sb,
+        color,
+        font_size,
+      )
+    }
+    None =>
+      sb.write_string(
+        "<text x=\"10\" y=\"20\" font-size=\"" +
+        font_size.to_string() +
+        "\">" +
+        newick +
+        "</text>\n",
+      )
+  }
+  sb.write_string("</svg>")
   sb.to_string()
 }
 
@@ -241,6 +392,9 @@ pub fn biotite3_plot_plasmid_map(
   length : Int32,
   features : Array[(String, Int32, Int32, String)],
   radius : Int32,
+  background~ : String = "white",
+  ring_color~ : String = "black",
+  font_size~ : Int32 = 10,
 ) -> String {
   let cx = radius + 50
   let cy = radius + 50
@@ -254,19 +408,26 @@ pub fn biotite3_plot_plasmid_map(
     "\">\n",
   )
   let _ = sb.write(
+    "<rect width=\"100%\" height=\"100%\" fill=\"" + background + "\"/>\n",
+  )
+  let _ = sb.write(
     "<circle cx=\"" +
     cx.to_string() +
     "\" cy=\"" +
     cy.to_string() +
     "\" r=\"" +
     radius.to_string() +
-    "\" fill=\"none\" stroke=\"black\" stroke-width=\"2\"/>\n",
+    "\" fill=\"none\" stroke=\"" +
+    ring_color +
+    "\" stroke-width=\"2\"/>\n",
   )
   let _ = sb.write(
     "<text x=\"" +
     cx.to_string() +
     "\" y=\"" +
     cy.to_string() +
+    "\" font-size=\"" +
+    font_size.to_string() +
     "\" text-anchor=\"middle\">" +
     length.to_string() +
     " bp</text>\n",
@@ -305,7 +466,9 @@ pub fn biotite3_plot_plasmid_map(
       lx.to_string() +
       "\" y=\"" +
       ly.to_string() +
-      "\" font-size=\"10\" text-anchor=\"middle\">" +
+      "\" font-size=\"" +
+      font_size.to_string() +
+      "\" text-anchor=\"middle\">" +
       name +
       "</text>\n",
     )
@@ -604,6 +767,9 @@ pub fn biotite3_plot_atoms(
   radius~ : Double = 0.4,
   color~ : String = "",
   color_by_element~ : Bool = true,
+  background~ : String = "white",
+  angle_x~ : Double = 0.0,
+  angle_y~ : Double = 0.0,
 ) -> String {
   let sb = StringBuilder()
   sb.write_string(
@@ -613,9 +779,24 @@ pub fn biotite3_plot_atoms(
     height.to_string() +
     "\">\n",
   )
-  sb.write_string("<rect width=\"100%\" height=\"100%\" fill=\"white\"/>\n")
+  sb.write_string(
+    "<rect width=\"100%\" height=\"100%\" fill=\"" + background + "\"/>\n",
+  )
   let n = array.len()
   if n > 0 {
+    let cos_x = @math.cos(angle_x)
+    let sin_x = @math.sin(angle_x)
+    let cos_y = @math.cos(angle_y)
+    let sin_y = @math.sin(angle_y)
+    let projected : Array[Vector3] = Array(capacity=n)
+    for i = 0; i < n; i = i + 1 {
+      let point = array.coords[i]
+      let y1 = point.y * cos_x - point.z * sin_x
+      let z1 = point.y * sin_x + point.z * cos_x
+      let x2 = point.x * cos_y + z1 * sin_y
+      let z2 = -point.x * sin_y + z1 * cos_y
+      projected.push(Vector3::new(x2, y1, z2))
+    }
     let mut center_x = 0.0
     let mut center_y = 0.0
     let mut min_x = 1.0e30
@@ -623,14 +804,14 @@ pub fn biotite3_plot_atoms(
     let mut min_y = 1.0e30
     let mut max_y = -1.0e30
     for i = 0; i < n; i = i + 1 {
-      center_x = center_x + array.coords[i].x
-      center_y = center_y + array.coords[i].y
+      center_x = center_x + projected[i].x
+      center_y = center_y + projected[i].y
     }
     center_x = center_x / n.to_double()
     center_y = center_y / n.to_double()
     for i = 0; i < n; i = i + 1 {
-      let dx = array.coords[i].x - center_x
-      let dy = array.coords[i].y - center_y
+      let dx = projected[i].x - center_x
+      let dy = projected[i].y - center_y
       min_x = if dx < min_x { dx } else { min_x }
       max_x = if dx > max_x { dx } else { max_x }
       min_y = if dy < min_y { dy } else { min_y }
@@ -650,9 +831,9 @@ pub fn biotite3_plot_atoms(
       order[i] = i
     }
     order.sort_by(fn(a, b) {
-      if array.coords[a].z < array.coords[b].z {
+      if projected[a].z < projected[b].z {
         -1
-      } else if array.coords[a].z > array.coords[b].z {
+      } else if projected[a].z > projected[b].z {
         1
       } else {
         0
@@ -664,10 +845,9 @@ pub fn biotite3_plot_atoms(
     }
     for i = 0; i < n; i = i + 1 {
       let index = order[i]
-      let px = width.to_double() / 2.0 +
-        (array.coords[index].x - center_x) * scale
+      let px = width.to_double() / 2.0 + (projected[index].x - center_x) * scale
       let py = height.to_double() / 2.0 -
-        (array.coords[index].y - center_y) * scale
+        (projected[index].y - center_y) * scale
       let fill = if color_by_element {
         biotite3_atom_color(array.elements[index], color)
       } else {

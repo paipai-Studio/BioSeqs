@@ -38,4 +38,12 @@ fn main {
 
   println("=== CLEPAPS ===")
   println(@bio.biotite3_clepaps(["ACGT", "AC-T"], names=["seq1", "seq2"]))
+
+  println("=== dendrogram ===")
+  println(@bio.biotite3_plot_dendrogram("(A:0.1,B:0.2);", 200, 120))
+
+  println("=== plasmid map ===")
+  println(
+    @bio.biotite3_plot_plasmid_map(1000, [("gene", 100, 300, "#0072B2")], 60),
+  )
 }

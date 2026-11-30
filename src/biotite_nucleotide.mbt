@@ -556,6 +556,145 @@ pub fn base_pairs_edge_cis_trans(
 }
 
 ///|
+pub struct BasePairInteraction {
+  residue1 : Int32
+  residue2 : Int32
+  edge1 : NucleotideEdge
+  edge2 : NucleotideEdge
+  is_cis : Bool
+  donor_acceptor_pairs : Array[(String, String)]
+}
+
+///|
+pub fn BasePairInteraction::residue1(self : BasePairInteraction) -> Int32 {
+  self.residue1
+}
+
+///|
+pub fn BasePairInteraction::residue2(self : BasePairInteraction) -> Int32 {
+  self.residue2
+}
+
+///|
+pub fn BasePairInteraction::edge1(self : BasePairInteraction) -> NucleotideEdge {
+  self.edge1
+}
+
+///|
+pub fn BasePairInteraction::edge2(self : BasePairInteraction) -> NucleotideEdge {
+  self.edge2
+}
+
+///|
+pub fn BasePairInteraction::is_cis(self : BasePairInteraction) -> Bool {
+  self.is_cis
+}
+
+///|
+pub fn BasePairInteraction::donor_acceptor_pairs(
+  self : BasePairInteraction,
+) -> Array[(String, String)] {
+  self.donor_acceptor_pairs
+}
+
+///|
+pub fn BasePairInteraction::to_string(self : BasePairInteraction) -> String {
+  let pairs = StringBuilder()
+  let mut count = 0
+  for pair in self.donor_acceptor_pairs {
+    if count > 0 {
+      pairs.write_string(",")
+    }
+    pairs.write_string(pair.0 + ">" + pair.1)
+    count = count + 1
+  }
+  let orientation = if self.is_cis { "cis" } else { "trans" }
+  self.edge1.to_string() +
+  "-" +
+  self.edge2.to_string() +
+  "-" +
+  orientation +
+  ":" +
+  pairs.to_string()
+}
+
+///|
+pub fn base_pairs_interaction(
+  atom_array : AtomArray,
+  base_pairs : Array[(Int32, Int32)],
+) -> Array[BasePairInteraction] {
+  let result : Array[BasePairInteraction] = Array(capacity=base_pairs.length())
+  let starts = atom_array.get_residue_starts()
+  let ends = atom_array.get_residue_ends()
+  for pair in base_pairs {
+    let (first_edge, second_edge) = atom_array.biotite_pair_edges(
+      pair.0,
+      pair.1,
+    )
+    let mut first_res = 0
+    let mut second_res = 0
+    for i = 0; i < starts.length(); i = i + 1 {
+      if starts[i] <= pair.0 && pair.0 < ends[i] {
+        first_res = i
+      }
+      if starts[i] <= pair.1 && pair.1 < ends[i] {
+        second_res = i
+      }
+    }
+    let first_start = starts[first_res]
+    let first_end = ends[first_res]
+    let second_start = starts[second_res]
+    let second_end = ends[second_res]
+    let is_cis = atom_array.biotite_base_pair_is_cis(
+      first_start, first_end, second_start, second_end,
+    )
+    let first_code = biotite_nucleotide_one_letter(
+      atom_array.res_names[first_start],
+    )
+    let second_code = biotite_nucleotide_one_letter(
+      atom_array.res_names[second_start],
+    )
+    let first_set = biotite_nucleotide_edge_atom_set(first_code)
+    let second_set = biotite_nucleotide_edge_atom_set(second_code)
+    let pairs : Array[(String, String)] = []
+    for i = first_start; i < first_end; i = i + 1 {
+      let first_name = to_uppercase(atom_array.names[i])
+      if !first_set.contains(first_name) {
+        continue
+      }
+      for j = second_start; j < second_end; j = j + 1 {
+        let second_name = to_uppercase(atom_array.names[j])
+        if !second_set.contains(second_name) {
+          continue
+        }
+        let distance = atom_array.coords[i].distance(atom_array.coords[j])
+        if distance < 2.5 || distance > 3.4 {
+          continue
+        }
+        let first_element = atom_array.elements[i]
+        let second_element = atom_array.elements[j]
+        if first_element == "N" && second_element == "O" {
+          pairs.push((first_name, second_name))
+        } else if first_element == "O" && second_element == "N" {
+          pairs.push((second_name, first_name))
+        } else if first_element == "N" && second_element == "N" {
+          pairs.push((first_name, second_name))
+        }
+      }
+    }
+    result.push(BasePairInteraction::{
+      residue1: first_res,
+      residue2: second_res,
+      edge1: first_edge,
+      edge2: second_edge,
+      is_cis,
+      donor_acceptor_pairs: pairs,
+    })
+  }
+  result
+}
+
+///|
 fn AtomArray::biotite_base_center_normal(
   self : AtomArray,
   start : Int32,
@@ -635,6 +774,8 @@ fn AtomArray::biotite_residue_base_atom_count(
 pub fn AtomArray::base_stacking(
   self : AtomArray,
   max_distance~ : Double = 5.5,
+  parallel_angle~ : Double = 30.0,
+  t_shaped_angle~ : Double = 60.0,
 ) -> Array[BaseStacking] {
   let starts = self.get_residue_starts()
   let ends = self.get_residue_ends()
@@ -659,11 +800,11 @@ pub fn AtomArray::base_stacking(
       }
       let raw_angle = normals[i].angle_degrees(normals[j])
       let angle = if raw_angle > 90.0 { 180.0 - raw_angle } else { raw_angle }
-      let stacking_type = if raw_angle <= 30.0 {
+      let stacking_type = if raw_angle <= parallel_angle {
         "parallel"
-      } else if raw_angle >= 150.0 {
+      } else if raw_angle >= 180.0 - parallel_angle {
         "antiparallel"
-      } else if angle >= 60.0 {
+      } else if angle >= t_shaped_angle {
         "t_shaped"
       } else {
         continue

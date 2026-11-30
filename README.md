@@ -669,7 +669,7 @@ BioSeqs 是一个基于 **MoonBit** 语言开发的生物信息学工具库，�
 | `mdanalysis.mbt` | MDAnalysis | 距离阵列、RMSD/RMSF、RDF、MSD、氢键、接触分数、phi/psi 与 BAT 扭角、密度分布、介电、扩散/持久长度、PCA/TICA、准谐熵等 |
 | `mda_*`（19 个扩展） | MDAnalysis | 轨迹操作（merge/slice/wrap/unwrap/对齐/B-factor）、构象聚类、空腔检测、HOLE 孔道剖面、脂质序参数、leaflet finder、压力张量、水桥/驻留、盐桥/π 堆积/疏水接触、回转张量、距离矩阵时序/DCCM 等 |
 | `omm_*`（40 个模块） | OpenMM | AMBER/CHARMM/GROMACS/Tinker 力场解析、PME 静电（解析 k 空间 + FFT 网格 SPME）、RESPA 多时间步、SHAKE/SETTLE/RATTLE/LINCS 约束、REMD/HREMD 复制交换、伞形采样+WHAM、Metadynamics、SMD/REST2、aMD/GaMD 加速采样、自由能（TI/FEP/BAR/MBAR+soft-core）、隐式溶剂 GB/OBC、恒压器、L-BFGS/最速下降最小化、虚拟位点、Drude 振子、水模型、变步长积分器、Modeller/Simulation/State/checkpoint、XML 力场+内置 amber99sb、自定义力表达式、DCD/PDB 落盘报告器 |
-| 结构分析族 | Bio.PDB / Biotite / ProDy | PDB/mmCIF/MMTF/GRO/PDBQT 解析、DSSP、SASA（Shrake-Rupley/NACCESS/Lee-Richards）、四元数/Kabsch 叠合（含共面退化与刚性变换）、鲁棒叠合、CE/TM-score、弹性网络（ANM/GNM/RTB）、系综 PCA、氢键/二硫键/旋转异构体、碱基配对 cis/trans 与堆叠分类、CIF assembly 笛卡尔展开、PDB 原子命名、3D 原子/核酸螺旋/CLEPAPS 可视化 |
+| 结构分析族 | Bio.PDB / Biotite / ProDy | PDB/mmCIF/MMTF/GRO/PDBQT 解析、DSSP、SASA（Shrake-Rupley/NACCESS/Lee-Richards）、四元数/Kabsch 叠合（含共面退化与刚性变换）、鲁棒叠合、CE/TM-score、弹性网络（ANM/GNM/RTB）、系综 PCA、氢键/二硫键/旋转异构体、碱基配对 cis/trans 与供受体/堆叠分类、PDB/CIF assembly 笛卡尔展开与副本链重命名、CCD 核苷酸原子表、PDB 原子命名、SGraph 序列图、BLOSUM/PAM E-value 查表、3D 原子/核酸螺旋/CLEPAPS/树状图/质粒图可视化 |
 
 MD 轨迹分析另提供与 MDAnalysis 的 Python 对拍基准：`test/python/mdanalysis_compare.sh`（距离矩阵/RMSD/RMSF/回转半径/质心/二面角等，容差 1e-4）。
 

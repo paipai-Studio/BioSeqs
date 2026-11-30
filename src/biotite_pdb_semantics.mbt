@@ -248,7 +248,10 @@ pub fn pdb_get_assembly(
       None =>
         Vector3::new(translations[i][0], translations[i][1], translations[i][2])
     }
-    let piece = selected.rotate(rotation).translate(translation)
+    let piece = cif_rename_chains(
+      selected.rotate(rotation).translate(translation),
+      i,
+    )
     if first {
       result = piece
       first = false

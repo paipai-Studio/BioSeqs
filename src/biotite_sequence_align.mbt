@@ -357,14 +357,46 @@ fn biotite_kmer_compress_seeds(
   if seeds.length() <= limit || limit <= 0 {
     return seeds
   }
-  let result : Array[(Int32, Int32)] = Array(capacity=limit)
-  let step = seeds.length() / limit
-  let stride = if step <= 0 { 1 } else { step }
-  for i = 0; i < seeds.length(); i = i + stride {
-    result.push(seeds[i])
-    if result.length() >= limit {
-      break
+  let groups : Map[Int32, Array[(Int32, Int32)]] = Map([])
+  for seed in seeds {
+    let diagonal = seed.0 - seed.1
+    match groups.get(diagonal) {
+      Some(list) => list.push(seed)
+      None => groups[diagonal] = [seed]
     }
+  }
+  let diagonals = groups.keys().to_array()
+  if diagonals.length() == 0 {
+    return []
+  }
+  let per_group = if diagonals.length() >= limit {
+    1
+  } else {
+    limit / diagonals.length()
+  }
+  let result : Array[(Int32, Int32)] = Array(capacity=limit)
+  let mut d = 0
+  while d < diagonals.length() && result.length() < limit {
+    let list = groups[diagonals[d]]
+    let group_limit = if per_group < 1 { 1 } else { per_group }
+    if group_limit >= list.length() {
+      for seed in list {
+        if result.length() < limit {
+          result.push(seed)
+        }
+      }
+    } else {
+      let step = list.length() / group_limit
+      let stride = if step <= 0 { 1 } else { step }
+      let mut taken = 0
+      let mut i = 0
+      while i < list.length() && taken < group_limit && result.length() < limit {
+        result.push(list[i])
+        taken = taken + 1
+        i = i + stride
+      }
+    }
+    d = d + 1
   }
   result
 }

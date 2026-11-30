@@ -254,6 +254,27 @@ fn ccd_add_aa(
 }
 
 ///|
+fn ccd_nuc_atoms(id : String) -> Array[CcdAtom] {
+  let names = biotite3_residue_name_template(id)
+  let atoms : Array[CcdAtom] = Array(capacity=names.length())
+  for name in names {
+    let element = if name.length() > 0 {
+      name.unsafe_get(0).unsafe_to_char().to_string()
+    } else {
+      ""
+    }
+    atoms.push(CcdAtom::{
+      name,
+      element,
+      charge: 0,
+      leaving_atom: false,
+      aromatic: false,
+    })
+  }
+  atoms
+}
+
+///|
 fn ccd_add_nuc(
   m : Map[String, CcdEntry],
   id : String,
@@ -270,7 +291,7 @@ fn ccd_add_nuc(
       "RNA linking"
     },
     formula: "",
-    atoms: [],
+    atoms: ccd_nuc_atoms(id),
     bonds: [],
     parent: "",
     one_letter_code: one,

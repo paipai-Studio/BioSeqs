@@ -351,3 +351,68 @@ pub fn AtomArray::standardize_order(self : AtomArray) -> AtomArray {
   }
   AtomArray::from_atoms(reordered)
 }
+
+///|
+/// Atom names of a residue template, in CCD order.
+pub fn residue_atoms(code : String) -> Array[String] {
+  match ccd_lookup(code.to_upper()) {
+    Some(entry) => {
+      let result : Array[String] = Array(capacity=entry.atoms.length())
+      for atom in entry.atoms {
+        result.push(atom.name)
+      }
+      result
+    }
+    None => []
+  }
+}
+
+///|
+pub fn is_amino_acid(code : String) -> Bool {
+  link_type(code).contains("peptide")
+}
+
+///|
+pub fn is_nucleotide(code : String) -> Bool {
+  let kind = link_type(code)
+  kind.contains("DNA") || kind.contains("RNA") || kind.contains("nucleotide")
+}
+
+///|
+/// Heuristic element symbol from an atom name (first alphabetic character).
+/// Metal ions with two-letter symbols should use the element column instead.
+pub fn atom_element(atom_name : String) -> String {
+  let name = atom_name.trim().to_owned()
+  if name.length() == 0 {
+    ""
+  } else {
+    let first = name.unsafe_get(0).unsafe_to_char()
+    if first >= '0' && first <= '9' && name.length() > 1 {
+      name.unsafe_get(1).unsafe_to_char().to_string()
+    } else {
+      first.to_string()
+    }
+  }
+}
+
+///|
+pub fn atom_is_backbone(atom_name : String) -> Bool {
+  match to_uppercase(atom_name) {
+    "N"
+    | "CA"
+    | "C"
+    | "O"
+    | "OXT"
+    | "P"
+    | "OP1"
+    | "OP2"
+    | "O5'"
+    | "C5'"
+    | "C4'"
+    | "C3'"
+    | "O3'"
+    | "C2'"
+    | "C1'" => true
+    _ => false
+  }
+}

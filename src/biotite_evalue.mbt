@@ -23,6 +23,21 @@ pub fn BiotiteEValueEstimator::new(
 }
 
 ///|
+/// Create an estimator from the published Karlin-Altschul parameters of a
+/// standard substitution matrix. Unknown names fall back to the defaults.
+pub fn BiotiteEValueEstimator::for_matrix(
+  name : String,
+) -> BiotiteEValueEstimator {
+  match to_uppercase(name.trim().to_owned()) {
+    "BLOSUM62" => { lambda: 0.3176, k: 0.134, h: 0.40, }
+    "BLOSUM50" => { lambda: 0.2299, k: 0.075, h: 0.33, }
+    "BLOSUM80" => { lambda: 0.3430, k: 0.177, h: 0.66, }
+    "PAM250" => { lambda: 0.229, k: 0.014, h: 0.33, }
+    _ => BiotiteEValueEstimator::new()
+  }
+}
+
+///|
 /// Estimate Karlin-Altschul parameters from a substitution matrix
 /// and background frequencies.
 /// Lambda is found by solving
