@@ -220,3 +220,63 @@ test "bgzf_writer_tell" {
     _ => assert_true(false)
   }
 }
+
+///|
+/// Dynamic-Huffman blocks round-trip and beat fixed Huffman on repetitive data.
+test "bgzf_dynamic_huffman_roundtrip_and_ratio" {
+  let unit = "ACGTACGTACGTACGTACGTACGTACGTACGT\n"
+  let text = unit.repeat(2000)
+  let compressed = @src.bgzf_compress(text) catch { _ => "" }
+  let restored = @src.bgzf_decompress(compressed) catch { _ => "" }
+  assert_eq(restored, text)
+  assert_true(compressed.length() < text.length() / 20)
+  let blocks = @src.bgzf_blocks(compressed) catch { _ => [] }
+  assert_true(blocks.length() > 0)
+  // First DEFLATE payload byte follows the 18-byte BGZF header:
+  // BFINAL=1 in bit 0, BTYPE=10 in bits 1-2.
+  let first = compressed.unsafe_get(18).to_int() & 0xFF
+  assert_eq((first >> 1) & 0x03, 2)
+}
+
+///|
+/// A concatenation of two BGZF streams is scanned as one block table.
+test "bgzf_blocks_multi_stream" {
+  let part1 = ">chr1\nACGTACGT\nACGTACGT\n"
+  let part2 = ">chr2\nTTTTAAAA\n"
+  let s1 = @src.bgzf_compress(part1) catch { _ => "" }
+  let s2 = @src.bgzf_compress(part2) catch { _ => "" }
+  let multi = s1 + s2
+  let blocks = @src.bgzf_blocks(multi) catch { _ => [] }
+  assert_eq(blocks.length(), 4)
+  assert_eq(blocks[0].data_length, part1.length())
+  assert_eq(blocks[1].data_length, 0)
+  assert_eq(blocks[2].start_offset, s1.length())
+  assert_eq(blocks[2].data_offset, part1.length())
+  assert_eq(blocks[2].data_length, part2.length())
+  assert_eq(blocks[3].data_length, 0)
+}
+
+///|
+/// BgzfReader reads across the empty EOF block into the next stream.
+test "bgzf_reader_multi_stream_read" {
+  let part1 = ">chr1\nACGTACGT\n"
+  let part2 = ">chr2\nTTTTAAAA\n"
+  let s1 = @src.bgzf_compress(part1) catch { _ => "" }
+  let s2 = @src.bgzf_compress(part2) catch { _ => "" }
+  try {
+    let reader = @src.BgzfReader::new(s1 + s2)
+    let all = reader.read()
+    assert_eq(all, part1 + part2)
+    let again = @src.BgzfReader::new(s1 + s2)
+    let line1 = again.readline()
+    let line2 = again.readline()
+    let line3 = again.readline()
+    let line4 = again.readline()
+    assert_eq(line1, ">chr1\n")
+    assert_eq(line2, "ACGTACGT\n")
+    assert_eq(line3, ">chr2\n")
+    assert_eq(line4, "TTTTAAAA\n")
+  } catch {
+    _ => assert_true(false)
+  }
+}

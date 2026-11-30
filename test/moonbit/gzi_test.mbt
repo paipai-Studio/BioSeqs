@@ -59,3 +59,39 @@ test "gzi_fasta_fetch_all" {
   let whole = fa.fetch_all("chr1") catch { _ => abort("fetch_all") }
   assert_eq(whole, "ACGTACGTACGTACGT")
 }
+
+///|
+/// Compiled FASTA split across two BGZF streams is fetched by global coordinate.
+test "gzi_multi_stream_fetch" {
+  let part1 = ">chr1\nACGTACGT\nACGTACGT\n"
+  let part2 = ">chr2\nTTTTAAAA\n"
+  let s1 = @src.bgzf_compress(part1) catch { _ => abort("compress1") }
+  let s2 = @src.bgzf_compress(part2) catch { _ => abort("compress2") }
+  let multi = s1 + s2
+  let full = part1 + part2
+  let fai = @src.write_fai(@src.build_fai(full))
+  let gzi = @src.build_gzi_from_bgzf(multi) catch { _ => abort("build gzi") }
+  let fa = @src.GziFasta::open(multi, fai, gzi) catch { _ => abort("open") }
+  let one = fa.fetch("chr1", 2, 10) catch { _ => abort("fetch1") }
+  assert_eq(one, "GTACGTAC")
+  let two = fa.fetch("chr2", 0, 8) catch { _ => abort("fetch2") }
+  assert_eq(two, "TTTTAAAA")
+  let all = fa.fetch_all("chr2") catch { _ => abort("fetch_all") }
+  assert_eq(all, "TTTTAAAA")
+}
+
+///|
+/// A single stream split into multiple BGZF blocks fetches across block edges.
+test "gzi_multiblock_fetch" {
+  let seq = String::make(200000, 'A')
+  let text = ">big\n" + seq + "\n"
+  let fai = @src.write_fai(@src.build_fai(text))
+  let bgzf = @src.bgzf_compress(text) catch { _ => abort("compress") }
+  let gzi = @src.build_gzi_from_bgzf(bgzf) catch { _ => abort("build gzi") }
+  let fa = @src.GziFasta::open(bgzf, fai, gzi) catch { _ => abort("open") }
+  let sub = fa.fetch("big", 100000, 100010) catch { _ => abort("fetch") }
+  assert_eq(sub, "AAAAAAAAAA")
+  let whole = fa.fetch_all("big") catch { _ => abort("fetch_all") }
+  assert_eq(whole.length(), 200000)
+  assert_eq(whole.unsafe_get(0), 'A')
+}

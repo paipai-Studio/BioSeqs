@@ -107,12 +107,23 @@ fn bgzf_fixed_dist_symbol(d : Int32) -> (Int32, Int32, Int32) {
 }
 
 ///|
-/// Compress `payload` into a single fixed-Huffman DEFLATE stream (BFINAL=1).
-fn bgzf_fixed_compress(payload : String) -> String {
-  let n = payload.length()
-  let bw = BgzfBitWriter::new()
-  let lit_codes : Array[Int32] = Array::make(288, 0)
-  let lit_lens : Array[Int32] = Array::make(288, 0)
+/// One LZ77 token: either a literal byte (`lit >= 0`, `len_sym < 0`) or a
+/// length/distance pair. Length and distance symbols are already resolved to
+/// their DEFLATE symbol numbers plus extra-bit payloads, so both the fixed and
+/// the dynamic Huffman encoders can replay the same token stream.
+struct BgzfToken {
+  lit : Int32
+  len_sym : Int32
+  len_extra_bits : Int32
+  len_extra_val : Int32
+  dist_sym : Int32
+  dist_extra_bits : Int32
+  dist_extra_val : Int32
+}
+
+///|
+fn bgzf_fixed_lit_codes() -> Array[Int32] {
+  let codes : Array[Int32] = Array::make(288, 0)
   for i = 0; i < 288; i = i + 1 {
     let code = if i <= 143 {
       0x30 + i
@@ -132,16 +143,43 @@ fn bgzf_fixed_compress(payload : String) -> String {
     } else {
       8
     }
-    lit_codes[i] = bgzf_fixed_reverse(code, len)
-    lit_lens[i] = len
+    codes[i] = bgzf_fixed_reverse(code, len)
   }
-  let dist_codes : Array[Int32] = Array::make(32, 0)
+  codes
+}
+
+///|
+fn bgzf_fixed_lit_lens() -> Array[Int32] {
+  let lens : Array[Int32] = Array::make(288, 0)
+  for i = 0; i < 288; i = i + 1 {
+    lens[i] = if i <= 143 {
+      8
+    } else if i <= 255 {
+      9
+    } else if i <= 279 {
+      7
+    } else {
+      8
+    }
+  }
+  lens
+}
+
+///|
+fn bgzf_fixed_dist_codes() -> Array[Int32] {
+  let codes : Array[Int32] = Array::make(32, 0)
   for i = 0; i < 32; i = i + 1 {
-    dist_codes[i] = bgzf_fixed_reverse(i, 5)
+    codes[i] = bgzf_fixed_reverse(i, 5)
   }
-  // BFINAL=1, BTYPE=01
-  bw.put(1, 1)
-  bw.put(1, 2)
+  codes
+}
+
+///|
+/// Tokenize `payload` with greedy LZ77 (3-byte hash chain, depth 64). The
+/// resulting stream is shared by the fixed- and dynamic-Huffman encoders.
+fn bgzf_lz77_tokens(payload : String) -> Array[BgzfToken] {
+  let n = payload.length()
+  let tokens : Array[BgzfToken] = Array(capacity=n / 2 + 1)
   let head : Map[Int32, Int32] = Map([])
   let prev : Array[Int32] = Array::make(n, -1)
   let mut i = 0
@@ -179,15 +217,16 @@ fn bgzf_fixed_compress(payload : String) -> String {
     }
     if best_len >= 3 {
       let (len_sym, len_extra, len_val) = bgzf_fixed_len_symbol(best_len)
-      bw.put(lit_codes[len_sym], lit_lens[len_sym])
-      if len_extra > 0 {
-        bw.put(len_val, len_extra)
-      }
       let (dist_sym, dist_extra, dist_val) = bgzf_fixed_dist_symbol(best_dist)
-      bw.put(dist_codes[dist_sym], 5)
-      if dist_extra > 0 {
-        bw.put(dist_val, dist_extra)
-      }
+      tokens.push(BgzfToken::{
+        lit: -1,
+        len_sym,
+        len_extra_bits: len_extra,
+        len_extra_val: len_val,
+        dist_sym,
+        dist_extra_bits: dist_extra,
+        dist_extra_val: dist_val,
+      })
       let mut p = i + 1
       while p < i + best_len && p + 2 < n {
         let b0 = payload.unsafe_get(p).to_int() & 0xFF
@@ -201,12 +240,53 @@ fn bgzf_fixed_compress(payload : String) -> String {
       i = i + best_len
     } else {
       let b = payload.unsafe_get(i).to_int() & 0xFF
-      bw.put(lit_codes[b], lit_lens[b])
+      tokens.push(BgzfToken::{
+        lit: b,
+        len_sym: -1,
+        len_extra_bits: 0,
+        len_extra_val: 0,
+        dist_sym: 0,
+        dist_extra_bits: 0,
+        dist_extra_val: 0,
+      })
       i = i + 1
+    }
+  }
+  tokens
+}
+
+///|
+/// Emit a fixed-Huffman (BTYPE=01) DEFLATE stream (BFINAL=1) for `tokens`.
+fn bgzf_fixed_emit(tokens : Array[BgzfToken]) -> String {
+  let bw = BgzfBitWriter::new()
+  let lit_codes = bgzf_fixed_lit_codes()
+  let lit_lens = bgzf_fixed_lit_lens()
+  let dist_codes = bgzf_fixed_dist_codes()
+  // BFINAL=1, BTYPE=01
+  bw.put(1, 1)
+  bw.put(1, 2)
+  for t in tokens {
+    if t.len_sym < 0 {
+      bw.put(lit_codes[t.lit], lit_lens[t.lit])
+    } else {
+      bw.put(lit_codes[t.len_sym], lit_lens[t.len_sym])
+      if t.len_extra_bits > 0 {
+        bw.put(t.len_extra_val, t.len_extra_bits)
+      }
+      bw.put(dist_codes[t.dist_sym], 5)
+      if t.dist_extra_bits > 0 {
+        bw.put(t.dist_extra_val, t.dist_extra_bits)
+      }
     }
   }
   bw.put(lit_codes[256], lit_lens[256])
   bw.finish()
+}
+
+///|
+/// Compress `payload` into a single fixed-Huffman DEFLATE stream (BFINAL=1).
+fn bgzf_fixed_compress(payload : String) -> String {
+  bgzf_fixed_emit(bgzf_lz77_tokens(payload))
 }
 
 ///|

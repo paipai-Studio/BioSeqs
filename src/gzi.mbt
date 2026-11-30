@@ -76,6 +76,10 @@ fn gzi_write_u64(buf : StringBuilder, v : Int64) -> Unit {
 
 ///|
 /// Build a `.gzi` table from a BGZF stream by recording each block start.
+/// For concatenated streams every data block (including blocks after an
+/// empty EOF block) gets one entry; `compressed_offset` is the absolute byte
+/// offset in the concatenated file and the 16-bit field stays 0 because each
+/// entry marks the start of a block.
 pub fn build_gzi_from_bgzf(bgzf_data : String) -> String raise GziError {
   let blocks = bgzf_blocks(bgzf_data) catch {
     _ => raise GziError("Cannot scan BGZF blocks")
@@ -91,19 +95,29 @@ pub fn build_gzi_from_bgzf(bgzf_data : String) -> String raise GziError {
 }
 
 ///|
+/// Internal map entry: the global uncompressed start of one data block and
+/// the absolute compressed offset of that block. Built by scanning the BGZF
+/// bytes, so concatenated streams map correctly (each stream restarts its own
+/// block offsets but contributes a contiguous slice of uncompressed data).
+struct GziBlock {
+  uncompressed : Int64
+  compressed : Int64
+}
+
+///|
 /// Map an uncompressed byte offset to a BGZF virtual offset.
-fn gzi_virtual_offset(entries : Array[GziEntry], offset : Int32) -> Int64 {
+fn gzi_virtual_offset(blocks : Array[GziBlock], offset : Int64) -> Int64 {
   let mut found = 0
-  for i = 0; i < entries.length(); i = i + 1 {
-    if entries[i].uncompressed_offset <= offset {
+  for i = 0; i < blocks.length(); i = i + 1 {
+    if blocks[i].uncompressed <= offset {
       found = i
     } else {
       break
     }
   }
-  let base = entries[found]
-  let within = offset - base.uncompressed_offset
-  (base.compressed_offset << 16) | within.to_int64()
+  let base = blocks[found]
+  let within = offset - base.uncompressed
+  (base.compressed << 16) | (within & 0xFFFFL)
 }
 
 ///|
@@ -112,6 +126,7 @@ pub struct GziFasta {
   data : String
   index : FastaIndex
   gzi : Array[GziEntry]
+  blocks : Array[GziBlock]
 }
 
 ///|
@@ -133,7 +148,22 @@ pub fn GziFasta::open(
   }
   let gzi = parse_gzi(gzi_data)
   ignore(gzi_reader(bgzf_data))
-  GziFasta::{ data: bgzf_data, index, gzi, }
+  let scanned = bgzf_blocks(bgzf_data) catch {
+    _ => raise GziError("Cannot scan BGZF blocks")
+  }
+  let blocks : Array[GziBlock] = Array(capacity=scanned.length())
+  for b in scanned {
+    if b.data_length > 0 {
+      blocks.push(GziBlock::{
+        uncompressed: b.data_offset.to_int64(),
+        compressed: b.start_offset.to_int64(),
+      })
+    }
+  }
+  if blocks.length() == 0 {
+    raise GziError("BGZF FASTA contains no data blocks")
+  }
+  GziFasta::{ data: bgzf_data, index, gzi, blocks, }
 }
 
 ///|
@@ -163,7 +193,7 @@ pub fn GziFasta::fetch(
     last % rec.line_len +
     1
   let reader = gzi_reader(self.data)
-  let vo = gzi_virtual_offset(self.gzi, start_off)
+  let vo = gzi_virtual_offset(self.blocks, start_off.to_int64())
   reader.seek(vo) catch {
     _ => raise GziError("Cannot seek in BGZF FASTA")
   }

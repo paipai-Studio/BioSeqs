@@ -782,13 +782,21 @@ pub fn bgzf_split_virtual_offset(virtual_offset : Int64) -> (Int32, Int32) {
 }
 
 ///|
-/// Build one BGZF block around an uncompressed payload, using a single
-/// final stored DEFLATE block.
+/// Build one BGZF block around an uncompressed payload. The payload is
+/// tokenized once, then encoded with both fixed and dynamic Huffman; the
+/// smaller DEFLATE stream is kept (stored is used when neither shrinks).
 fn bgzf_build_block(payload : String) -> String {
   let n = payload.length()
-  let compressed = bgzf_fixed_compress(payload)
-  // Use fixed-Huffman DEFLATE only when it actually shrinks the payload and
-  // the resulting BGZF block still fits in 64 KiB.
+  let tokens = bgzf_lz77_tokens(payload)
+  let fixed = bgzf_fixed_emit(tokens)
+  let dynamic = bgzf_dynamic_emit(tokens)
+  let compressed = if dynamic.length() < fixed.length() {
+    dynamic
+  } else {
+    fixed
+  }
+  // Use a compressed DEFLATE block only when it actually shrinks the payload
+  // and the resulting BGZF block still fits in 64 KiB.
   if 18 + compressed.length() + 8 <= 65536 && compressed.length() + 5 < n {
     return bgzf_pack_block(payload, compressed)
   }
@@ -924,6 +932,9 @@ pub extend BgzfBlockInfo with @moonbitlang/core/debug.Debug::{to_repr}
 
 ///|
 /// Scan a BGZF stream and describe every block without decompressing.
+/// Concatenated streams are supported: each stream's empty EOF block is kept
+/// in the result and scanning continues with the next stream's blocks, with
+/// `data_offset` accumulating across stream boundaries.
 pub fn bgzf_blocks(data : String) -> Array[BgzfBlockInfo] raise BgzfError {
   let blocks : Array[BgzfBlockInfo] = Array(capacity=0)
   let n = data.length()
@@ -955,10 +966,6 @@ pub fn bgzf_blocks(data : String) -> Array[BgzfBlockInfo] raise BgzfError {
     })
     data_offset = data_offset + isize
     pos = pos + block_len
-    if isize == 0 {
-      // Canonical empty EOF block; nothing can follow meaningfully.
-      break
-    }
   }
   blocks
 }
@@ -1062,8 +1069,10 @@ pub fn BgzfReader::read(
     }
     let info = self.blocks[self.block_index]
     if info.data_length == 0 {
-      // Empty EOF block.
-      break
+      // Empty EOF block: skip it and continue with a concatenated stream.
+      self.block_index = self.block_index + 1
+      self.within = 0
+      continue
     }
     if remaining is Some(0) {
       break
@@ -1102,7 +1111,10 @@ pub fn BgzfReader::readline(self : BgzfReader) -> String raise BgzfError {
     }
     let info = self.blocks[self.block_index]
     if info.data_length == 0 {
-      break
+      // Empty EOF block: skip it and continue with a concatenated stream.
+      self.block_index = self.block_index + 1
+      self.within = 0
+      continue
     }
     let text = self.decompressed_current()
     // Search for newline within the current block remainder.
