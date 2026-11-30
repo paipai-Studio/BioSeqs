@@ -195,55 +195,19 @@ fn parse_vcf_record(line : String, sample_names : Array[String]) -> VcfRecord? {
 ///|
 /// Parse VCF content from string.
 pub fn parse_vcf(content : String) -> VcfFile {
-  let meta_headers = Array(capacity=0)
-  let mut fixed_header : VcfFixedHeader? = None
+  let reader = VcfTextReader::open(content)
   let records = Array(capacity=0)
-
-  let lines = content.split("\n").to_array()
-  let mut i = 0
-  let n = lines.length()
-  while i < n {
-    let line = lines[i].to_owned()
-    let line_len = line.length()
-    if line_len == 0 {
-      i = i + 1
-      continue
+  while true {
+    match reader.next() {
+      Some(record) => records.push(record)
+      None => break
     }
-
-    if line.unsafe_get(0).to_int() == '#'.to_int() {
-      if line.length() > 1 && line.unsafe_get(1).to_int() == '#'.to_int() {
-        let meta_opt = parse_vcf_meta_header(line)
-        if meta_opt is Some(_) {
-          meta_headers.push(meta_opt.unwrap())
-        }
-      } else {
-        let fixed_opt = parse_vcf_fixed_header(line)
-        if fixed_opt is Some(_) {
-          fixed_header = fixed_opt
-        }
-      }
-    } else {
-      let sample_names = match fixed_header {
-        Some(h) => {
-          let names = Array(capacity=0)
-          let mut j = 9
-          while j < h.columns.length() {
-            names.push(h.columns[j])
-            j = j + 1
-          }
-          names
-        }
-        None => []
-      }
-      let record_opt = parse_vcf_record(line, sample_names)
-      if record_opt is Some(_) {
-        records.push(record_opt.unwrap())
-      }
-    }
-    i = i + 1
   }
-
-  VcfFile::{ meta_headers, fixed_header, records, }
+  VcfFile::{
+    meta_headers: reader.meta_headers(),
+    fixed_header: reader.fixed_header(),
+    records,
+  }
 }
 
 ///|

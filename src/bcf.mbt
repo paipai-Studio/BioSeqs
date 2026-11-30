@@ -563,15 +563,15 @@ pub fn parse_bcf_header(data : String) -> BcfHeader raise BcfError {
 ///|
 /// Parse a whole BCF byte stream (header + all records).
 pub fn parse_bcf(data : String) -> BcfFile raise BcfError {
-  let header = parse_bcf_header(data)
-  let mut off = 9 + bcf_read_u32(data, 5)
+  let reader = BcfBytesReader::open(data)
   let records : Array[BcfRecord] = []
-  while off < data.length() {
-    let (record, next) = bcf_parse_record(data, off, header)
-    records.push(record)
-    off = next
+  while true {
+    match reader.next() {
+      Some(record) => records.push(record)
+      None => break
+    }
   }
-  BcfFile::{ header, records, }
+  BcfFile::{ header: reader.header(), records, }
 }
 
 ///|

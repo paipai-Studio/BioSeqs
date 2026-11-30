@@ -623,34 +623,15 @@ fn parse_bam_record(
 
 ///|
 pub fn parse_bam(data : String) -> BamFile raise BamError {
-  let n = data.length()
-  if n < 4 {
-    raise BamError("BAM file too short")
-  }
-
-  for i = 0; i < 4; i = i + 1 {
-    if data.unsafe_get(i).to_int() != bam_magic[i] {
-      raise BamError("Invalid BAM magic number")
-    }
-  }
-
-  let (header, pos) = parse_bam_header(data, 4)
-
+  let reader = BamBytesReader::open(data)
   let records = Array(capacity=0)
-  let mut current_pos = pos
-  while current_pos < n {
-    let (block_size, pos_new) = read_int32_le(data, current_pos)
-    if pos_new + block_size > n {
-      break
+  while true {
+    match reader.next() {
+      Some(record) => records.push(record)
+      None => break
     }
-
-    let (record, _) = parse_bam_record(data, pos_new, pos_new + block_size)
-
-    records.push(record)
-    current_pos = pos_new + block_size
   }
-
-  BamFile::{ header, records, }
+  BamFile::{ header: reader.header(), records, }
 }
 
 ///|
