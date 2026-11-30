@@ -311,9 +311,9 @@ BioSeqs 是一个基于 **MoonBit** 语言开发的生物信息学工具库，�
 | **Biostrings** | Biostrings | 生物序列字符串操作：字母表、反向互补、翻译、模式匹配、PDict 字典匹配、vcountPattern/vmatchPattern、pairwiseAlignment、核苷酸/蛋白质频率 |
 | **InteractionSet** | InteractionSet | 染色质互作数据：Anchor/InteractionSet 结构、Hi-C 互作矩阵、区域对操作、距离计算、重叠检测 |
 | **SeqArray** | SeqArray | GDS 层级容器（GdsNode/GdsFile 路径寻址、GdsInt/Double/String/Int2D/Int3D 值类型）、seqVCF2GDS VCF 导入（样本/变异/基因型三节点）、SeqVarData 过滤视图（seqSetFilter 语义：sample/variant/chrom/range 过滤与 reset）、基因型剂量提取（0/1/2 计数、-1 缺失、单倍型/多等位基因/缺失处理）、allele_frequencies/missing_rates/summary（seqSummary）与 apply_per_variant 逐变异统计 |
-| **BAM 记录解析** | htslib/pysam | BAM 二进制比对记录解析（标准 htslib 布局）：32 字节核心头（bin_mq_nl/flag_nc 打包）、CIGAR、4-bit 序列解码（=ACMGRSVTWYHKDBN）、Phred 质量、辅助 tags（A/c/C/s/S/i/I/f/Z/H/B 数组类型）、flag 位解码（paired/proper/unmapped/reverse/read1/read2/secondary/supplementary/qcfail/duplicate）、cigarstring；**写出**：`BamFile::to_bam_bytes`（未压缩 BAM 编码，header + 32 字节核心头 + qname/CIGAR/4-bit seq/Phred qual/aux tags 的逆向序列化）+ `to_bgzf_bytes`（BGZF stored 块压缩，`bgzf_compress` 复用） |
-| **BAM 比对几何** | htslib/pysam | BAM 记录比对几何：`reference_start`/`reference_end`（0-based）、`get_reference_positions`（full_length 时 I/S 置 None、D/N 跳过）、`get_overlap`（与半开区间的对齐碱基重叠数，M/=/X 计数）、`get_aligned_pairs`（query↔ref 坐标对，matches_only 过滤）、query 访问器（`query_sequence`/`query_qualities`/`query_length`/`infer_query_length` CIGAR 推导 M+I+S+=+X） |
-| **BAM pileup** | htslib/pysam | BAM 比对堆垛（`pileup`）：按参考位置产出一列覆盖 reads，每条给出 `query_position`（D/N 为 None）、`is_del`/`is_refskip`（htslib 的 N 同时置双标志的语义）、`indel`（前一个碱基后的 I 正 / D 负长度），匹配 pysam `stepper="all"` 语义 |
+| **BAM 记录解析** | htslib/pysam | BAM 二进制比对记录解析（标准 htslib 布局）：32 字节核心头（bin_mq_nl/flag_nc 打包）、CIGAR、4-bit 序列解码（=ACMGRSVTWYHKDBN）、Phred 质量、辅助 tags（A/c/C/s/S/i/I/f/Z/H/B 数组类型）、flag 位解码（paired/proper/unmapped/reverse/read1/read2/secondary/supplementary/qcfail/duplicate）、cigarstring；**写出**：`BamFile::to_bam_bytes`（未压缩 BAM 编码，header + 32 字节核心头 + qname/CIGAR/4-bit seq/Phred qual/aux tags 的逆向序列化）+ `to_bgzf_bytes`（BGZF stored 块压缩，`bgzf_compress` 复用）；B 数组 tag 保留 `B:c/B:C/B:s/B:S/B:i/B:f` 子类型，SAM 文本与 BAM 字节双向 round-trip |
+| **BAM 比对几何** | htslib/pysam | BAM 记录比对几何：`reference_start`/`reference_end`（0-based）、`get_reference_positions`（full_length 时 I/S 置 None、D/N 跳过）、`get_overlap`（与半开区间的对齐碱基重叠数，M/=/X 计数）、`get_aligned_pairs`（query↔ref 坐标对，matches_only 过滤）、query 访问器（`query_sequence`/`query_qualities`/`query_length`/`infer_query_length` CIGAR 推导 M+I+S+=+X）；长 CIGAR（>65535 op）按 htslib 规范以 `kS mN` 占位 + `CG:B:I` 存储，解析时自动展开并消费 CG |
+| **BAM pileup** | htslib/pysam | BAM 比对堆垛（`pileup`）：按参考位置产出一列覆盖 reads，每条给出 `query_position`（D/N 为 None）、`is_del`/`is_refskip`（htslib 的 N 同时置双标志的语义）、`indel`（前一个碱基后的 I 正 / D 负长度）；支持 `stepper`（all/samtools/nofilter）、`flag_filter`、`ignore_overlaps`、`ignore_orphans`、`min_base_quality`、`max_depth`、`truncate`，默认对齐 pysam |
 | **BAM mpileup** | htslib/samtools | `mpileup`（`samtools/bcftools mpileup` 表格输出 1-6 列）：基于 `pileup`（`stepper="all"`）按参考位置产出 `chrom`/`pos`(1-based)/`ref_base`/`depth`/`bases`/`quals`；bases 编码 `.`/`,`（正/负链匹配）、`A..T`/`a..t` 错配、`N`/`n` 未知碱基、`>`/`<`（正/负链 N refskip）、`*` 缺失、`^`+mapq 读起始、`$` 读结束、`+<len><seq>` 插入 / `-<len><ref>` 缺失标记（对位 htslib `mplp_func`）；quals 每碱基一 Phred+33 字节（缺失/refskip/indel/标记不占质量） |
 | **BAM 统计** | htslib/samtools | `flagstat`（`bam_stat.c` 的 16 项 flag 分类计数：primary/secondary/supplementary/paired/read1/read2/proper/both-mapped/singleton/mate-diff-chr 等）+ `idxstats`（`bam_index.c` 的每参考序列 mapped/unmapped 计数 + `*` 未定位桶） |
 | **BAM index (BAI)** | Rsamtools（HTSlib） | BAI（`.bai`）索引解析：magic、n_ref、每参考序列 fixed-size bin 层级 + 16 kb linear index、末尾 n_no_coor；`bai_reg2bins` 区间→bin 映射、`bai_query` 按半开区间返回 BGZF 虚拟偏移块（配合 `BgzfReader::seek` 随机访问） |
@@ -687,6 +687,7 @@ MD 轨迹分析另提供与 MDAnalysis 的 Python 对拍基准：`test/python/md
 - **局部密度**：`residue_atom_density` 走 `CellList`；单原子 `estimated_voronoi_volume` 仍是 O(N) 最近邻扫描。
 - **K-mer 比对**：`KmerAligner` 在窗口面积 ≤ 250000 时保留仿射间隙最优 DP；更大窗口改用带宽为 `8k`（且不小于长度差）的带状 Needleman-Wunsch，使用线性间隙模型，极端长度差异下可能偏离全 DP 最优解。
 - **碱基配对**：候选残基对通过网格剪枝，供体/受体按残基预分组；残基内氢键仍是供体×受体原子对枚举，未进一步空间索引。
+- **BAM pileup**：`stepper="samtools"` 使用 htslib 默认 0x704 过滤集；`truncate` 仅抑制跨区域边界的 indel 报告，不裁剪 read 本身；BAM 缺失质量（0xff）按 255 处理，不会被 `min_base_quality` 丢弃。
 - **筛查级算法**：MHC 结合、ACMG 自动分级、Vina-lite 对接等按上文标注定位为筛查/教学级，不作为临床或生产精度替代。
 
 ---
@@ -952,7 +953,7 @@ IvanAXu/BioSeqs/
 │   ├── hla_typing_demo/ / sv_caller_demo/ # 第十阶段 K 系列（HLA 分型：参考序列库→读取比对→GL String 闭环；SV 检测：CIGAR/SA tag→DEL/INS/DUP/INV/BND→深度置信度闭环）
 │   └── ... （更多 examples/*_demo/）
 ├── test/
-│   ├── moonbit/                      # MoonBit 单元测试（903 个测试文件，17965 用例）
+│   ├── moonbit/                      # MoonBit 单元测试（906 个测试文件，17977 用例）
 │   │   ├── bio_seq_test.mbt / seqio_wb_test.mbt / ...
 │   │   ├── alignment_test.mbt / pdb_test.mbt / phylo_test.mbt / ...
 │   │   ├── deseq2_test.mbt / rankprod_test.mbt / seurat_test.mbt / scran_test.mbt / ...
@@ -989,7 +990,7 @@ IvanAXu/BioSeqs/
 
 ```bash
 moon build                                              # ✅ 成功
-moon test                                               # ✅ 17965 个测试全部通过（test/moonbit 包）
+moon test                                               # ✅ 17977 个测试全部通过（test/moonbit 包）
 ```
 
 ---
@@ -1024,7 +1025,7 @@ moon test                                               # ✅ 17965 个测试全
 ```bash
 moon build                              # 构建项目（默认 wasm-gc）
 moon build --target native              # 指定后端构建
-moon test                               # 运行全部测试 (17965 个测试用例，test/moonbit 包)
+moon test                               # 运行全部测试 (17977 个测试用例，test/moonbit 包)
 moon test --target native               # 指定后端运行测试
 ```
 

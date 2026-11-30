@@ -92,8 +92,45 @@ pub enum BamTagValue {
   Int(Int32)
   Float(Double)
   Str(String)
-  IntArray(Array[Int32])
-  FloatArray(Array[Double])
+  IntArray(Array[Int32]) // B:i / B:I
+  FloatArray(Array[Double]) // B:f
+  Int8Array(Array[Int32]) // B:c
+  UInt8Array(Array[Int32]) // B:C
+  Int16Array(Array[Int32]) // B:s
+  UInt16Array(Array[Int32]) // B:S
+}
+
+///|
+/// Parse a signed decimal integer. `parse_int` stops at a leading `-`, so SAM
+/// tags such as `-128` would otherwise silently become 0.
+fn bam_parse_signed_int(s : String) -> Int32 {
+  let n = s.length()
+  if n == 0 {
+    return 0
+  }
+  let mut i = 0
+  let neg = s.unsafe_get(0).unsafe_to_char() == '-'
+  if neg {
+    i = 1
+  }
+  if i >= n {
+    return 0
+  }
+  let mut result = 0
+  let zero = '0'.to_int()
+  while i < n {
+    let c = s.unsafe_get(i).to_int()
+    if c < zero || c > zero + 9 {
+      break
+    }
+    result = result * 10 + (c - zero)
+    i = i + 1
+  }
+  if neg {
+    -result
+  } else {
+    result
+  }
 }
 
 ///|
@@ -335,11 +372,18 @@ fn parse_bam_tags(
           arr.push(pair.0)
           p = pair.1
         }
-        tags.push(BamTag::{
-          name,
-          type_code,
-          value: BamTagValue::IntArray(arr),
-        })
+        let value = if subtype == 'c' {
+          BamTagValue::Int8Array(arr)
+        } else if subtype == 'C' {
+          BamTagValue::UInt8Array(arr)
+        } else if subtype == 's' {
+          BamTagValue::Int16Array(arr)
+        } else if subtype == 'S' {
+          BamTagValue::UInt16Array(arr)
+        } else {
+          BamTagValue::IntArray(arr)
+        }
+        tags.push(BamTag::{ name, type_code, value, })
       }
     } else {
       raise BamError("Unknown BAM tag type")
@@ -420,6 +464,76 @@ fn parse_bam_header(
 }
 
 ///|
+/// Expand a placeholder `kS mN` CIGAR using the long-CIGAR `CG:B:I` tag.
+/// htslib stores CIGARs with more than 65535 operations this way; the real
+/// operation list lives in `CG` and the core CIGAR only holds two operations.
+fn bam_expand_long_cigar(
+  cigar : FixedArray[BamCigarElement],
+  cigar_len : Int32,
+  tags : Array[BamTag],
+) -> (FixedArray[BamCigarElement], Int32, Array[BamTag]) {
+  if cigar_len != 2 || cigar.length() != 2 {
+    return (cigar, cigar_len, tags)
+  }
+  if !(cigar[0].op is SoftClip && cigar[1].op is Skip) {
+    return (cigar, cigar_len, tags)
+  }
+  let mut has_cg = false
+  let mut cg_arr : Array[Int32] = []
+  for t in tags {
+    if t.name == "CG" {
+      match t.value {
+        BamTagValue::IntArray(arr) => {
+          has_cg = true
+          cg_arr = arr
+        }
+        _ => ()
+      }
+      break
+    }
+  }
+  if !has_cg {
+    return (cigar, cigar_len, tags)
+  }
+  let expanded : FixedArray[BamCigarElement] = FixedArray::make(
+    cg_arr.length(),
+    BamCigarElement::{ op: BamCigarOp::Match, length: 0, },
+  )
+  for i = 0; i < cg_arr.length(); i = i + 1 {
+    let v = cg_arr[i]
+    expanded[i] = BamCigarElement::{
+      op: cigar_op_from_code(v & 0xF),
+      length: v >> 4,
+    }
+  }
+  let kept : Array[BamTag] = Array(capacity=tags.length())
+  for t in tags {
+    if t.name != "CG" {
+      kept.push(t)
+    }
+  }
+  (expanded, cg_arr.length(), kept)
+}
+
+///|
+/// Reference span consumed by a CIGAR (M/D/N/=/X), used for the `mN`
+/// placeholder of a long CIGAR.
+fn bam_cigar_reference_span(cigar : FixedArray[BamCigarElement]) -> Int32 {
+  let mut span = 0
+  for elem in cigar {
+    match elem.op {
+      BamCigarOp::Match
+      | BamCigarOp::Delete
+      | BamCigarOp::Skip
+      | BamCigarOp::Equal
+      | BamCigarOp::Diff => span = span + elem.length
+      _ => ()
+    }
+  }
+  span
+}
+
+///|
 /// Parse a single BAM alignment record (standard htslib layout).
 fn parse_bam_record(
   data : String,
@@ -480,6 +594,9 @@ fn parse_bam_record(
   let qual = decode_bam_qual(encoded_qual, seq_len)
 
   let (tags, _) = parse_bam_tags(data, pos11, end)
+  let (cigar_expanded, cigar_len_expanded, tags_expanded) = bam_expand_long_cigar(
+    cigar, cigar_len, tags,
+  )
 
   (
     BamRecord::{
@@ -489,16 +606,16 @@ fn parse_bam_record(
       mapq,
       flag,
       l_read_name,
-      cigar_len,
+      cigar_len: cigar_len_expanded,
       l_seq: seq_len,
       next_ref_id,
       next_pos,
       tlen,
       qname,
-      cigar,
+      cigar: cigar_expanded,
       seq,
       qual,
-      tags,
+      tags: tags_expanded,
     },
     pos11,
   )
@@ -1666,14 +1783,106 @@ fn bam_pileup_state(r : BamRecord, p : Int32) -> (Int32?, Bool, Bool, Int32)? {
 }
 
 ///|
-/// Pileup of all records on `contig` over the half-open region [start, stop).
-/// Returns one column per covered reference position, preserving record order
-/// (file order), matching pysam's `stepper="all"` no-filtering behavior.
+/// Effective `flag_filter` for a pysam-style stepper. `"samtools"` filters
+/// unmapped, secondary, QC-fail and duplicate reads (0x704); `"all"` and
+/// `"nofilter"` use the caller's value.
+fn bam_pileup_flag_filter(stepper : String, flag_filter : Int32) -> Int32 {
+  if stepper == "samtools" && flag_filter == 0 {
+    0x704
+  } else {
+    flag_filter
+  }
+}
+
+///|
+/// Record-level pileup filters shared by every stepper.
+fn bam_pileup_record_passes(
+  r : BamRecord,
+  flag_filter : Int32,
+  ignore_orphans : Bool,
+) -> Bool {
+  if (r.flag & 0x4) != 0 {
+    return false // unmapped reads never contribute a column
+  }
+  if (r.flag & flag_filter) != 0 {
+    return false
+  }
+  if ignore_orphans && (r.flag & 0x1) != 0 && (r.flag & 0x2) == 0 {
+    return false
+  }
+  true
+}
+
+///|
+/// Base quality at a pileup observation, or -1 for deletions/refskips.
+fn bam_pileup_base_qual(r : BamRecord, qpos : Int32?) -> Int32 {
+  match qpos {
+    Some(q) =>
+      if q >= 0 && q < r.qual.length() {
+        r.qual.unsafe_get(q).to_int() - 33
+      } else {
+        255
+      }
+    None => -1
+  }
+}
+
+///|
+/// Drop the lower-quality read when two mates of the same fragment overlap.
+/// Equal qualities keep the first observation, matching htslib.
+fn bam_pileup_dedup_overlaps(
+  records : Array[BamRecord],
+  pileups : Array[PileupRead],
+) -> Array[PileupRead] {
+  let n = pileups.length()
+  if n < 2 {
+    return pileups
+  }
+  let keep : Array[Bool] = Array::make(n, true)
+  let best : Map[String, (Int32, Int32)] = Map([])
+  for i = 0; i < n; i = i + 1 {
+    let pr = pileups[i]
+    let r = records[pr.record_index]
+    if (r.flag & 0x1) == 0 || (r.flag & 0x8) != 0 {
+      continue
+    }
+    let q = bam_pileup_base_qual(r, pr.query_position)
+    match best.get(r.qname) {
+      Some((old_i, old_q)) =>
+        if q > old_q {
+          keep[old_i] = false
+          best[r.qname] = (i, q)
+        } else {
+          keep[i] = false
+        }
+      None => best[r.qname] = (i, q)
+    }
+  }
+  let out : Array[PileupRead] = Array(capacity=n)
+  for i = 0; i < n; i = i + 1 {
+    if keep[i] {
+      out.push(pileups[i])
+    }
+  }
+  out
+}
+
+///|
+/// Pileup of records on `contig` over the half-open region [start, stop).
+/// Supports the pysam options `stepper`, `flag_filter`, `ignore_overlaps`,
+/// `ignore_orphans`, `min_base_quality`, `max_depth` and `truncate`.
 pub fn BamFile::pileup(
   self : BamFile,
   contig : String,
   start : Int32,
   stop : Int32,
+  stepper~ : String = "all",
+  flag_filter~ : Int32 = 0,
+  ignore_overlaps~ : Bool = true,
+  ignore_orphans~ : Bool = true,
+  min_base_quality~ : Int32 = 13,
+  max_depth~ : Int32 = 8000,
+  truncate~ : Bool = false,
 ) -> Array[PileupColumn] {
   let mut ref_id = -1
   for j = 0; j < self.header.references.length(); j = j + 1 {
@@ -1682,6 +1891,7 @@ pub fn BamFile::pileup(
       break
     }
   }
+  let effective_filter = bam_pileup_flag_filter(stepper, flag_filter)
   let columns : Array[PileupColumn] = Array(capacity=0)
   for p = start; p < stop; p = p + 1 {
     let pileups : Array[PileupRead] = Array(capacity=0)
@@ -1690,23 +1900,54 @@ pub fn BamFile::pileup(
       if r.ref_id != ref_id {
         continue
       }
+      if !bam_pileup_record_passes(r, effective_filter, ignore_orphans) {
+        continue
+      }
       match bam_pileup_state(r, p) {
-        Some((qp, is_del, is_refskip, ind)) =>
+        Some((qp, is_del, is_refskip, ind)) => {
+          let q = bam_pileup_base_qual(r, qp)
+          if q >= 0 && min_base_quality > 0 && q < min_base_quality {
+            continue
+          }
+          let mut adjusted = ind
+          if truncate {
+            if adjusted > 0 && p + 1 >= stop {
+              adjusted = 0
+            }
+            if adjusted < 0 && p - 1 < start {
+              adjusted = 0
+            }
+          }
           pileups.push(PileupRead::{
             record_index: i,
             query_position: qp,
             is_del,
             is_refskip,
-            indel: ind,
+            indel: adjusted,
           })
+        }
         None => ()
       }
     }
-    if pileups.length() > 0 {
+    let filtered = if ignore_overlaps {
+      bam_pileup_dedup_overlaps(self.records, pileups)
+    } else {
+      pileups
+    }
+    let limited = if max_depth > 0 && filtered.length() > max_depth {
+      let out : Array[PileupRead] = Array(capacity=max_depth)
+      for i = 0; i < max_depth; i = i + 1 {
+        out.push(filtered[i])
+      }
+      out
+    } else {
+      filtered
+    }
+    if limited.length() > 0 {
       columns.push(PileupColumn::{
         reference_pos: p,
-        nsegments: pileups.length(),
-        pileups,
+        nsegments: limited.length(),
+        pileups: limited,
       })
     }
   }
@@ -1939,7 +2180,7 @@ pub fn BamFile::mpileup(
   stop : Int32,
   ref_seq : String,
 ) -> Array[MpileupLine] {
-  let columns = self.pileup(contig, start, stop)
+  let columns = self.pileup(contig, start, stop, min_base_quality=0)
   let lines : Array[MpileupLine] = Array(capacity=0)
   for col in columns {
     let p = col.reference_pos
@@ -2295,7 +2536,7 @@ pub fn bam_count_coverage(
   let c = Array::make(n, 0)
   let g = Array::make(n, 0)
   let t = Array::make(n, 0)
-  let columns = bam.pileup(contig, start, stop)
+  let columns = bam.pileup(contig, start, stop, min_base_quality=0)
   for col in columns {
     let idx = col.reference_pos - start
     if idx < 0 || idx >= n {
@@ -2666,6 +2907,10 @@ pub fn BamRecord::set_tag(
       BamTagValue::Str(_) => 'Z'
       BamTagValue::IntArray(_) => 'B'
       BamTagValue::FloatArray(_) => 'B'
+      BamTagValue::Int8Array(_) => 'B'
+      BamTagValue::UInt8Array(_) => 'B'
+      BamTagValue::Int16Array(_) => 'B'
+      BamTagValue::UInt16Array(_) => 'B'
     }
     new_tags.push(BamTag::{ name: tag, type_code, value, })
   }
@@ -2804,7 +3049,7 @@ pub fn BamFile::count_coverage(
   let c = Array::make(n, 0)
   let g = Array::make(n, 0)
   let t = Array::make(n, 0)
-  let columns = self.pileup(contig, start, stop)
+  let columns = self.pileup(contig, start, stop, min_base_quality=0)
   for col in columns {
     let idx = col.reference_pos - start
     if idx < 0 || idx >= n {
@@ -3647,8 +3892,18 @@ pub fn BamRecord::to_dict(
       BamTagValue::Int(i) => i.to_string()
       BamTagValue::Float(f) => f.to_string()
       BamTagValue::Str(s) => s
-      BamTagValue::IntArray(arr) => arr.map(fn(x) { x.to_string() }).join(",")
-      BamTagValue::FloatArray(arr) => arr.map(fn(x) { x.to_string() }).join(",")
+      BamTagValue::IntArray(arr) =>
+        "i," + arr.map(fn(x) { x.to_string() }).join(",")
+      BamTagValue::FloatArray(arr) =>
+        "f," + arr.map(fn(x) { x.to_string() }).join(",")
+      BamTagValue::Int8Array(arr) =>
+        "c," + arr.map(fn(x) { x.to_string() }).join(",")
+      BamTagValue::UInt8Array(arr) =>
+        "C," + arr.map(fn(x) { x.to_string() }).join(",")
+      BamTagValue::Int16Array(arr) =>
+        "s," + arr.map(fn(x) { x.to_string() }).join(",")
+      BamTagValue::UInt16Array(arr) =>
+        "S," + arr.map(fn(x) { x.to_string() }).join(",")
     }
     dict["tag.\{t.name}"] = vstr
     dict["tag.\{t.name}.type"] = t.type_code.to_string()
@@ -3769,7 +4024,8 @@ pub fn BamRecord::from_dict(
     }
     let value : BamTagValue = match type_code {
       'A' => BamTagValue::Char(first_char)
-      'i' | 'c' | 'C' | 's' | 'S' => BamTagValue::Int(parse_int(val_str))
+      'i' | 'c' | 'C' | 's' | 'S' =>
+        BamTagValue::Int(bam_parse_signed_int(val_str))
       'f' => {
         let d : Double = match parse_double(val_str) {
           Some(v) => v
@@ -3778,17 +4034,45 @@ pub fn BamRecord::from_dict(
         BamTagValue::Float(d)
       }
       'B' => {
-        let parts = val_str.split(",").to_array()
+        let mut subtype : Char = 'i'
+        let mut body = val_str
+        if body.has_prefix("B:") && body.length() >= 3 {
+          subtype = body.unsafe_get(2).unsafe_to_char()
+          body = if body.length() > 4 { body[4:].to_owned() } else { "" }
+        } else if body.length() >= 2 &&
+          (
+            body.unsafe_get(0) == 'c' ||
+            body.unsafe_get(0) == 'C' ||
+            body.unsafe_get(0) == 's' ||
+            body.unsafe_get(0) == 'S' ||
+            body.unsafe_get(0) == 'i' ||
+            body.unsafe_get(0) == 'I' ||
+            body.unsafe_get(0) == 'f'
+          ) &&
+          body.unsafe_get(1) == ',' {
+          subtype = body.unsafe_get(0).unsafe_to_char()
+          body = body[2:].to_owned()
+        }
+        let parts = body.split(",").to_array()
         let ints : Array[Int32] = []
         let floats : Array[Double] = []
         let mut is_all_int : Bool = true
         for p in parts {
           let pstr = p.to_owned()
-          let maybe_int = parse_int(pstr)
-          let is_num = pstr.length() > 0 &&
-            pstr.unsafe_get(0).to_int() >= '0'.to_int() &&
-            pstr.unsafe_get(0).to_int() <= '9'.to_int()
-          if is_num {
+          if pstr.length() == 0 {
+            continue
+          }
+          let maybe_int = bam_parse_signed_int(pstr)
+          let first = pstr.unsafe_get(0).to_int()
+          let is_num = (first >= '0'.to_int() && first <= '9'.to_int()) ||
+            first == '-'.to_int()
+          if subtype == 'f' {
+            let d : Double = match parse_double(pstr) {
+              Some(v) => v
+              None => 0.0
+            }
+            floats.push(d)
+          } else if is_num {
             ints.push(maybe_int)
             floats.push(maybe_int.to_double())
           } else {
@@ -3800,7 +4084,17 @@ pub fn BamRecord::from_dict(
             floats.push(d)
           }
         }
-        if is_all_int {
+        if subtype == 'c' {
+          BamTagValue::Int8Array(ints)
+        } else if subtype == 'C' {
+          BamTagValue::UInt8Array(ints)
+        } else if subtype == 's' {
+          BamTagValue::Int16Array(ints)
+        } else if subtype == 'S' {
+          BamTagValue::UInt16Array(ints)
+        } else if subtype == 'f' {
+          BamTagValue::FloatArray(floats)
+        } else if is_all_int {
           BamTagValue::IntArray(ints)
         } else {
           BamTagValue::FloatArray(floats)

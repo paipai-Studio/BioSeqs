@@ -75,6 +75,10 @@ fn bam_tag_size(tag : BamTag) -> Int32 {
     BamTagValue::Str(s) => s.length() + 1
     BamTagValue::IntArray(arr) => 1 + 4 + arr.length() * 4
     BamTagValue::FloatArray(arr) => 1 + 4 + arr.length() * 4
+    BamTagValue::Int8Array(arr) => 1 + 4 + arr.length()
+    BamTagValue::UInt8Array(arr) => 1 + 4 + arr.length()
+    BamTagValue::Int16Array(arr) => 1 + 4 + arr.length() * 2
+    BamTagValue::UInt16Array(arr) => 1 + 4 + arr.length() * 2
   }
   3 + v
 }
@@ -175,6 +179,38 @@ fn bam_write_tag(tag : BamTag, buf : FixedArray[UInt16], pos : Int32) -> Int32 {
         p = bam_write_f32(buf, p, x)
       }
     }
+    BamTagValue::Int8Array(arr) => {
+      buf[p] = 'c'.to_int().to_uint16()
+      p = p + 1
+      p = bam_write_i32_le(buf, p, arr.length())
+      for x in arr {
+        p = bam_write_u8(buf, p, x)
+      }
+    }
+    BamTagValue::UInt8Array(arr) => {
+      buf[p] = 'C'.to_int().to_uint16()
+      p = p + 1
+      p = bam_write_i32_le(buf, p, arr.length())
+      for x in arr {
+        p = bam_write_u8(buf, p, x)
+      }
+    }
+    BamTagValue::Int16Array(arr) => {
+      buf[p] = 's'.to_int().to_uint16()
+      p = p + 1
+      p = bam_write_i32_le(buf, p, arr.length())
+      for x in arr {
+        p = bam_write_u16_le(buf, p, x)
+      }
+    }
+    BamTagValue::UInt16Array(arr) => {
+      buf[p] = 'S'.to_int().to_uint16()
+      p = p + 1
+      p = bam_write_i32_le(buf, p, arr.length())
+      for x in arr {
+        p = bam_write_u16_le(buf, p, x)
+      }
+    }
   }
   p
 }
@@ -205,12 +241,19 @@ fn bam_write_seq(
 ///|
 fn encode_bam_record(rec : BamRecord) -> String {
   let l_read_name = rec.qname.length() + 1
-  let cigar_len = rec.cigar.length()
+  let real_cigar_len = rec.cigar.length()
+  // htslib caps the core CIGAR field at 65535 operations; longer CIGARs
+  // are written as the `kS mN` placeholder plus a `CG:B:I` tag.
+  let long_cigar = real_cigar_len > 65535
+  let cigar_len = if long_cigar { 2 } else { real_cigar_len }
   let l_seq = rec.l_seq
   let seq_bytes = (l_seq + 1) / 2
   let mut tags_size = 0
   for t in rec.tags {
     tags_size = tags_size + bam_tag_size(t)
+  }
+  if long_cigar {
+    tags_size = tags_size + 3 + 1 + 4 + real_cigar_len * 4
   }
   let body = 32 + l_read_name + cigar_len * 4 + seq_bytes + l_seq + tags_size
   let total = 4 + body
@@ -236,8 +279,14 @@ fn encode_bam_record(rec : BamRecord) -> String {
   p = p + l_read_name
 
   // CIGAR
-  for elem in rec.cigar {
-    p = bam_write_i32_le(buf, p, (elem.length << 4) | cigar_op_code(elem.op))
+  if long_cigar {
+    let ref_span = bam_cigar_reference_span(rec.cigar)
+    p = bam_write_i32_le(buf, p, (l_seq << 4) | 4) // kS
+    p = bam_write_i32_le(buf, p, (ref_span << 4) | 3) // mN
+  } else {
+    for elem in rec.cigar {
+      p = bam_write_i32_le(buf, p, (elem.length << 4) | cigar_op_code(elem.op))
+    }
   }
 
   // SEQ
@@ -254,6 +303,18 @@ fn encode_bam_record(rec : BamRecord) -> String {
   // AUX tags
   for t in rec.tags {
     p = bam_write_tag(t, buf, p)
+  }
+  if long_cigar {
+    // CG:B:I, one packed (length << 4 | op) per operation
+    buf[p] = 'C'.to_int().to_uint16()
+    buf[p + 1] = 'G'.to_int().to_uint16()
+    buf[p + 2] = 'B'.to_int().to_uint16()
+    buf[p + 3] = 'I'.to_int().to_uint16()
+    p = p + 4
+    p = bam_write_i32_le(buf, p, real_cigar_len)
+    for elem in rec.cigar {
+      p = bam_write_i32_le(buf, p, (elem.length << 4) | cigar_op_code(elem.op))
+    }
   }
 
   unsafe_from_uint16_fixedarray(buf)

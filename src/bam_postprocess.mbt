@@ -123,8 +123,67 @@ fn bam_pp_is_float_str(s : String) -> Bool {
 ///|
 /// SAM tag 值(纯值字符串) -> BamTagValue(类型推断: 整数/浮点/单字符/串).
 fn bam_pp_tag_value(value : String) -> (Char, BamTagValue) {
+  let mut is_b_array = false
+  let mut subtype : Char = 'i'
+  let mut body = value
+  if value.has_prefix("B:") && value.length() >= 3 {
+    subtype = value.unsafe_get(2).unsafe_to_char()
+    body = if value.length() > 4 { value[4:].to_owned() } else { "" }
+    is_b_array = true
+  } else if value.length() >= 2 &&
+    value.unsafe_get(1) == ',' &&
+    (
+      value.unsafe_get(0) == 'c' ||
+      value.unsafe_get(0) == 'C' ||
+      value.unsafe_get(0) == 's' ||
+      value.unsafe_get(0) == 'S' ||
+      value.unsafe_get(0) == 'i' ||
+      value.unsafe_get(0) == 'I' ||
+      value.unsafe_get(0) == 'f'
+    ) {
+    subtype = value.unsafe_get(0).unsafe_to_char()
+    body = value[2:].to_owned()
+    is_b_array = true
+  }
+  if is_b_array {
+    let parts = body.split(",").to_array()
+    let ints : Array[Int32] = []
+    let floats : Array[Double] = []
+    for p in parts {
+      let pstr = p.to_owned()
+      if pstr.length() == 0 {
+        continue
+      }
+      let first = pstr.unsafe_get(0).to_int()
+      let is_num = (first >= '0'.to_int() && first <= '9'.to_int()) ||
+        first == '-'.to_int()
+      if subtype == 'f' {
+        floats.push(parse_float_str(pstr).unwrap_or(0.0))
+      } else if is_num {
+        let v = bam_parse_signed_int(pstr)
+        ints.push(v)
+        floats.push(v.to_double())
+      } else {
+        floats.push(parse_float_str(pstr).unwrap_or(0.0))
+      }
+    }
+    let parsed = if subtype == 'c' {
+      BamTagValue::Int8Array(ints)
+    } else if subtype == 'C' {
+      BamTagValue::UInt8Array(ints)
+    } else if subtype == 's' {
+      BamTagValue::Int16Array(ints)
+    } else if subtype == 'S' {
+      BamTagValue::UInt16Array(ints)
+    } else if subtype == 'f' {
+      BamTagValue::FloatArray(floats)
+    } else {
+      BamTagValue::IntArray(ints)
+    }
+    return ('B', parsed)
+  }
   if bam_pp_is_int_str(value) {
-    return ('i', BamTagValue::Int(parse_int(value)))
+    return ('i', BamTagValue::Int(bam_parse_signed_int(value)))
   }
   if bam_pp_is_float_str(value) {
     return ('f', BamTagValue::Float(parse_float_str(value).unwrap_or(0.0)))

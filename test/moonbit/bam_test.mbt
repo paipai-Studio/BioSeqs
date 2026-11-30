@@ -85,13 +85,13 @@ test "bam_aux_tags" {
     _ => abort("RG should be string grp1")
   }
   match r2.get_tag("XA") {
-    Some(@src.BamTagValue::IntArray(a)) => {
+    Some(@src.BamTagValue::UInt8Array(a)) => {
       assert_eq(a.length(), 3)
       assert_eq(a[0], 1)
       assert_eq(a[1], 2)
       assert_eq(a[2], 3)
     }
-    _ => abort("XA should be int array [1,2,3]")
+    _ => abort("XA should be uint8 array [1,2,3]")
   }
 
   let r3 = bam.records[2]

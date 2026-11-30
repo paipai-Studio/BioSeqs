@@ -6,36 +6,52 @@
 // ============================================================================
 
 ///|
+fn tag_int_array_to_string(prefix : String, arr : Array[Int32]) -> String {
+  let mut out = prefix
+  if arr.length() > 0 {
+    out = out + ","
+  }
+  let mut i = 0
+  while i < arr.length() {
+    if i > 0 {
+      out = out + ","
+    }
+    out = out + arr[i].to_string()
+    i = i + 1
+  }
+  out
+}
+
+///|
+fn tag_float_array_to_string(prefix : String, arr : Array[Double]) -> String {
+  let mut out = prefix
+  if arr.length() > 0 {
+    out = out + ","
+  }
+  let mut i = 0
+  while i < arr.length() {
+    if i > 0 {
+      out = out + ","
+    }
+    out = out + arr[i].to_string()
+    i = i + 1
+  }
+  out
+}
+
+///|
 fn tag_value_to_string(v : BamTagValue) -> String {
   match v {
     BamTagValue::Char(c) => c.to_string()
     BamTagValue::Int(i) => i.to_string()
     BamTagValue::Float(d) => d.to_string()
     BamTagValue::Str(s) => s
-    BamTagValue::IntArray(arr) => {
-      let mut out = ""
-      let mut i = 0
-      while i < arr.length() {
-        if i > 0 {
-          out = out + ","
-        }
-        out = out + arr[i].to_string()
-        i = i + 1
-      }
-      out
-    }
-    BamTagValue::FloatArray(arr) => {
-      let mut out = ""
-      let mut i = 0
-      while i < arr.length() {
-        if i > 0 {
-          out = out + ","
-        }
-        out = out + arr[i].to_string()
-        i = i + 1
-      }
-      out
-    }
+    BamTagValue::IntArray(arr) => tag_int_array_to_string("i", arr)
+    BamTagValue::FloatArray(arr) => tag_float_array_to_string("f", arr)
+    BamTagValue::Int8Array(arr) => tag_int_array_to_string("c", arr)
+    BamTagValue::UInt8Array(arr) => tag_int_array_to_string("C", arr)
+    BamTagValue::Int16Array(arr) => tag_int_array_to_string("s", arr)
+    BamTagValue::UInt16Array(arr) => tag_int_array_to_string("S", arr)
   }
 }
 
