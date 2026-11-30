@@ -270,3 +270,25 @@ pub fn build_bai_from_bgzf(
   }
   BaiIndex::{ n_ref, references, n_no_coor: Some(no_coor), }
 }
+
+///|
+/// Read every record in file order, ignoring the index. This mirrors
+/// `AlignmentFile.fetch(until_eof=True)` for in-memory BGZF BAM.
+pub fn BamIndexedFile::fetch_all(
+  self : BamIndexedFile,
+) -> Array[BamRecord] raise BamIndexedError {
+  let reader = BamRecordReader::open(self.data) catch {
+    _ => raise BamIndexedError("Cannot open BAM stream")
+  }
+  let out : Array[BamRecord] = Array(capacity=64)
+  while true {
+    let next = reader.next() catch {
+      _ => raise BamIndexedError("Cannot read BAM record")
+    }
+    match next {
+      Some(rec) => out.push(rec)
+      None => break
+    }
+  }
+  out
+}

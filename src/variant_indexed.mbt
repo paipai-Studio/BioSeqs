@@ -542,12 +542,17 @@ pub fn build_tabix_index_from_bgzf(
       }
     }
     let linear = ref_linear[ref_id]
-    let iv = s >> 14
-    while linear.length() <= iv {
-      linear.push(0L)
-    }
-    if linear[iv] == 0L {
-      linear[iv] = vo_beg
+    let last = if e > s { e - 1 } else { s }
+    let mut iv = s >> 14
+    let end_iv = last >> 14
+    while iv <= end_iv {
+      while linear.length() <= iv {
+        linear.push(0L)
+      }
+      if linear[iv] == 0L {
+        linear[iv] = vo_beg
+      }
+      iv = iv + 1
     }
   }
   let references : Array[BaiReference] = Array(capacity=names.length())

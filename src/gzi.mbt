@@ -184,3 +184,16 @@ pub fn GziFasta::fetch(
   }
   out.to_string()
 }
+
+///|
+/// Fetch the complete sequence for `name`.
+pub fn GziFasta::fetch_all(
+  self : GziFasta,
+  name : String,
+) -> String raise GziError {
+  let rec = match self.index.get_record(name) {
+    Some(r) => r
+    None => raise GziError("Sequence not found: " + name)
+  }
+  self.fetch(name, 0, rec.length)
+}

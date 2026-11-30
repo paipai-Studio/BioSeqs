@@ -53,6 +53,103 @@ fn rdf_counts_with_cells(
 }
 
 ///|
+fn rdf_mod(a : Int32, n : Int32) -> Int32 {
+  let v = a % n
+  if v < 0 {
+    v + n
+  } else {
+    v
+  }
+}
+
+///|
+/// Minimum-image histogram using a periodic cell grid. Each pair is visited
+/// through the 27 neighboring cells (deduplicated when a box dimension has
+/// fewer than three cells), avoiding the O(N^2) double loop.
+fn rdf_counts_pbc_cells(
+  atoms : Array[Atom],
+  box : Array[Double],
+  r_max : Double,
+  dr : Double,
+  n_bins : Int32,
+  counts : Array[Int32],
+) -> Unit {
+  if r_max <= 0.0 || n_bins <= 0 {
+    return
+  }
+  if box.length() < 3 || box[0] <= 0.0 || box[1] <= 0.0 || box[2] <= 0.0 {
+    rdf_counts_with_cells(atoms, r_max, dr, n_bins, counts)
+    return
+  }
+  let n = atoms.length()
+  let nx = (box[0] / r_max).ceil().to_int()
+  let ny = (box[1] / r_max).ceil().to_int()
+  let nz = (box[2] / r_max).ceil().to_int()
+  let cx_n = if nx < 1 { 1 } else { nx }
+  let cy_n = if ny < 1 { 1 } else { ny }
+  let cz_n = if nz < 1 { 1 } else { nz }
+  let cells : Map[Int32, Array[Int32]] = Map([])
+  for i = 0; i < n; i = i + 1 {
+    let fx = atoms[i].coord.x / box[0]
+    let fy = atoms[i].coord.y / box[1]
+    let fz = atoms[i].coord.z / box[2]
+    let ix = rdf_mod((fx * cx_n.to_double()).floor().to_int(), cx_n)
+    let iy = rdf_mod((fy * cy_n.to_double()).floor().to_int(), cy_n)
+    let iz = rdf_mod((fz * cz_n.to_double()).floor().to_int(), cz_n)
+    let key = ix + cx_n * (iy + cy_n * iz)
+    match cells.get(key) {
+      Some(list) => list.push(i)
+      None => cells[key] = [i]
+    }
+  }
+  for i = 0; i < n; i = i + 1 {
+    let fx = atoms[i].coord.x / box[0]
+    let fy = atoms[i].coord.y / box[1]
+    let fz = atoms[i].coord.z / box[2]
+    let ix = rdf_mod((fx * cx_n.to_double()).floor().to_int(), cx_n)
+    let iy = rdf_mod((fy * cy_n.to_double()).floor().to_int(), cy_n)
+    let iz = rdf_mod((fz * cz_n.to_double()).floor().to_int(), cz_n)
+    let seen : Map[Int32, Bool] = Map([])
+    for dx = -1; dx <= 1; dx = dx + 1 {
+      for dy = -1; dy <= 1; dy = dy + 1 {
+        for dz = -1; dz <= 1; dz = dz + 1 {
+          let ax = rdf_mod(ix + dx, cx_n)
+          let ay = rdf_mod(iy + dy, cy_n)
+          let az = rdf_mod(iz + dz, cz_n)
+          let key = ax + cx_n * (ay + cy_n * az)
+          if seen.get(key).unwrap_or(false) {
+            continue
+          }
+          seen[key] = true
+          match cells.get(key) {
+            Some(list) =>
+              for j in list {
+                if j <= i {
+                  continue
+                }
+                let dxv = atoms[i].coord.x - atoms[j].coord.x
+                let dyv = atoms[i].coord.y - atoms[j].coord.y
+                let dzv = atoms[i].coord.z - atoms[j].coord.z
+                let mx = dxv - box[0] * round(dxv / box[0])
+                let my = dyv - box[1] * round(dyv / box[1])
+                let mz = dzv - box[2] * round(dzv / box[2])
+                let dist = (mx * mx + my * my + mz * mz).sqrt()
+                if dist < r_max {
+                  let bin_idx = (dist / dr).to_int()
+                  if bin_idx >= 0 && bin_idx < n_bins {
+                    counts[bin_idx] = counts[bin_idx] + 2
+                  }
+                }
+              }
+            None => ()
+          }
+        }
+      }
+    }
+  }
+}
+
+///|
 /// Compute the radial distribution function for a set of atoms.
 ///
 /// Parameters:
@@ -76,25 +173,7 @@ pub fn compute_rdf(
   }
   // Count pairs in each bin
   match pbc_box {
-    Some(box) =>
-      for i = 0; i < n; i = i + 1 {
-        for j = i + 1; j < n; j = j + 1 {
-          let dx = atoms[i].coord.x - atoms[j].coord.x
-          let dy = atoms[i].coord.y - atoms[j].coord.y
-          let dz = atoms[i].coord.z - atoms[j].coord.z
-          // Minimum image
-          let mx = dx - box[0] * round(dx / box[0])
-          let my = dy - box[1] * round(dy / box[1])
-          let mz = dz - box[2] * round(dz / box[2])
-          let dist = (mx * mx + my * my + mz * mz).sqrt()
-          if dist < r_max {
-            let bin_idx = (dist / dr).to_int()
-            if bin_idx >= 0 && bin_idx < n_bins {
-              counts[bin_idx] = counts[bin_idx] + 2 // count both (i,j) and (j,i)
-            }
-          }
-        }
-      }
+    Some(box) => rdf_counts_pbc_cells(atoms, box, r_max, dr, n_bins, counts)
     None => rdf_counts_with_cells(atoms, r_max, dr, n_bins, counts)
   }
   // Normalize to get g(r)

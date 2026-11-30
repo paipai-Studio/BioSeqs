@@ -67,7 +67,9 @@ test "bgzf_compress_large_multiblock" {
   // 65505 + 65505 + 8990 = 140000, then the 28-byte EOF block.
   assert_eq(blocks.length(), 4)
   assert_eq(blocks[0].data_length, 65505)
-  assert_eq(blocks[0].block_length, 65536)
+  // Fixed-Huffman compression makes the on-disk block smaller than 64 KiB.
+  assert_true(blocks[0].block_length < 65536)
+  assert_true(compressed.length() < big.length() / 10)
   assert_eq(blocks[1].data_length, 65505)
   assert_eq(blocks[2].data_length, 8990)
   assert_eq(blocks[3].data_length, 0)

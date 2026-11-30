@@ -2012,6 +2012,94 @@ pub fn BamFile::pileup(
 }
 
 ///|
+/// One modified base observed in a pileup column.
+pub struct PileupMod {
+  reference_pos : Int32
+  record_index : Int32
+  query_position : Int32
+  canonical : Char
+  code : Char
+  strand : Int32
+  qual : Int32
+}
+
+///|
+/// Pileup of base modifications (MM/ML tags). Values in `reference_pos` are
+/// 0-based reference coordinates; `strand`/`qual` come from the MM/ML tags.
+pub fn BamFile::pileup_modified_bases(
+  self : BamFile,
+  contig : String,
+  start : Int32,
+  stop : Int32,
+  stepper~ : String = "all",
+  flag_filter~ : Int32 = 0,
+  ignore_overlaps~ : Bool = true,
+  ignore_orphans~ : Bool = true,
+  min_base_quality~ : Int32 = 13,
+  max_depth~ : Int32 = 8000,
+  truncate~ : Bool = false,
+) -> Array[PileupMod] {
+  let columns = self.pileup(
+    contig,
+    start,
+    stop,
+    stepper~,
+    flag_filter~,
+    ignore_overlaps~,
+    ignore_orphans~,
+    min_base_quality~,
+    max_depth~,
+    truncate~,
+  )
+  let cache : Array[BaseModState?] = Array::make(self.records.length(), None)
+  let out : Array[PileupMod] = Array(capacity=0)
+  for col in columns {
+    for pu in col.pileups {
+      let qp = match pu.query_position {
+        Some(q) => q
+        None => continue
+      }
+      let r = self.records[pu.record_index]
+      let state = match cache[pu.record_index] {
+        Some(s) => s
+        None => {
+          let mm = match r.get_tag("MM") {
+            Some(BamTagValue::Str(s)) => s
+            _ => ""
+          }
+          if mm.length() == 0 {
+            let empty = BaseModState::{ types: [], }
+            cache[pu.record_index] = Some(empty)
+            empty
+          } else {
+            let ml : Array[Int32]? = match r.get_tag("ML") {
+              Some(BamTagValue::UInt8Array(a)) => Some(a.copy())
+              Some(BamTagValue::IntArray(a)) => Some(a.copy())
+              _ => None
+            }
+            let parsed = parse_base_mods(mm, ml, r.seq)
+            cache[pu.record_index] = Some(parsed)
+            parsed
+          }
+        }
+      }
+      for m in state.mods_at(qp) {
+        out.push(PileupMod::{
+          reference_pos: col.reference_pos,
+          record_index: pu.record_index,
+          query_position: qp,
+          canonical: m.canonical,
+          code: m.code,
+          strand: m.strand,
+          qual: m.qual,
+        })
+      }
+    }
+  }
+  out
+}
+
+///|
 /// The full query sequence (includes soft-clipped bases, no hard clips).
 pub fn BamRecord::query_sequence(self : BamRecord) -> String {
   self.seq

@@ -18,6 +18,14 @@ let cli_vcf : String = "##fileformat=VCFv4.2\n" +
   "chr1\t200\t.\tG\tT\t40\tPASS\t.\n"
 
 ///|
+let cli_roh_vcf : String = "##fileformat=VCFv4.2\n" +
+  "##contig=<ID=chr1,length=1000>\n" +
+  "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\n" +
+  "chr1\t100\t.\tA\tC\t30\tPASS\t.\tGT\t0/0\n" +
+  "chr1\t200\t.\tG\tT\t40\tPASS\t.\tGT\t1/1\n" +
+  "chr1\t300\t.\tC\tA\t30\tPASS\t.\tGT\t1/1\n"
+
+///|
 test "samtools_cli_flagstat_and_sort" {
   let fs = @src.samtools_run(["flagstat"], cli_sam) catch {
     _ => abort("flagstat")
@@ -47,6 +55,10 @@ test "samtools_cli_view_and_faidx" {
   assert_true(fai.contains("chr1"))
   let dict = @src.samtools_run(["dict"], cli_fasta) catch { _ => abort("dict") }
   assert_true(dict.contains("@SQ\tSN:chr1"))
+  let astats = @src.samtools_run(["astats"], cli_sam) catch {
+    _ => abort("astats")
+  }
+  assert_true(astats.contains("# astats"))
 }
 
 ///|
@@ -72,11 +84,18 @@ test "bcftools_cli_view_query_stats" {
   let stats = @src.bcftools_run(["stats"], cli_vcf) catch {
     _ => abort("stats")
   }
-  assert_true(stats.contains("\"total\":2"))
+  assert_true(stats.contains("number of records:\t2"))
   let norm = @src.bcftools_run(["norm"], cli_vcf) catch { _ => abort("norm") }
   assert_true(norm.contains("chr1"))
   let sorted = @src.bcftools_run(["sort"], cli_vcf) catch { _ => abort("sort") }
   assert_true(sorted.contains("chr1"))
+}
+
+///|
+test "bcftools_cli_roh" {
+  let roh = @src.bcftools_run(["roh"], cli_roh_vcf) catch { _ => abort("roh") }
+  assert_true(roh.contains("S1\tchr1"))
+  assert_true(roh.contains("\t3\n"))
 }
 
 ///|

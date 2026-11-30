@@ -786,53 +786,22 @@ pub fn bgzf_split_virtual_offset(virtual_offset : Int64) -> (Int32, Int32) {
 /// final stored DEFLATE block.
 fn bgzf_build_block(payload : String) -> String {
   let n = payload.length()
-  let total = 31 + n
-  let bsize = total - 1
-  let nlen = n ^ 0xFFFF
-  let crc = crc32(payload) & 0xFFFFFFFF
-  let isize = n & 0xFFFFFFFF
-
-  let buf : FixedArray[UInt16] = FixedArray::make(total, 0)
-
-  // gzip member header with FEXTRA + BC subfield
-  buf[0] = (0x1f).to_uint16() // ID1
-  buf[1] = (0x8b).to_uint16() // ID2
-  buf[2] = (0x08).to_uint16() // CM = DEFLATE
-  buf[3] = (0x04).to_uint16() // FLG = FEXTRA
-  // MTIME 4 bytes = 0, XFL = 0, OS = 0xff
-  buf[9] = (0xff).to_uint16()
-  buf[10] = (0x06).to_uint16() // XLEN = 6 (lo)
-  buf[11] = (0x00).to_uint16() // XLEN (hi)
-  buf[12] = (0x42).to_uint16() // SI1 = 'B'
-  buf[13] = (0x43).to_uint16() // SI2 = 'C'
-  buf[14] = (0x02).to_uint16() // SLEN = 2 (lo)
-  buf[15] = (0x00).to_uint16() // SLEN (hi)
-  buf[16] = (bsize & 0xff).to_uint16() // BSIZE (lo)
-  buf[17] = ((bsize >> 8) & 0xff).to_uint16() // BSIZE (hi)
-
-  // stored DEFLATE block: BFINAL=1, BTYPE=00
-  buf[18] = (0x01).to_uint16()
-  buf[19] = (n & 0xff).to_uint16() // LEN (lo)
-  buf[20] = ((n >> 8) & 0xff).to_uint16() // LEN (hi)
-  buf[21] = (nlen & 0xff).to_uint16() // NLEN (lo)
-  buf[22] = ((nlen >> 8) & 0xff).to_uint16() // NLEN (hi)
-
-  for i in 0..<n {
-    buf[23 + i] = (payload.unsafe_get(i).to_int() & 0xFF).to_uint16()
+  let compressed = bgzf_fixed_compress(payload)
+  // Use fixed-Huffman DEFLATE only when it actually shrinks the payload and
+  // the resulting BGZF block still fits in 64 KiB.
+  if 18 + compressed.length() + 8 <= 65536 && compressed.length() + 5 < n {
+    return bgzf_pack_block(payload, compressed)
   }
-
-  // trailer: CRC32 then ISIZE, both little-endian
-  let t = 23 + n
-  buf[t] = (crc & 0xFF).to_uint16()
-  buf[t + 1] = ((crc >> 8) & 0xFF).to_uint16()
-  buf[t + 2] = ((crc >> 16) & 0xFF).to_uint16()
-  buf[t + 3] = ((crc >> 24) & 0xFF).to_uint16()
-  buf[t + 4] = (isize & 0xFF).to_uint16()
-  buf[t + 5] = ((isize >> 8) & 0xFF).to_uint16()
-  buf[t + 6] = ((isize >> 16) & 0xFF).to_uint16()
-  buf[t + 7] = ((isize >> 24) & 0xFF).to_uint16()
-
-  unsafe_from_uint16_fixedarray(buf)
+  let nlen = n ^ 0xFFFF
+  let stored = StringBuilder()
+  let one : Int32 = 1
+  stored.write_char(one.to_uint16().unsafe_to_char())
+  stored.write_char((n & 0xff).to_uint16().unsafe_to_char())
+  stored.write_char(((n >> 8) & 0xff).to_uint16().unsafe_to_char())
+  stored.write_char((nlen & 0xff).to_uint16().unsafe_to_char())
+  stored.write_char(((nlen >> 8) & 0xff).to_uint16().unsafe_to_char())
+  stored.write_string(payload)
+  bgzf_pack_block(payload, stored.to_string())
 }
 
 ///|

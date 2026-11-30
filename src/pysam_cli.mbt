@@ -98,22 +98,186 @@ fn cli_bam(input : String) -> BamFile raise PysamCliError {
 }
 
 ///|
+fn cli_pct(v : Int32, total : Int32) -> String {
+  if total <= 0 {
+    return "0.00%"
+  }
+  (v.to_double() * 100.0 / total.to_double()).to_string() + "%"
+}
+
+///|
 fn cli_flagstat_text(st : FlagstatResult) -> String {
   let sb = StringBuilder()
+  let total = st.total
   sb.write_string(
-    st.total.to_string() + " + " + st.secondary.to_string() + " in total\n",
+    total.to_string() + " + 0 in total (QC-passed reads + QC-failed reads)\n",
+  )
+  sb.write_string(st.primary.to_string() + " + 0 primary\n")
+  sb.write_string(st.secondary.to_string() + " + 0 secondary\n")
+  sb.write_string(st.supplementary.to_string() + " + 0 supplementary\n")
+  sb.write_string(st.duplicates.to_string() + " + 0 duplicates\n")
+  sb.write_string(
+    st.primary_duplicates.to_string() + " + 0 primary duplicates\n",
   )
   sb.write_string(
     st.mapped.to_string() +
-    " mapped (" +
-    st.primary_mapped.to_string() +
-    " primary)\n",
+    " + 0 mapped (" +
+    cli_pct(st.mapped, total) +
+    " : N/A)\n",
   )
-  sb.write_string(st.paired.to_string() + " paired\n")
-  sb.write_string(st.read1.to_string() + " read1\n")
-  sb.write_string(st.read2.to_string() + " read2\n")
-  sb.write_string(st.properly_paired.to_string() + " properly paired\n")
-  sb.write_string(st.duplicates.to_string() + " duplicates\n")
+  sb.write_string(
+    st.primary_mapped.to_string() +
+    " + 0 primary mapped (" +
+    cli_pct(st.primary_mapped, total) +
+    " : N/A)\n",
+  )
+  sb.write_string(st.paired.to_string() + " + 0 paired in sequencing\n")
+  sb.write_string(st.read1.to_string() + " + 0 read1\n")
+  sb.write_string(st.read2.to_string() + " + 0 read2\n")
+  sb.write_string(
+    st.properly_paired.to_string() +
+    " + 0 properly paired (" +
+    cli_pct(st.properly_paired, st.paired) +
+    " : N/A)\n",
+  )
+  sb.write_string(
+    st.both_mapped.to_string() + " + 0 with itself and mate mapped\n",
+  )
+  sb.write_string(
+    st.singletons.to_string() +
+    " + 0 singletons (" +
+    cli_pct(st.singletons, st.paired) +
+    " : N/A)\n",
+  )
+  sb.write_string(
+    st.mate_diff_chr.to_string() + " + 0 with mate mapped to a different chr\n",
+  )
+  sb.write_string(
+    st.mate_diff_chr_mapq5.to_string() +
+    " + 0 with mate mapped to a different chr (mapQ>=5)\n",
+  )
+  sb.to_string()
+}
+
+///|
+fn cli_vcf_samples(vcf : VcfFile) -> Array[String] {
+  match vcf.fixed_header {
+    Some(h) => {
+      let out : Array[String] = []
+      let mut i = 9
+      while i < h.columns.length() {
+        out.push(h.columns[i])
+        i = i + 1
+      }
+      out
+    }
+    None => []
+  }
+}
+
+///|
+fn cli_vcf_gt(rec : VcfRecord, sample : String) -> String? {
+  let fmt = match rec.format {
+    Some(f) => f
+    None => return None
+  }
+  let mut gt_idx = -1
+  for i = 0; i < fmt.length(); i = i + 1 {
+    if fmt[i] == "GT" {
+      gt_idx = i
+      break
+    }
+  }
+  if gt_idx < 0 {
+    return None
+  }
+  match rec.get_genotype(sample) {
+    Some(vals) => if gt_idx < vals.length() { Some(vals[gt_idx]) } else { None }
+    None => None
+  }
+}
+
+///|
+fn cli_gt_homozygous(gt : String) -> Bool {
+  let sep = if gt.contains("/") { "/" } else { "|" }
+  let parts = gt.split(sep).to_array()
+  if parts.length() < 2 {
+    return false
+  }
+  let a = parts[0].to_owned()
+  let b = parts[1].to_owned()
+  a != "." && a != "" && a == b
+}
+
+///|
+fn cli_roh_text(vcf : VcfFile) -> String {
+  let sb = StringBuilder()
+  for sample in cli_vcf_samples(vcf) {
+    let mut chrom = ""
+    let mut start = 0
+    let mut end = 0
+    let mut n = 0
+    for rec in vcf.records {
+      let gt = match cli_vcf_gt(rec, sample) {
+        Some(g) => g
+        None => ""
+      }
+      let hom = gt != "" && cli_gt_homozygous(gt)
+      if hom {
+        if n > 0 && chrom == rec.chrom {
+          end = rec.pos
+          n = n + 1
+        } else {
+          if n > 0 {
+            sb.write_string(
+              sample +
+              "\t" +
+              chrom +
+              "\t" +
+              start.to_string() +
+              "\t" +
+              end.to_string() +
+              "\t" +
+              n.to_string() +
+              "\n",
+            )
+          }
+          chrom = rec.chrom
+          start = rec.pos
+          end = rec.pos
+          n = 1
+        }
+      } else if n > 0 {
+        sb.write_string(
+          sample +
+          "\t" +
+          chrom +
+          "\t" +
+          start.to_string() +
+          "\t" +
+          end.to_string() +
+          "\t" +
+          n.to_string() +
+          "\n",
+        )
+        n = 0
+      }
+    }
+    if n > 0 {
+      sb.write_string(
+        sample +
+        "\t" +
+        chrom +
+        "\t" +
+        start.to_string() +
+        "\t" +
+        end.to_string() +
+        "\t" +
+        n.to_string() +
+        "\n",
+      )
+    }
+  }
   sb.to_string()
 }
 
@@ -199,6 +363,29 @@ pub fn samtools_run(
       )
     }
     return sb.to_string()
+  }
+  if cmd == "astats" {
+    let bam = cli_bam(input)
+    let sb = StringBuilder()
+    sb.write_string("# astats\n")
+    for row in bam.idxstats() {
+      sb.write_string(
+        row.ref_name +
+        "\t" +
+        row.ref_length.to_string() +
+        "\t" +
+        row.mapped.to_string() +
+        "\t" +
+        row.unmapped.to_string() +
+        "\n",
+      )
+    }
+    return sb.to_string()
+  }
+  if cmd == "ampliconstats" {
+    raise PysamCliError(
+      "ampliconstats requires a BED amplicon file and is unavailable in-memory",
+    )
   }
   if cmd == "depth" {
     let bam = cli_bam(input)
@@ -300,24 +487,40 @@ pub fn bcftools_run(
   if cmd == "sort" {
     return vcf_sort(vcf).to_string()
   }
+  if cmd == "roh" {
+    return cli_roh_text(vcf)
+  }
+  if cmd == "csq" {
+    raise PysamCliError("csq requires a transcript database")
+  }
+  if cmd == "consensus" {
+    raise PysamCliError("consensus requires a reference FASTA payload")
+  }
+  if cmd == "gtcheck" {
+    raise PysamCliError("gtcheck requires a second VCF payload")
+  }
   if cmd == "query" {
     return vcf_query_basic(vcf)
   }
   if cmd == "stats" {
     let s = vcf_stats(vcf)
-    return "{\"total\":" +
-      s.total_records.to_string() +
-      ",\"snps\":" +
-      s.snps.to_string() +
-      ",\"indels\":" +
-      (s.insertions + s.deletions).to_string() +
-      ",\"mnps\":" +
-      s.mnps.to_string() +
-      ",\"pass\":" +
-      s.pass_records.to_string() +
-      ",\"failed\":" +
-      s.failed_records.to_string() +
-      "}"
+    let samples = cli_vcf_samples(vcf).length()
+    let indels = s.insertions + s.deletions
+    let sb = StringBuilder()
+    sb.write_string(
+      "SN\t0\tnumber of records:\t" + s.total_records.to_string() + "\n",
+    )
+    sb.write_string("SN\t0\tnumber of SNPs:\t" + s.snps.to_string() + "\n")
+    sb.write_string("SN\t0\tnumber of indels:\t" + indels.to_string() + "\n")
+    sb.write_string("SN\t0\tnumber of MNPs:\t" + s.mnps.to_string() + "\n")
+    sb.write_string("SN\t0\tnumber of samples:\t" + samples.to_string() + "\n")
+    sb.write_string(
+      "SN\t0\tnumber of PASS:\t" + s.pass_records.to_string() + "\n",
+    )
+    sb.write_string(
+      "SN\t0\tnumber of FAIL:\t" + s.failed_records.to_string() + "\n",
+    )
+    return sb.to_string()
   }
   if cmd == "index" {
     let bgzf = tabix_compress(input) catch {

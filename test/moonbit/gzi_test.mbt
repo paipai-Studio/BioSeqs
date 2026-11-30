@@ -48,3 +48,14 @@ test "gzi_fasta_invalid_interval" {
   }
   assert_true(bad)
 }
+
+///|
+test "gzi_fasta_fetch_all" {
+  let index = @src.build_fai(gzi_fasta_text)
+  let fai = @src.write_fai(index)
+  let bgzf = @src.bgzf_compress(gzi_fasta_text) catch { _ => abort("compress") }
+  let gzi = @src.build_gzi_from_bgzf(bgzf) catch { _ => abort("build gzi") }
+  let fa = @src.GziFasta::open(bgzf, fai, gzi) catch { _ => abort("open") }
+  let whole = fa.fetch_all("chr1") catch { _ => abort("fetch_all") }
+  assert_eq(whole, "ACGTACGTACGTACGT")
+}

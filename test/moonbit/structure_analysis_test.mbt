@@ -216,3 +216,87 @@ test "residue_atom_density_matches_direct_scan" {
     assert_eq(zero[i].1, 0.0)
   }
 }
+
+///|
+test "rdf_pbc_cells_match_bruteforce" {
+  let coords : Array[Array[Double]] = [
+    [0.0, 0.0, 0.0],
+    [1.0, 0.5, 0.0],
+    [2.5, 1.0, 0.5],
+    [4.0, 0.0, 1.0],
+    [5.5, 2.0, 0.0],
+    [7.0, 1.0, 2.0],
+    [9.0, 4.0, 0.0],
+    [3.0, 8.0, 1.0],
+    [6.0, 9.5, 0.5],
+    [2.0, 6.0, 9.0],
+  ]
+  let atoms : Array[@src.Atom] = Array(capacity=coords.length())
+  for c in coords {
+    atoms.push(
+      @src.Atom::new(
+        name="C",
+        coord=@src.Vector3::new(c[0], c[1], c[2]),
+        resname="C",
+        element="C",
+      ),
+    )
+  }
+  let box : Array[Double] = [10.0, 10.0, 10.0]
+  let r_max = 8.0
+  let n_bins = 16
+  let result = @src.compute_rdf(atoms, r_max~, n_bins~, box_size=Some(box))
+  let dr = r_max / n_bins.to_double()
+  let counts : Array[Int32] = Array::make(n_bins, 0)
+  let n = atoms.length()
+  for i = 0; i < n; i = i + 1 {
+    for j = i + 1; j < n; j = j + 1 {
+      let dx = atoms[i].coord.x - atoms[j].coord.x
+      let dy = atoms[i].coord.y - atoms[j].coord.y
+      let dz = atoms[i].coord.z - atoms[j].coord.z
+      let mx = dx - box[0] * (dx / box[0]).round()
+      let my = dy - box[1] * (dy / box[1]).round()
+      let mz = dz - box[2] * (dz / box[2]).round()
+      let dist = (mx * mx + my * my + mz * mz).sqrt()
+      if dist < r_max {
+        let bin_idx = (dist / dr).to_int()
+        if bin_idx >= 0 && bin_idx < n_bins {
+          counts[bin_idx] = counts[bin_idx] + 2
+        }
+      }
+    }
+  }
+  let volume = box[0] * box[1] * box[2]
+  let density = n.to_double() / volume
+  for b = 0; b < n_bins; b = b + 1 {
+    let r = (b.to_double() + 0.5) * dr
+    let shell_vol = 4.0 * 3.141592653589793 * r * r * dr
+    let expected = density * shell_vol * n.to_double()
+    let want = if expected > 0.0 {
+      counts[b].to_double() / expected
+    } else {
+      0.0
+    }
+    assert_true(@moonbit.assert_num_close(result.g_r[b], want, 1.0e-12))
+  }
+}
+
+///|
+test "estimated_voronoi_volumes_batch" {
+  let coords : Array[@src.Vector3] = [
+    @src.Vector3::new(0.0, 0.0, 0.0),
+    @src.Vector3::new(1.0, 0.0, 0.0),
+    @src.Vector3::new(0.0, 1.0, 0.0),
+    @src.Vector3::new(2.0, 2.0, 0.0),
+    @src.Vector3::new(5.0, 0.0, 0.0),
+    @src.Vector3::new(9.0, 9.0, 9.0),
+  ]
+  let batch = @src.estimated_voronoi_volumes(coords)
+  assert_eq(batch.length(), coords.length())
+  for i = 0; i < coords.length(); i = i + 1 {
+    let single = @src.estimated_voronoi_volume(i, coords)
+    assert_true(@moonbit.assert_num_close(batch[i], single, 1.0e-12))
+  }
+  let empty : Array[@src.Vector3] = []
+  assert_eq(@src.estimated_voronoi_volumes(empty).length(), 0)
+}

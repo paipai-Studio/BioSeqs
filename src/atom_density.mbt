@@ -164,3 +164,73 @@ pub fn estimated_voronoi_volume(
   }
   min_dist * min_dist * min_dist
 }
+
+///|
+/// Batch Voronoi-like volume estimate using a `CellList` neighbor search.
+/// Returns 0.0 for isolated atoms with no neighbor within the bounding box.
+pub fn estimated_voronoi_volumes(coords : Array[Vector3]) -> Array[Double] {
+  let n = coords.length()
+  if n == 0 {
+    return []
+  }
+  let raw : Array[Array[Double]] = Array(capacity=n)
+  for c in coords {
+    raw.push([c.x, c.y, c.z])
+  }
+  let cl = celllist_new(raw, 4.0)
+  let mut min_x = coords[0].x
+  let mut max_x = coords[0].x
+  let mut min_y = coords[0].y
+  let mut max_y = coords[0].y
+  let mut min_z = coords[0].z
+  let mut max_z = coords[0].z
+  for c in coords {
+    if c.x < min_x {
+      min_x = c.x
+    }
+    if c.x > max_x {
+      max_x = c.x
+    }
+    if c.y < min_y {
+      min_y = c.y
+    }
+    if c.y > max_y {
+      max_y = c.y
+    }
+    if c.z < min_z {
+      min_z = c.z
+    }
+    if c.z > max_z {
+      max_z = c.z
+    }
+  }
+  let dx = max_x - min_x
+  let dy = max_y - min_y
+  let dz = max_z - min_z
+  let diag = (dx * dx + dy * dy + dz * dz).sqrt() + 1.0
+  let out : Array[Double] = Array(capacity=n)
+  for idx = 0; idx < n; idx = idx + 1 {
+    let c = coords[idx]
+    let mut radius = 4.0
+    let mut best = 100000000000000000000.0
+    while radius <= diag {
+      let neigh = celllist_neighbors_point(cl, c.x, c.y, c.z, radius, idx)
+      for j in neigh {
+        let d = c.distance(coords[j])
+        if d < best {
+          best = d
+        }
+      }
+      if best < 100000000000000000000.0 {
+        break
+      }
+      radius = radius * 2.0
+    }
+    if best < 100000000000000000000.0 {
+      out.push(best * best * best)
+    } else {
+      out.push(0.0)
+    }
+  }
+  out
+}
