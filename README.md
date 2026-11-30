@@ -15,6 +15,7 @@ BioSeqs 是一个基于 **MoonBit** 语言开发的生物信息学工具库，�
 - [Biopython 系列功能](#biopython-系列功能)
 - [Bioconductor 系列功能](#bioconductor-系列功能)
 - [分子动力学与结构分析](#分子动力学与结构分析)
+- [已知精度降级与限制](#已知精度降级与限制)
 - [Others 其他功能与算法](#others-其他功能与算法)
 - [序列组装算法](#序列组装算法)
 - [架构设计](#架构设计)
@@ -673,6 +674,21 @@ BioSeqs 是一个基于 **MoonBit** 语言开发的生物信息学工具库，�
 
 MD 轨迹分析另提供与 MDAnalysis 的 Python 对拍基准：`test/python/mdanalysis_compare.sh`（距离矩阵/RMSD/RMSF/回转半径/质心/二面角等，容差 1e-4）。
 
+结构分析另提供独立 NumPy 对拍基准：`test/python/structure_compare.sh`（RDF、叠合 RMSD、Watson-Crick 碱基配对，容差 1e-4）。
+
+---
+
+## 已知精度降级与限制
+
+以下为当前实现的有意取舍，规划或对接时需按此评估：
+
+- **平台 IO 限制**：MoonBit 尚无文件系统与进程 API，结构/序列 IO 均为内存字符串解析与写回；BLAST、MAFFT、PyMOL、ChimeraX 等外部工具只提供参数与命令构造，不执行真实调用。
+- **RDF**：非 PBC 路径使用 `CellList` 邻域搜索；PBC（最小镜像）路径仍为 O(N²) 双循环，因为 `CellList` 不支持周期复制。
+- **局部密度**：`residue_atom_density` 走 `CellList`；单原子 `estimated_voronoi_volume` 仍是 O(N) 最近邻扫描。
+- **K-mer 比对**：`KmerAligner` 在窗口面积 ≤ 250000 时保留仿射间隙最优 DP；更大窗口改用带宽为 `8k`（且不小于长度差）的带状 Needleman-Wunsch，使用线性间隙模型，极端长度差异下可能偏离全 DP 最优解。
+- **碱基配对**：候选残基对通过网格剪枝，供体/受体按残基预分组；残基内氢键仍是供体×受体原子对枚举，未进一步空间索引。
+- **筛查级算法**：MHC 结合、ACMG 自动分级、Vina-lite 对接等按上文标注定位为筛查/教学级，不作为临床或生产精度替代。
+
 ---
 
 ## Others 其他功能与算法
@@ -936,7 +952,7 @@ IvanAXu/BioSeqs/
 │   ├── hla_typing_demo/ / sv_caller_demo/ # 第十阶段 K 系列（HLA 分型：参考序列库→读取比对→GL String 闭环；SV 检测：CIGAR/SA tag→DEL/INS/DUP/INV/BND→深度置信度闭环）
 │   └── ... （更多 examples/*_demo/）
 ├── test/
-│   ├── moonbit/                      # MoonBit 单元测试（886 个测试文件，17842 用例）
+│   ├── moonbit/                      # MoonBit 单元测试（886 个测试文件，17965 用例）
 │   │   ├── bio_seq_test.mbt / seqio_wb_test.mbt / ...
 │   │   ├── alignment_test.mbt / pdb_test.mbt / phylo_test.mbt / ...
 │   │   ├── deseq2_test.mbt / rankprod_test.mbt / seurat_test.mbt / scran_test.mbt / ...
@@ -973,7 +989,7 @@ IvanAXu/BioSeqs/
 
 ```bash
 moon build                                              # ✅ 成功
-moon test                                               # ✅ 17842 个测试全部通过（test/moonbit 包）
+moon test                                               # ✅ 17965 个测试全部通过（test/moonbit 包）
 ```
 
 ---
@@ -1008,7 +1024,7 @@ moon test                                               # ✅ 17842 个测试全
 ```bash
 moon build                              # 构建项目（默认 wasm-gc）
 moon build --target native              # 指定后端构建
-moon test                               # 运行全部测试 (17842 个测试用例，test/moonbit 包)
+moon test                               # 运行全部测试 (17965 个测试用例，test/moonbit 包)
 moon test --target native               # 指定后端运行测试
 ```
 

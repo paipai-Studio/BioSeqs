@@ -104,3 +104,115 @@ test "rdf_basic" {
   }
   assert_true(found_nonzero)
 }
+
+///|
+test "rdf_cell_list_matches_bruteforce" {
+  let coords : Array[Array[Double]] = [
+    [0.0, 0.0, 0.0],
+    [1.0, 0.5, 0.0],
+    [2.5, 1.0, 0.5],
+    [4.0, 0.0, 1.0],
+    [5.5, 2.0, 0.0],
+    [7.0, 1.0, 2.0],
+    [0.0, 4.0, 0.0],
+    [3.0, 4.0, 1.0],
+    [6.0, 4.5, 0.5],
+    [2.0, 6.0, 2.0],
+  ]
+  let atoms : Array[@src.Atom] = Array(capacity=coords.length())
+  for c in coords {
+    atoms.push(
+      @src.Atom::new(
+        name="C",
+        coord=@src.Vector3::new(c[0], c[1], c[2]),
+        resname="C",
+        element="C",
+      ),
+    )
+  }
+  let r_max = 8.0
+  let n_bins = 16
+  let result = @src.compute_rdf(atoms, r_max~, n_bins~)
+  let dr = r_max / n_bins.to_double()
+  let counts : Array[Int32] = Array::make(n_bins, 0)
+  let n = atoms.length()
+  for i = 0; i < n; i = i + 1 {
+    for j = i + 1; j < n; j = j + 1 {
+      let dist = atoms[i].coord.distance(atoms[j].coord)
+      if dist < r_max {
+        let bin_idx = (dist / dr).to_int()
+        if bin_idx >= 0 && bin_idx < n_bins {
+          counts[bin_idx] = counts[bin_idx] + 2
+        }
+      }
+    }
+  }
+  let mut min_x = coords[0][0]
+  let mut max_x = coords[0][0]
+  let mut min_y = coords[0][1]
+  let mut max_y = coords[0][1]
+  let mut min_z = coords[0][2]
+  let mut max_z = coords[0][2]
+  for c in coords {
+    if c[0] < min_x {
+      min_x = c[0]
+    }
+    if c[0] > max_x {
+      max_x = c[0]
+    }
+    if c[1] < min_y {
+      min_y = c[1]
+    }
+    if c[1] > max_y {
+      max_y = c[1]
+    }
+    if c[2] < min_z {
+      min_z = c[2]
+    }
+    if c[2] > max_z {
+      max_z = c[2]
+    }
+  }
+  let volume = (max_x - min_x + 2.0) *
+    (max_y - min_y + 2.0) *
+    (max_z - min_z + 2.0)
+  let density = n.to_double() / volume
+  for b = 0; b < n_bins; b = b + 1 {
+    let r = (b.to_double() + 0.5) * dr
+    let shell_vol = 4.0 * 3.141592653589793 * r * r * dr
+    let expected = density * shell_vol * n.to_double()
+    let want = if expected > 0.0 {
+      counts[b].to_double() / expected
+    } else {
+      0.0
+    }
+    assert_true(@moonbit.assert_num_close(result.g_r[b], want, 1.0e-12))
+  }
+}
+
+///|
+test "residue_atom_density_matches_direct_scan" {
+  let coords : Array[@src.Vector3] = [
+    @src.Vector3::new(0.0, 0.0, 0.0),
+    @src.Vector3::new(1.0, 0.0, 0.0),
+    @src.Vector3::new(0.0, 1.0, 0.0),
+    @src.Vector3::new(2.0, 2.0, 0.0),
+    @src.Vector3::new(5.0, 0.0, 0.0),
+    @src.Vector3::new(9.0, 9.0, 9.0),
+  ]
+  let centers : Array[@src.Vector3] = [
+    @src.Vector3::new(0.0, 0.0, 0.0),
+    @src.Vector3::new(2.0, 2.0, 0.0),
+    @src.Vector3::new(4.0, 0.0, 0.0),
+  ]
+  let radius = 4.0
+  let fast = @src.residue_atom_density(centers, coords, radius~)
+  for i = 0; i < centers.length(); i = i + 1 {
+    let slow = @src.local_atom_density(centers[i], coords, radius)
+    assert_true(@moonbit.assert_num_close(fast[i].1, slow, 1.0e-12))
+  }
+  let zero = @src.residue_atom_density(centers, coords, radius=0.0)
+  for i = 0; i < zero.length(); i = i + 1 {
+    assert_eq(zero[i].1, 0.0)
+  }
+}

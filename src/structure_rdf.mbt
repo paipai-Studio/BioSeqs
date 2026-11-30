@@ -16,6 +16,43 @@ pub struct RDFResult {
 }
 
 ///|
+/// Fill the distance histogram using a CellList neighbor search.
+///
+/// Only the non-PBC path uses the grid: a minimum-image search would need
+/// periodic cell replication, which is not supported by CellList.
+fn rdf_counts_with_cells(
+  atoms : Array[Atom],
+  r_max : Double,
+  dr : Double,
+  n_bins : Int32,
+  counts : Array[Int32],
+) -> Unit {
+  if r_max <= 0.0 || n_bins <= 0 {
+    return
+  }
+  let n = atoms.length()
+  let coords : Array[Array[Double]] = Array(capacity=n)
+  for atom in atoms {
+    coords.push([atom.coord.x, atom.coord.y, atom.coord.z])
+  }
+  let cell_list = celllist_new(coords, r_max)
+  for i = 0; i < n; i = i + 1 {
+    for j in celllist_neighbors(cell_list, i, r_max) {
+      if j <= i {
+        continue
+      }
+      let dist = atoms[i].coord.distance(atoms[j].coord)
+      if dist < r_max {
+        let bin_idx = (dist / dr).to_int()
+        if bin_idx >= 0 && bin_idx < n_bins {
+          counts[bin_idx] = counts[bin_idx] + 2 // count both (i,j) and (j,i)
+        }
+      }
+    }
+  }
+}
+
+///|
 /// Compute the radial distribution function for a set of atoms.
 ///
 /// Parameters:
@@ -33,42 +70,37 @@ pub fn compute_rdf(
   let dr = r_max / n_bins.to_double()
   // Histogram counts
   let counts : Array[Int32] = Array::make(n_bins, 0)
+  let pbc_box : Array[Double]? = match box_size {
+    Some(box) => if box.length() >= 3 { Some(box) } else { None }
+    None => None
+  }
   // Count pairs in each bin
-  for i = 0; i < n; i = i + 1 {
-    for j = i + 1; j < n; j = j + 1 {
-      let mut dist = atoms[i].coord.distance(atoms[j].coord)
-      // Apply minimum image convention if PBC box is provided
-      match box_size {
-        Some(box) =>
-          if box.length() >= 3 {
-            let dx = atoms[i].coord.x - atoms[j].coord.x
-            let dy = atoms[i].coord.y - atoms[j].coord.y
-            let dz = atoms[i].coord.z - atoms[j].coord.z
-            // Minimum image
-            let mx = dx - box[0] * round(dx / box[0])
-            let my = dy - box[1] * round(dy / box[1])
-            let mz = dz - box[2] * round(dz / box[2])
-            dist = (mx * mx + my * my + mz * mz).sqrt()
+  match pbc_box {
+    Some(box) =>
+      for i = 0; i < n; i = i + 1 {
+        for j = i + 1; j < n; j = j + 1 {
+          let dx = atoms[i].coord.x - atoms[j].coord.x
+          let dy = atoms[i].coord.y - atoms[j].coord.y
+          let dz = atoms[i].coord.z - atoms[j].coord.z
+          // Minimum image
+          let mx = dx - box[0] * round(dx / box[0])
+          let my = dy - box[1] * round(dy / box[1])
+          let mz = dz - box[2] * round(dz / box[2])
+          let dist = (mx * mx + my * my + mz * mz).sqrt()
+          if dist < r_max {
+            let bin_idx = (dist / dr).to_int()
+            if bin_idx >= 0 && bin_idx < n_bins {
+              counts[bin_idx] = counts[bin_idx] + 2 // count both (i,j) and (j,i)
+            }
           }
-        None => ()
-      }
-      if dist < r_max {
-        let bin_idx = (dist / dr).to_int()
-        if bin_idx >= 0 && bin_idx < n_bins {
-          counts[bin_idx] = counts[bin_idx] + 2 // count both (i,j) and (j,i)
         }
       }
-    }
+    None => rdf_counts_with_cells(atoms, r_max, dr, n_bins, counts)
   }
   // Normalize to get g(r)
   // Volume estimate: use cubic box or bounding box
-  let volume = match box_size {
-    Some(box) =>
-      if box.length() >= 3 {
-        box[0] * box[1] * box[2]
-      } else {
-        estimate_volume(atoms)
-      }
+  let volume = match pbc_box {
+    Some(box) => box[0] * box[1] * box[2]
     None => estimate_volume(atoms)
   }
   let density = n.to_double() / volume

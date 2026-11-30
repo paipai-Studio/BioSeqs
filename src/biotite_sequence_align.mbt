@@ -444,6 +444,13 @@ fn biotite_kmer_seed_chain(
   let n = compact.length()
   let score : Array[Int32] = Array::make(n, 1)
   let prev : Array[Int32] = Array::make(n, -1)
+  // Anchor each chain to the diagonal of its first seed. Without this,
+  // successive seeds could drift by k per link and push the window far
+  // off the diagonal, which inflates the surrounding padding.
+  let anchor : Array[Int32] = Array::make(n, 0)
+  for i = 0; i < n; i = i + 1 {
+    anchor[i] = compact[i].0 - compact[i].1
+  }
   let mut best = 0
   for i = 1; i < n; i = i + 1 {
     let (ti, qi) = compact[i]
@@ -456,9 +463,12 @@ fn biotite_kmer_seed_chain(
       }
       let diff = dt - dq
       let abs_diff = if diff < 0 { -diff } else { diff }
-      if abs_diff <= k && score[j] + 1 > score[i] {
+      let drift = ti - qi - anchor[j]
+      let abs_drift = if drift < 0 { -drift } else { drift }
+      if abs_diff <= k && abs_drift <= k && score[j] + 1 > score[i] {
         score[i] = score[j] + 1
         prev[i] = j
+        anchor[i] = anchor[j]
       }
     }
     if score[i] > score[best] {
@@ -515,6 +525,36 @@ fn biotite_kmer_pad_suffix(target : String, query : String) -> (String, String) 
 }
 
 ///|
+/// Align the seed-chain window.
+///
+/// Small windows keep the affine-gap optimal DP so results stay identical
+/// to the previous implementation. Large windows switch to a banded
+/// Needleman-Wunsch pass, whose linear gap model keeps the DP at O(m*k)
+/// instead of O(m*n).
+fn biotite_kmer_window_align(
+  target : String,
+  query : String,
+  k : Int32,
+) -> Alignment {
+  let t_len = target.length()
+  let q_len = query.length()
+  let product = t_len.to_double() * q_len.to_double()
+  if product <= 250000.0 {
+    return align_optimal(target, query)
+  }
+  let diff = if t_len > q_len { t_len - q_len } else { q_len - t_len }
+  let scaled = k * 8
+  let band = if scaled > diff + k { scaled } else { diff + k }
+  let result = banded_needleman_wunsch(target, query, band, 1.0, -1.0, -1.0)
+  alignment_with_score(
+    [("target", result.aligned_seq1), ("query", result.aligned_seq2)],
+    "DNA",
+    "banded k-mer alignment",
+    result.score,
+  )
+}
+
+///|
 pub fn KmerAligner::align(
   self : KmerAligner,
   query : String,
@@ -568,7 +608,7 @@ pub fn KmerAligner::align(
   }
   let target_window = self.target[t_min:t_max].to_owned()
   let query_window = query[q_min:q_max].to_owned()
-  let pair = align_optimal(target_window, query_window)
+  let pair = biotite_kmer_window_align(target_window, query_window, k)
   let left = biotite_kmer_pad_prefix(
     self.target[0:t_min].to_owned(),
     query[0:q_min].to_owned(),

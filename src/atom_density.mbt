@@ -39,9 +39,31 @@ pub fn residue_atom_density(
   radius~ : Double = 5.0,
 ) -> Array[(Int32, Double)] {
   let result : Array[(Int32, Double)] = []
+  // Degenerate radii keep the direct scan so the volume guard is preserved.
+  if radius <= 0.0 {
+    for i in 0..<residue_centers.length() {
+      let d = local_atom_density(residue_centers[i], all_coords, radius)
+      result.push((i, d))
+    }
+    return result
+  }
+  let coords : Array[Array[Double]] = Array(capacity=all_coords.length())
+  for c in all_coords {
+    coords.push([c.x, c.y, c.z])
+  }
+  let cell_list = celllist_new(coords, radius)
+  let volume = 4.0 / 3.0 * 3.141592653589793 * radius * radius * radius
   for i in 0..<residue_centers.length() {
-    let d = local_atom_density(residue_centers[i], all_coords, radius)
-    result.push((i, d))
+    let center = residue_centers[i]
+    let neighbors = celllist_neighbors_point(
+      cell_list,
+      center.x,
+      center.y,
+      center.z,
+      radius,
+      -1,
+    )
+    result.push((i, neighbors.length().to_double() / volume))
   }
   result
 }

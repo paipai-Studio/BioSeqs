@@ -69,6 +69,18 @@ fn biotite_cells_adjacent(
 }
 
 ///|
+fn biotite_base_donor(name : String) -> Bool {
+  let n = to_uppercase(name)
+  n == "N1" || n == "N2" || n == "N6" || n == "N7" || n == "O2" || n == "O4"
+}
+
+///|
+fn biotite_base_acceptor(name : String) -> Bool {
+  let n = to_uppercase(name)
+  n == "O2" || n == "O4" || n == "O6" || n == "N1" || n == "N3" || n == "N7"
+}
+
+///|
 pub fn detect_basepairs(
   atoms : Array[Atom],
   max_distance~ : Double = 15.0,
@@ -88,13 +100,23 @@ pub fn detect_basepairs(
       }
     }
   }
-  // Group atoms by residue to avoid full scans for every pair.
-  let residue_groups : Map[String, Array[Atom]] = Map([])
+  // Pre-bucket donor and acceptor atoms per residue. Candidate pairs then
+  // only scan the relevant atoms instead of re-classifying whole residues.
+  let donors : Map[String, Array[Vector3]] = Map([])
+  let acceptors : Map[String, Array[Vector3]] = Map([])
   for atom in atoms {
     let key = atom.chainid.to_string() + ":" + atom.resseq.to_string()
-    match residue_groups.get(key) {
-      Some(group) => group.push(atom)
-      None => residue_groups[key] = [atom]
+    if biotite_base_donor(atom.name) {
+      match donors.get(key) {
+        Some(list) => list.push(atom.coord)
+        None => donors[key] = [atom.coord]
+      }
+    }
+    if biotite_base_acceptor(atom.name) {
+      match acceptors.get(key) {
+        Some(list) => list.push(atom.coord)
+        None => acceptors[key] = [atom.coord]
+      }
     }
   }
   let cell_size = if max_distance > 0.0 { max_distance } else { 15.0 }
@@ -129,31 +151,21 @@ pub fn detect_basepairs(
       let key1 = ch1.to_string() + ":" + rs1.to_string()
       let key2 = ch2.to_string() + ":" + rs2.to_string()
       let mut hbond_count = 0
-      match (residue_groups.get(key1), residue_groups.get(key2)) {
-        (Some(group1), Some(group2)) =>
-          for atom_a in group1 {
-            let an = to_uppercase(atom_a.name)
-            let a_is_donor = an == "N1" ||
-              an == "N2" ||
-              an == "N6" ||
-              an == "N7" ||
-              an == "O2" ||
-              an == "O4"
-            for atom_b in group2 {
-              let bn = to_uppercase(atom_b.name)
-              let b_is_acceptor = bn == "O2" ||
-                bn == "O4" ||
-                bn == "O6" ||
-                bn == "N1" ||
-                bn == "N3" ||
-                bn == "N7"
-              let d = atom_a.coord.distance(atom_b.coord)
-              if a_is_donor && b_is_acceptor && d <= 3.5 && d >= 2.5 {
-                hbond_count = hbond_count + 1
-              }
-            }
+      let donor_coords = match donors.get(key1) {
+        Some(list) => list
+        None => []
+      }
+      let acceptor_coords = match acceptors.get(key2) {
+        Some(list) => list
+        None => []
+      }
+      for atom_a in donor_coords {
+        for atom_b in acceptor_coords {
+          let d = atom_a.distance(atom_b)
+          if d <= 3.5 && d >= 2.5 {
+            hbond_count = hbond_count + 1
           }
-        _ => ()
+        }
       }
       if hbond_count >= 1 {
         // Classify pair type

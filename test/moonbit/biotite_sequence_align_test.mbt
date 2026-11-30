@@ -74,3 +74,25 @@ test "biotite_seed_extension_aligner" {
   assert_true(align.score() > 0.0)
   assert_eq(align.description, "seed extension")
 }
+
+///|
+fn p1_11_big_dna(n : Int32) -> String {
+  let buf = StringBuilder()
+  let bases = ['A', 'C', 'G', 'T']
+  let mut state = 20261130
+  for i = 0; i < n; i = i + 1 {
+    state = (state * 1103515245 + 12345) & 0x7fffffff
+    buf.write_char(bases[(state >> 16) % 4])
+  }
+  buf.to_string()
+}
+
+///|
+test "biotite_kmer_aligner_banded_large_window" {
+  let target = p1_11_big_dna(900)
+  let aligner = @src.KmerAligner::build(target, k=15)
+  let align = aligner.align(target)
+  assert_eq(align.sequences[0].1.length(), align.sequences[1].1.length())
+  assert_true(align.identity() > 0.99)
+  assert_true(align.score() > 0.0)
+}
