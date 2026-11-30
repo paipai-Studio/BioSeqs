@@ -1529,7 +1529,7 @@ fn pdb_atom_line(
   sb.write_string(pad_left_pdb(serial.to_string(), 5, ' '))
   sb.write_char(' ')
   sb.write_string(pad_right_pdb(name, 4, ' '))
-  sb.write_string("  ")
+  sb.write_char(' ')
   sb.write_string(pad_right_pdb(res_name, 3, ' '))
   sb.write_char(' ')
   sb.write_char(chain_id)
@@ -1585,6 +1585,48 @@ pub fn AtomArray::to_pdb_string(self : AtomArray) -> String {
   }
   sb.write_string("TER\n")
   sb.write_string("END\n")
+  sb.to_string()
+}
+
+///|
+/// Serialize an array as PDB text with a minimal REMARK 350 assembly block
+/// containing a single identity operation.
+pub fn AtomArray::to_pdb_assembly_string(
+  self : AtomArray,
+  assembly_id~ : String = "1",
+) -> String {
+  let sb = StringBuilder()
+  sb.write_string("REMARK 350\n")
+  sb.write_string("REMARK 350 BIOMOLECULE: " + assembly_id + "\n")
+  let chains : Array[String] = []
+  for chain in self.chain_ids {
+    let value = chain.to_string()
+    if !chains.contains(value) {
+      chains.push(value)
+    }
+  }
+  if chains.length() > 0 {
+    let joined = StringBuilder()
+    for i = 0; i < chains.length(); i = i + 1 {
+      if i > 0 {
+        joined.write_string(",")
+      }
+      joined.write_string(chains[i])
+    }
+    sb.write_string(
+      "REMARK 350 APPLY THE FOLLOWING TO CHAINS: " + joined.to_string() + "\n",
+    )
+  }
+  sb.write_string(
+    "REMARK 350   BIOMT1   1  1.000000 0.000000 0.000000  0.00000\n",
+  )
+  sb.write_string(
+    "REMARK 350   BIOMT2   1  0.000000 1.000000 0.000000  0.00000\n",
+  )
+  sb.write_string(
+    "REMARK 350   BIOMT3   1  0.000000 0.000000 1.000000  0.00000\n",
+  )
+  sb.write_string(self.to_pdb_string())
   sb.to_string()
 }
 

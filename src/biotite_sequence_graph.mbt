@@ -5,6 +5,7 @@
 pub struct BiotiteSGraph {
   nodes : Array[String]
   adjacency : Map[String, Array[String]]
+  weights : Map[String, Double]
 }
 
 ///|
@@ -15,7 +16,7 @@ pub fn BiotiteSGraph::new(alphabet : Array[String]) -> BiotiteSGraph {
       nodes.push(symbol)
     }
   }
-  { nodes, adjacency: Map([]), }
+  { nodes, adjacency: Map([]), weights: Map([]), }
 }
 
 ///|
@@ -280,4 +281,63 @@ pub fn BiotiteSGraph::from_alignment(aligned : Array[String]) -> BiotiteSGraph {
     }
   }
   graph
+}
+
+///|
+pub fn BiotiteSGraph::add_edge_weighted(
+  self : BiotiteSGraph,
+  from : String,
+  to : String,
+  weight : Double,
+) -> Unit {
+  self.add_edge(from, to)
+  self.weights[from + ">" + to] = weight
+}
+
+///|
+pub fn BiotiteSGraph::edge_weight(
+  self : BiotiteSGraph,
+  from : String,
+  to : String,
+) -> Double? {
+  self.weights.get(from + ">" + to)
+}
+
+///|
+pub fn BiotiteSGraph::from_score_matrix(
+  alphabet : Array[String],
+  scores : Array[Array[Double]],
+  threshold~ : Double = 0.0,
+) -> BiotiteSGraph {
+  let graph = BiotiteSGraph::new(alphabet)
+  for i = 0; i < alphabet.length(); i = i + 1 {
+    for j = i + 1; j < alphabet.length(); j = j + 1 {
+      let score = if i < scores.length() && j < scores[i].length() {
+        scores[i][j]
+      } else {
+        0.0
+      }
+      if score >= threshold {
+        graph.add_edge_weighted(alphabet[i], alphabet[j], score)
+        graph.add_edge_weighted(alphabet[j], alphabet[i], score)
+      }
+    }
+  }
+  graph
+}
+
+///|
+pub fn BiotiteSGraph::to_ascii(self : BiotiteSGraph) -> String {
+  let sb = StringBuilder()
+  for node in self.nodes {
+    for next in self.neighbors(node) {
+      sb.write_string(node + " -> " + next)
+      match self.edge_weight(node, next) {
+        Some(weight) => sb.write_string(" (" + weight.to_string() + ")")
+        None => ()
+      }
+      sb.write_string("\n")
+    }
+  }
+  sb.to_string()
 }

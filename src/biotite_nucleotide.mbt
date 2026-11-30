@@ -57,7 +57,9 @@ fn biotite_nucleotide_is_base(res_name : String) -> Bool {
   name == "DC" ||
   name == "DG" ||
   name == "DT" ||
-  name == "DU"
+  name == "DU" ||
+  name == "I" ||
+  name == "DI"
 }
 
 ///|
@@ -67,6 +69,8 @@ fn biotite_nucleotide_common_atoms(res_name : String) -> Array[String] {
     ["N1", "C2", "N3", "C4", "C5", "C6", "N6", "N7", "C8", "N9"]
   } else if name == "G" || name == "DG" {
     ["N1", "C2", "N2", "N3", "C4", "C5", "C6", "O6", "N7", "C8", "N9"]
+  } else if name == "I" || name == "DI" {
+    ["N1", "C2", "N3", "C4", "C5", "C6", "O6", "N7", "C8", "N9"]
   } else if name == "C" || name == "DC" {
     ["N1", "C2", "O2", "N3", "C4", "N4", "C5", "C6"]
   } else if name == "T" || name == "DT" || name == "U" || name == "DU" {
@@ -83,6 +87,8 @@ fn biotite_nucleotide_one_letter(res_name : String) -> String {
     "A"
   } else if name == "G" || name == "DG" {
     "G"
+  } else if name == "I" || name == "DI" {
+    "I"
   } else if name == "C" || name == "DC" {
     "C"
   } else if name == "T" || name == "DT" {
@@ -103,7 +109,7 @@ fn biotite_nucleotide_reference_coords(code : String) -> Map[String, Vector3] {
   result["N1"] = Vector3::new(1.39, 2.408, 0.0)
   result["C2"] = Vector3::new(0.0, 2.408, 0.0)
   result["N3"] = Vector3::new(-0.695, 1.204, 0.0)
-  if code == "A" || code == "G" {
+  if code == "A" || code == "G" || code == "I" {
     result["N9"] = Vector3::new(-0.423, -1.303, 0.0)
     result["C8"] = Vector3::new(0.272, -2.483, 0.0)
     result["N7"] = Vector3::new(0.967, -1.303, 0.0)
@@ -111,7 +117,9 @@ fn biotite_nucleotide_reference_coords(code : String) -> Map[String, Vector3] {
       result["N6"] = Vector3::new(3.315, 1.737, 0.0)
     } else {
       result["O6"] = Vector3::new(3.214, 1.694, 0.0)
-      result["N2"] = Vector3::new(-0.481, 3.658, 0.0)
+      if code == "G" {
+        result["N2"] = Vector3::new(-0.481, 3.658, 0.0)
+      }
     }
   } else {
     result["O2"] = Vector3::new(-0.615, 3.473, 0.0)
@@ -121,14 +129,33 @@ fn biotite_nucleotide_reference_coords(code : String) -> Map[String, Vector3] {
       result["O4"] = Vector3::new(-0.615, -1.065, 0.0)
     }
   }
-  result["C1'"] = Vector3::new(0.0, 0.0, 0.0)
-  result["C2'"] = Vector3::new(1.0, -1.2, 0.0)
-  result["C3'"] = Vector3::new(2.3, -0.8, 0.0)
-  result["C4'"] = Vector3::new(2.2, 0.6, 0.0)
-  result["O4'"] = Vector3::new(1.0, 1.2, 0.0)
-  result["O3'"] = Vector3::new(3.2, -1.6, 0.0)
+  result["C1'"] = Vector3::new(0.0, -3.0, 0.0)
+  result["C2'"] = Vector3::new(1.0, -4.2, 0.0)
+  result["C3'"] = Vector3::new(2.3, -3.8, 0.0)
+  result["C4'"] = Vector3::new(2.2, -2.4, 0.0)
+  result["O4'"] = Vector3::new(1.0, -1.8, 0.0)
+  result["O3'"] = Vector3::new(3.2, -4.6, 0.0)
   if code != "T" && code != "DT" {
-    result["O2'"] = Vector3::new(1.2, -2.4, 0.0)
+    result["O2'"] = Vector3::new(1.2, -5.4, 0.0)
+  }
+  result
+}
+
+///|
+fn biotite_nucleotide_match_atoms(
+  code : String,
+  include_sugar : Bool,
+) -> Array[String] {
+  let result = biotite_nucleotide_common_atoms(code).copy()
+  if include_sugar {
+    for atom_name in ["C1'", "C2'", "C3'", "C4'", "O4'", "O3'"] {
+      if !result.contains(atom_name) {
+        result.push(atom_name)
+      }
+    }
+    if code == "A" || code == "C" || code == "G" || code == "U" {
+      result.push("O2'")
+    }
   }
   result
 }
@@ -138,6 +165,7 @@ pub fn map_nucleotide(
   residue : AtomArray,
   min_atoms_per_base~ : Int32 = 3,
   rmsd_cutoff~ : Double = 0.28,
+  include_sugar~ : Bool = false,
 ) -> (String?, Bool) {
   let res_name = if residue.len() > 0 { residue.res_names[0] } else { "" }
   let exact = biotite_nucleotide_is_base(res_name)
@@ -151,7 +179,7 @@ pub fn map_nucleotide(
   for i = 0; i < residue.len(); i = i + 1 {
     coords[to_uppercase(residue.names[i])] = residue.coords[i]
   }
-  let candidates = ["A", "G", "C", "T", "U"]
+  let candidates = ["A", "G", "C", "T", "U", "I"]
   let mut best = ""
   let mut best_count = 0
   let mut best_rmsd = 1.0e30
@@ -159,7 +187,7 @@ pub fn map_nucleotide(
     let reference = biotite_nucleotide_reference_coords(code)
     let residue_points : Array[AtomCoordinate] = []
     let reference_points : Array[AtomCoordinate] = []
-    for atom_name in biotite_nucleotide_common_atoms(code) {
+    for atom_name in biotite_nucleotide_match_atoms(code, include_sugar) {
       match (coords.get(atom_name), reference.get(atom_name)) {
         (Some(point), Some(ref_point)) => {
           residue_points.push(AtomCoordinate::new(point.x, point.y, point.z))
@@ -254,7 +282,7 @@ fn biotite_nucleotide_edge_atoms(
   code : String,
   edge : NucleotideEdge,
 ) -> Array[String] {
-  let purine = code == "A" || code == "G"
+  let purine = code == "A" || code == "G" || code == "I"
   match edge {
     NucleotideEdge::WatsonCrick =>
       if purine {
@@ -292,6 +320,14 @@ fn biotite_nucleotide_atom_role(code : String, atom_name : String) -> Int32 {
     }
   } else if code == "G" {
     if name == "N1" || name == "N2" {
+      1
+    } else if name == "O6" || name == "N3" || name == "N7" {
+      -1
+    } else {
+      0
+    }
+  } else if code == "I" {
+    if name == "N1" {
       1
     } else if name == "O6" || name == "N3" || name == "N7" {
       -1

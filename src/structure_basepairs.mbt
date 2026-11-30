@@ -53,6 +53,22 @@ fn base_rep_atom(resname : String) -> String {
 /// Parameters:
 ///   `atoms` — all atoms in the structure
 ///   `max_distance` — maximum centroid distance (Å), default 15.0
+
+///|
+fn biotite_cells_adjacent(
+  first : (Int32, Int32, Int32),
+  second : (Int32, Int32, Int32),
+) -> Bool {
+  let dx = first.0 - second.0
+  let dy = first.1 - second.1
+  let dz = first.2 - second.2
+  let adx = if dx < 0 { -dx } else { dx }
+  let ady = if dy < 0 { -dy } else { dy }
+  let adz = if dz < 0 { -dz } else { dz }
+  adx <= 1 && ady <= 1 && adz <= 1
+}
+
+///|
 pub fn detect_basepairs(
   atoms : Array[Atom],
   max_distance~ : Double = 15.0,
@@ -81,11 +97,26 @@ pub fn detect_basepairs(
       None => residue_groups[key] = [atom]
     }
   }
+  let cell_size = if max_distance > 0.0 { max_distance } else { 15.0 }
+  let cells : Array[(Int32, Int32, Int32)] = Array(capacity=base_atoms.length())
+  for entry in base_atoms {
+    let coord = atoms[entry.0].coord
+    cells.push(
+      (
+        @math.floor(coord.x / cell_size).to_int(),
+        @math.floor(coord.y / cell_size).to_int(),
+        @math.floor(coord.z / cell_size).to_int(),
+      ),
+    )
+  }
   let result : Array[BasePair] = Array(capacity=0)
   for i = 0; i < base_atoms.length(); i = i + 1 {
     for j = i + 1; j < base_atoms.length(); j = j + 1 {
       let (idx1, rn1, _, rs1, ch1) = base_atoms[i]
       let (idx2, rn2, _, rs2, ch2) = base_atoms[j]
+      if !biotite_cells_adjacent(cells[i], cells[j]) {
+        continue
+      }
       // Skip same residue
       if ch1 == ch2 && rs1 == rs2 {
         continue

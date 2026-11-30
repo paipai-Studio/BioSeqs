@@ -169,3 +169,85 @@ test "k2_pdb_assembly_roundtrip" {
     assert_true((reloaded.coords[i].y - assembly.coords[i].y).abs() < 1.0e-3)
   }
 }
+
+///|
+test "p0_10_map_nucleotide_sugar" {
+  let names = [
+    "N1", "C2", "C4", "C5", "C6", "N6", "C1'", "C2'", "C3'", "C4'", "O4'", "O3'",
+    "O2'",
+  ]
+  let coords : Array[@src.Vector3] = [
+    @src.Vector3::new(1.39, 2.408, 0.0),
+    @src.Vector3::new(0.0, 2.408, 0.0),
+    @src.Vector3::new(0.0, 0.0, 0.0),
+    @src.Vector3::new(1.39, 0.0, 0.0),
+    @src.Vector3::new(2.085, 1.204, 0.0),
+    @src.Vector3::new(3.315, 1.737, 0.0),
+    @src.Vector3::new(0.0, -3.0, 0.0),
+    @src.Vector3::new(1.0, -4.2, 0.0),
+    @src.Vector3::new(2.3, -3.8, 0.0),
+    @src.Vector3::new(2.2, -2.4, 0.0),
+    @src.Vector3::new(1.0, -1.8, 0.0),
+    @src.Vector3::new(3.2, -4.6, 0.0),
+    @src.Vector3::new(1.2, -5.4, 0.0),
+  ]
+  let atoms : Array[@src.Atom] = Array(capacity=names.length())
+  for i = 0; i < names.length(); i = i + 1 {
+    atoms.push(
+      @src.Atom::new(
+        name=names[i],
+        coord=coords[i],
+        resname="UNK",
+        chainid='A',
+        resseq=1,
+      ),
+    )
+  }
+  let residue = @src.AtomArray::from_atoms(atoms)
+  let (code, exact) = @src.map_nucleotide(residue, include_sugar=true)
+  assert_eq(code, Some("A"))
+  assert_false(exact)
+}
+
+///|
+test "p0_10_inosine_exact_mapping" {
+  let atoms : Array[@src.Atom] = [
+    @src.Atom::new(
+      name="N9",
+      coord=@src.Vector3::new(0.0, 0.0, 0.0),
+      resname="I",
+      chainid='A',
+      resseq=1,
+    ),
+  ]
+  let (code, exact) = @src.map_nucleotide(@src.AtomArray::from_atoms(atoms))
+  assert_eq(code, Some("I"))
+  assert_true(exact)
+}
+
+///|
+test "k3_sgraph_weighted" {
+  let graph = @src.BiotiteSGraph::from_score_matrix(
+    ["A", "B"],
+    [[2.0, 1.0], [1.0, 2.0]],
+    threshold=0.0,
+  )
+  match graph.edge_weight("A", "B") {
+    Some(weight) => assert_true((weight - 1.0).abs() < 1.0e-12)
+    None => abort("weighted edge should exist")
+  }
+  assert_true(graph.to_ascii().contains("A -> B (1"))
+}
+
+///|
+test "k3_pdb_remark350_roundtrip" {
+  let assembly = @src.pdb_get_assembly(p08_pdb_assembly()) catch {
+    _ => abort("valid PDB assembly should expand")
+  }
+  let text = assembly.to_pdb_assembly_string()
+  let reloaded = @src.pdb_get_assembly(text) catch {
+    _ => abort("REMARK 350 output should expand")
+  }
+  assert_eq(reloaded.len(), 2)
+  assert_true((reloaded.coords[1].x - 10.0).abs() < 1.0e-3)
+}
