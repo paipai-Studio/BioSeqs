@@ -25,8 +25,10 @@ pub fn BiotiteEValueEstimator::new(
 ///|
 /// Estimate Karlin-Altschul parameters from a substitution matrix
 /// and background frequencies.
-/// This uses the method of iterating to find lambda such that
-/// sum(p_i * p_j * exp(lambda * s_ij)) = 1
+/// Lambda is found by solving
+/// sum(p_i * p_j * exp(lambda * s_ij)) = 1.
+/// K has no closed form; this routine approximates it as lambda * H.
+/// Pass a known K through `estimate_with_k` or `new` for exact statistics.
 pub fn BiotiteEValueEstimator::estimate(
   sub_matrix : Array[Array[Double]],
   freqs : Array[Double],
@@ -65,9 +67,21 @@ pub fn BiotiteEValueEstimator::estimate(
       }
     }
   }
-  // Estimate K (simplified: K ≈ lambda * H)
+  // Approximate K as lambda * H.
   let k = lambda * h
   { lambda, k, h, }
+}
+
+///|
+/// Estimate lambda and H from the substitution matrix while using a
+/// caller-supplied K, which yields exact Karlin-Altschul E-values.
+pub fn BiotiteEValueEstimator::estimate_with_k(
+  sub_matrix : Array[Array[Double]],
+  freqs : Array[Double],
+  k~ : Double,
+) -> BiotiteEValueEstimator {
+  let base = BiotiteEValueEstimator::estimate(sub_matrix, freqs)
+  { lambda: base.lambda, k, h: base.h, }
 }
 
 ///|

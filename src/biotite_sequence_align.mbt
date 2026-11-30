@@ -350,6 +350,26 @@ fn biotite_kmer_alignment_fallback(
 }
 
 ///|
+fn biotite_kmer_compress_seeds(
+  seeds : Array[(Int32, Int32)],
+  limit : Int32,
+) -> Array[(Int32, Int32)] {
+  if seeds.length() <= limit || limit <= 0 {
+    return seeds
+  }
+  let result : Array[(Int32, Int32)] = Array(capacity=limit)
+  let step = seeds.length() / limit
+  let stride = if step <= 0 { 1 } else { step }
+  for i = 0; i < seeds.length(); i = i + stride {
+    result.push(seeds[i])
+    if result.length() >= limit {
+      break
+    }
+  }
+  result
+}
+
+///|
 fn biotite_kmer_seed_chain(
   target : String,
   query : String,
@@ -364,7 +384,7 @@ fn biotite_kmer_seed_chain(
       Some(positions) =>
         for tpos in positions {
           seeds.push((tpos, qpos))
-          if seeds.length() >= 20000 {
+          if seeds.length() >= 200000 {
             overflow = true
             break
           }
@@ -375,7 +395,8 @@ fn biotite_kmer_seed_chain(
   if seeds.length() == 0 {
     return []
   }
-  seeds.sort_by(fn(a, b) {
+  let compact = biotite_kmer_compress_seeds(seeds, 4000)
+  compact.sort_by(fn(a, b) {
     if a.0 < b.0 {
       -1
     } else if a.0 > b.0 {
@@ -388,14 +409,14 @@ fn biotite_kmer_seed_chain(
       0
     }
   })
-  let n = seeds.length()
+  let n = compact.length()
   let score : Array[Int32] = Array::make(n, 1)
   let prev : Array[Int32] = Array::make(n, -1)
   let mut best = 0
   for i = 1; i < n; i = i + 1 {
-    let (ti, qi) = seeds[i]
+    let (ti, qi) = compact[i]
     for j = 0; j < i; j = j + 1 {
-      let (tj, qj) = seeds[j]
+      let (tj, qj) = compact[j]
       let dt = ti - tj
       let dq = qi - qj
       if dt < k || dq < k {
@@ -415,10 +436,50 @@ fn biotite_kmer_seed_chain(
   let chain : Array[(Int32, Int32)] = []
   let mut cursor = best
   while cursor >= 0 {
-    chain.push(seeds[cursor])
+    chain.push(compact[cursor])
     cursor = prev[cursor]
   }
   chain
+}
+
+///|
+fn biotite_kmer_pad_prefix(target : String, query : String) -> (String, String) {
+  let n = if target.length() > query.length() {
+    target.length()
+  } else {
+    query.length()
+  }
+  let target_sb = StringBuilder()
+  target_sb.write_string(target)
+  for _i = target.length(); _i < n; _i = _i + 1 {
+    target_sb.write_char('-')
+  }
+  let query_sb = StringBuilder()
+  query_sb.write_string(query)
+  for _i = query.length(); _i < n; _i = _i + 1 {
+    query_sb.write_char('-')
+  }
+  (target_sb.to_string(), query_sb.to_string())
+}
+
+///|
+fn biotite_kmer_pad_suffix(target : String, query : String) -> (String, String) {
+  let n = if target.length() > query.length() {
+    target.length()
+  } else {
+    query.length()
+  }
+  let target_sb = StringBuilder()
+  for _i = target.length(); _i < n; _i = _i + 1 {
+    target_sb.write_char('-')
+  }
+  target_sb.write_string(target)
+  let query_sb = StringBuilder()
+  for _i = query.length(); _i < n; _i = _i + 1 {
+    query_sb.write_char('-')
+  }
+  query_sb.write_string(query)
+  (target_sb.to_string(), query_sb.to_string())
 }
 
 ///|
@@ -476,8 +537,18 @@ pub fn KmerAligner::align(
   let target_window = self.target[t_min:t_max].to_owned()
   let query_window = query[q_min:q_max].to_owned()
   let pair = align_optimal(target_window, query_window)
+  let left = biotite_kmer_pad_prefix(
+    self.target[0:t_min].to_owned(),
+    query[0:q_min].to_owned(),
+  )
+  let right = biotite_kmer_pad_suffix(
+    self.target[t_max:self.target.length()].to_owned(),
+    query[q_max:query.length()].to_owned(),
+  )
+  let aligned_target = left.0 + pair.sequences[0].1 + right.0
+  let aligned_query = left.1 + pair.sequences[1].1 + right.1
   alignment_with_score(
-    [(target_name, pair.sequences[0].1), (query_name, pair.sequences[1].1)],
+    [(target_name, aligned_target), (query_name, aligned_query)],
     pair.alphabet,
     "k-mer alignment",
     pair.score,

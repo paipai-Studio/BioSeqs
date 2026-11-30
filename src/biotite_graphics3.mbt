@@ -582,3 +582,271 @@ pub fn biotite3_letter_similarity_plotter() -> Biotite3LetterPlotter {
 pub fn biotite3_letter_type_plotter() -> Biotite3LetterPlotter {
   { color: "#DDDDDD", }
 }
+
+///|
+fn biotite3_atom_color(element : String, fallback : String) -> String {
+  match element {
+    "C" => "#8C8C8C"
+    "N" => "#3050F8"
+    "O" => "#FF0D0D"
+    "S" => "#FFFF30"
+    "P" => "#FF8000"
+    "H" => "#FFFFFF"
+    _ => if fallback.length() > 0 { fallback } else { "#FF1493" }
+  }
+}
+
+///|
+pub fn biotite3_plot_atoms(
+  array : AtomArray,
+  width~ : Int32 = 600,
+  height~ : Int32 = 600,
+  radius~ : Double = 0.4,
+  color~ : String = "",
+  color_by_element~ : Bool = true,
+) -> String {
+  let sb = StringBuilder()
+  sb.write_string(
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"" +
+    width.to_string() +
+    "\" height=\"" +
+    height.to_string() +
+    "\">\n",
+  )
+  sb.write_string("<rect width=\"100%\" height=\"100%\" fill=\"white\"/>\n")
+  let n = array.len()
+  if n > 0 {
+    let mut center_x = 0.0
+    let mut center_y = 0.0
+    let mut min_x = 1.0e30
+    let mut max_x = -1.0e30
+    let mut min_y = 1.0e30
+    let mut max_y = -1.0e30
+    for i = 0; i < n; i = i + 1 {
+      center_x = center_x + array.coords[i].x
+      center_y = center_y + array.coords[i].y
+    }
+    center_x = center_x / n.to_double()
+    center_y = center_y / n.to_double()
+    for i = 0; i < n; i = i + 1 {
+      let dx = array.coords[i].x - center_x
+      let dy = array.coords[i].y - center_y
+      min_x = if dx < min_x { dx } else { min_x }
+      max_x = if dx > max_x { dx } else { max_x }
+      min_y = if dy < min_y { dy } else { min_y }
+      max_y = if dy > max_y { dy } else { max_y }
+    }
+    let span_x = max_x - min_x
+    let span_y = max_y - min_y
+    let span = if span_x > span_y { span_x } else { span_y }
+    let canvas = if width < height { width } else { height }
+    let scale = if span > 0.0 {
+      (canvas.to_double() - 40.0) / span
+    } else {
+      1.0
+    }
+    let order : Array[Int32] = Array::make(n, 0)
+    for i = 0; i < n; i = i + 1 {
+      order[i] = i
+    }
+    order.sort_by(fn(a, b) {
+      if array.coords[a].z < array.coords[b].z {
+        -1
+      } else if array.coords[a].z > array.coords[b].z {
+        1
+      } else {
+        0
+      }
+    })
+    let mut atom_radius = radius * scale
+    if atom_radius < 1.0 {
+      atom_radius = 1.0
+    }
+    for i = 0; i < n; i = i + 1 {
+      let index = order[i]
+      let px = width.to_double() / 2.0 +
+        (array.coords[index].x - center_x) * scale
+      let py = height.to_double() / 2.0 -
+        (array.coords[index].y - center_y) * scale
+      let fill = if color_by_element {
+        biotite3_atom_color(array.elements[index], color)
+      } else {
+        color
+      }
+      sb.write_string(
+        "<circle cx=\"" +
+        px.to_string() +
+        "\" cy=\"" +
+        py.to_string() +
+        "\" r=\"" +
+        atom_radius.to_string() +
+        "\" fill=\"" +
+        fill +
+        "\" fill-opacity=\"0.85\"/>\n",
+      )
+    }
+  }
+  sb.write_string("</svg>\n")
+  sb.to_string()
+}
+
+///|
+pub fn biotite3_plot_nucleotide_helix(
+  array : AtomArray,
+  width~ : Int32 = 400,
+  height~ : Int32 = 800,
+  color~ : String = "#0072B2",
+  period~ : Int32 = 10,
+) -> String {
+  let sb = StringBuilder()
+  sb.write_string(
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"" +
+    width.to_string() +
+    "\" height=\"" +
+    height.to_string() +
+    "\">\n",
+  )
+  sb.write_string("<rect width=\"100%\" height=\"100%\" fill=\"white\"/>\n")
+  let starts = array.get_residue_starts()
+  let ends = array.get_residue_ends()
+  let points : Array[(Double, Double)] = Array(capacity=starts.length())
+  let count = starts.length()
+  let amplitude = width.to_double() * 0.3
+  let period_value = if period > 0 { period.to_double() } else { 10.0 }
+  for r = 0; r < count; r = r + 1 {
+    let mut index = starts[r]
+    for i = starts[r]; i < ends[r]; i = i + 1 {
+      let name = to_uppercase(array.names[i])
+      if name == "P" || name == "C1'" {
+        index = i
+        break
+      }
+    }
+    let phase = 2.0 * 3.141592653589793 * r.to_double() / period_value
+    let x = width.to_double() / 2.0 + amplitude * @math.sin(phase)
+    let y = if count > 1 {
+      20.0 +
+      r.to_double() * (height.to_double() - 40.0) / (count - 1).to_double()
+    } else {
+      height.to_double() / 2.0
+    }
+    let _ = array.coords[index]
+    points.push((x, y))
+  }
+  if points.length() > 1 {
+    let path = StringBuilder()
+    for i = 0; i < points.length(); i = i + 1 {
+      let (x, y) = points[i]
+      if i == 0 {
+        let _ = path.write_string("M ")
+        let _ = path.write_string(x.to_string())
+        let _ = path.write_char(' ')
+        let _ = path.write_string(y.to_string())
+      } else {
+        let _ = path.write_string(" L ")
+        let _ = path.write_string(x.to_string())
+        let _ = path.write_char(' ')
+        let _ = path.write_string(y.to_string())
+      }
+    }
+    sb.write_string(
+      "<path d=\"" +
+      path.to_string() +
+      "\" fill=\"none\" stroke=\"" +
+      color +
+      "\" stroke-width=\"3\"/>\n",
+    )
+  }
+  for point in points {
+    let (x, y) = point
+    sb.write_string(
+      "<circle cx=\"" +
+      x.to_string() +
+      "\" cy=\"" +
+      y.to_string() +
+      "\" r=\"3\" fill=\"" +
+      color +
+      "\"/>\n",
+    )
+  }
+  sb.write_string("</svg>\n")
+  sb.to_string()
+}
+
+///|
+fn biotite3_residue_color(residue : Char) -> String {
+  match residue {
+    'D' | 'E' => "#E69F00"
+    'K' | 'R' | 'H' => "#0072B2"
+    'S' | 'T' | 'N' | 'Q' | 'C' | 'Y' => "#009E73"
+    'A' | 'V' | 'L' | 'I' | 'M' | 'F' | 'W' | 'P' | 'G' => "#F0E442"
+    '-' | '.' => "#DDDDDD"
+    _ => "#999999"
+  }
+}
+
+///|
+pub fn biotite3_clepaps(
+  aligned : Array[String],
+  names~ : Array[String] = [],
+  cell_size~ : Int32 = 12,
+) -> String {
+  let rows = aligned.length()
+  let cols = if rows > 0 { aligned[0].length() } else { 0 }
+  let label_width = 80
+  let width = label_width + cols * cell_size + 10
+  let height = rows * cell_size + 20
+  let sb = StringBuilder()
+  sb.write_string(
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"" +
+    width.to_string() +
+    "\" height=\"" +
+    height.to_string() +
+    "\">\n",
+  )
+  sb.write_string("<rect width=\"100%\" height=\"100%\" fill=\"white\"/>\n")
+  for r = 0; r < rows; r = r + 1 {
+    let name = if r < names.length() { names[r] } else { (r + 1).to_string() }
+    let text_y = 10 + r * cell_size + cell_size * 3 / 4
+    sb.write_string(
+      "<text x=\"4\" y=\"" +
+      text_y.to_string() +
+      "\" font-size=\"10\" font-family=\"monospace\">" +
+      name +
+      "</text>\n",
+    )
+    for c = 0; c < cols; c = c + 1 {
+      let residue = if c < aligned[r].length() {
+        aligned[r].unsafe_get(c).unsafe_to_char()
+      } else {
+        '-'
+      }
+      let x = label_width + c * cell_size
+      let y = 10 + r * cell_size
+      sb.write_string(
+        "<rect x=\"" +
+        x.to_string() +
+        "\" y=\"" +
+        y.to_string() +
+        "\" width=\"" +
+        cell_size.to_string() +
+        "\" height=\"" +
+        cell_size.to_string() +
+        "\" fill=\"" +
+        biotite3_residue_color(residue) +
+        "\" stroke=\"white\"/>\n",
+      )
+      sb.write_string(
+        "<text x=\"" +
+        (x + cell_size / 4).to_string() +
+        "\" y=\"" +
+        (y + cell_size * 3 / 4).to_string() +
+        "\" font-size=\"9\" font-family=\"monospace\">" +
+        residue.to_string() +
+        "</text>\n",
+      )
+    }
+  }
+  sb.write_string("</svg>\n")
+  sb.to_string()
+}

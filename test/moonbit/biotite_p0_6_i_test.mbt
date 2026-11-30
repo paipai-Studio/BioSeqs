@@ -60,8 +60,8 @@ test "p0_6_structure_analysis_ext" {
   let rdf = array.rdf(r_max=5.0, n_bins=10)
   assert_eq(rdf.n_bins, 10)
   let named = @src.create_atom_names(array)
-  assert_eq(named.names[0], "C1")
-  assert_eq(named.names[1], "C2")
+  assert_eq(named.names[0], "CA")
+  assert_eq(named.names[1], "CB")
   let coords1 : Array[@src.AtomCoordinate] = [
     @src.AtomCoordinate::new(0.0, 0.0, 0.0),
     @src.AtomCoordinate::new(1.0, 0.0, 0.0),

@@ -95,29 +95,6 @@ fn biotite_nucleotide_one_letter(res_name : String) -> String {
 }
 
 ///|
-fn biotite_nucleotide_geometry_rmsd(
-  first : Array[AtomCoordinate],
-  second : Array[AtomCoordinate],
-) -> Double {
-  let n = first.length()
-  if n < 2 || second.length() != n {
-    return 0.0
-  }
-  let mut sum = 0.0
-  let mut count = 0
-  for i = 0; i < n; i = i + 1 {
-    for j = i + 1; j < n; j = j + 1 {
-      let first_distance = first[i].distance(first[j])
-      let second_distance = second[i].distance(second[j])
-      let difference = first_distance - second_distance
-      sum = sum + difference * difference
-      count = count + 1
-    }
-  }
-  (sum / count.to_double()).sqrt()
-}
-
-///|
 fn biotite_nucleotide_reference_coords(code : String) -> Map[String, Vector3] {
   let result : Map[String, Vector3] = Map([])
   result["C4"] = Vector3::new(0.0, 0.0, 0.0)
@@ -153,7 +130,6 @@ pub fn map_nucleotide(
   min_atoms_per_base~ : Int32 = 3,
   rmsd_cutoff~ : Double = 0.28,
 ) -> (String?, Bool) {
-  ignore(rmsd_cutoff)
   let res_name = if residue.len() > 0 { residue.res_names[0] } else { "" }
   let exact = biotite_nucleotide_is_base(res_name)
   if exact {
@@ -190,7 +166,8 @@ pub fn map_nucleotide(
       continue
     }
     let rmsd = if count >= 3 {
-      biotite_nucleotide_geometry_rmsd(residue_points, reference_points)
+      let (_, value) = superimpose(residue_points, reference_points)
+      value
     } else {
       0.0
     }
@@ -202,7 +179,7 @@ pub fn map_nucleotide(
       best_rmsd = rmsd
     }
   }
-  if best_count < min_atoms_per_base {
+  if best_count < min_atoms_per_base || best_rmsd > rmsd_cutoff {
     (None, false)
   } else {
     (Some(best), false)
@@ -499,6 +476,86 @@ pub fn base_pairs_glycosidic_bond(
 }
 
 ///|
+fn AtomArray::biotite_glycosidic_vector(
+  self : AtomArray,
+  start : Int32,
+  end : Int32,
+) -> Vector3? {
+  let c1 = self.biotite_residue_atom_index(start, end, "C1'")
+  let n9 = self.biotite_residue_atom_index(start, end, "N9")
+  let n1 = self.biotite_residue_atom_index(start, end, "N1")
+  match (c1, n9, n1) {
+    (Some(sugar), Some(anchor), _) =>
+      Some(self.coords[sugar].sub(self.coords[anchor]))
+    (Some(sugar), _, Some(anchor)) =>
+      Some(self.coords[sugar].sub(self.coords[anchor]))
+    _ => None
+  }
+}
+
+///|
+fn AtomArray::biotite_base_pair_is_cis(
+  self : AtomArray,
+  first_start : Int32,
+  first_end : Int32,
+  second_start : Int32,
+  second_end : Int32,
+) -> Bool {
+  let (first_center, _) = self.biotite_base_center_normal(
+    first_start, first_end,
+  )
+  let (second_center, _) = self.biotite_base_center_normal(
+    second_start, second_end,
+  )
+  let axis = second_center.sub(first_center)
+  match
+    (
+      self.biotite_glycosidic_vector(first_start, first_end),
+      self.biotite_glycosidic_vector(second_start, second_end),
+    ) {
+    (Some(first_vector), Some(second_vector)) =>
+      first_vector.dot(axis) * second_vector.dot(axis) >= 0.0
+    _ => true
+  }
+}
+
+///|
+pub fn base_pairs_edge_cis_trans(
+  atom_array : AtomArray,
+  base_pairs : Array[(Int32, Int32)],
+) -> Array[(NucleotideEdge, NucleotideEdge, Bool)] {
+  let result : Array[(NucleotideEdge, NucleotideEdge, Bool)] = Array(
+    capacity=base_pairs.length(),
+  )
+  let starts = atom_array.get_residue_starts()
+  let ends = atom_array.get_residue_ends()
+  for pair in base_pairs {
+    let (first_edge, second_edge) = atom_array.biotite_pair_edges(
+      pair.0,
+      pair.1,
+    )
+    let mut first_res = 0
+    let mut second_res = 0
+    for i = 0; i < starts.length(); i = i + 1 {
+      if starts[i] <= pair.0 && pair.0 < ends[i] {
+        first_res = i
+      }
+      if starts[i] <= pair.1 && pair.1 < ends[i] {
+        second_res = i
+      }
+    }
+    let is_cis = atom_array.biotite_base_pair_is_cis(
+      starts[first_res],
+      ends[first_res],
+      starts[second_res],
+      ends[second_res],
+    )
+    result.push((first_edge, second_edge, is_cis))
+  }
+  result
+}
+
+///|
 fn AtomArray::biotite_base_center_normal(
   self : AtomArray,
   start : Int32,
@@ -600,19 +657,24 @@ pub fn AtomArray::base_stacking(
       if distance > max_distance {
         continue
       }
-      let mut angle = normals[i].angle_degrees(normals[j])
-      if angle > 90.0 {
-        angle = 180.0 - angle
+      let raw_angle = normals[i].angle_degrees(normals[j])
+      let angle = if raw_angle > 90.0 { 180.0 - raw_angle } else { raw_angle }
+      let stacking_type = if raw_angle <= 30.0 {
+        "parallel"
+      } else if raw_angle >= 150.0 {
+        "antiparallel"
+      } else if angle >= 60.0 {
+        "t_shaped"
+      } else {
+        continue
       }
-      if angle <= 30.0 {
-        result.push(BaseStacking::{
-          residue1: base_indices[i],
-          residue2: base_indices[j],
-          distance,
-          angle,
-          stacking_type: "parallel",
-        })
-      }
+      result.push(BaseStacking::{
+        residue1: base_indices[i],
+        residue2: base_indices[j],
+        distance,
+        angle,
+        stacking_type,
+      })
     }
   }
   result

@@ -242,7 +242,11 @@ pub fn BiotiteCigar::to_alignment(
       BiotiteCigarHardClip =>
         // Hard clip: not present in read
         ()
-      BiotiteCigarPad => ()
+      BiotiteCigarPad =>
+        for _j = 0; _j < elem.length; _j = _j + 1 {
+          let _ = ref_sb.write_char('-')
+          let _ = read_sb.write_char('-')
+        }
     }
   }
   (ref_sb.to_string(), read_sb.to_string())

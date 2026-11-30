@@ -140,3 +140,58 @@ test "svd_superimposer_apply" {
   let transformed = superimposer.apply(atoms)
   assert_eq(transformed.length(), 2)
 }
+
+///|
+test "svd_superimposer_coplanar_identical" {
+  let atoms = [
+    @src.AtomCoordinate::new(0.0, 0.0, 0.0),
+    @src.AtomCoordinate::new(1.39, 0.0, 0.0),
+    @src.AtomCoordinate::new(0.0, 1.39, 0.0),
+    @src.AtomCoordinate::new(1.39, 1.39, 0.0),
+    @src.AtomCoordinate::new(2.08, 1.20, 0.0),
+  ]
+  let (_transformed, rmsd) = @src.superimpose(atoms, atoms.copy())
+  assert_true(rmsd < 1.0e-9)
+}
+
+///|
+test "svd_superimposer_known_rotation" {
+  let atoms1 = [
+    @src.AtomCoordinate::new(1.0, 0.0, 0.0),
+    @src.AtomCoordinate::new(0.0, 1.0, 0.0),
+    @src.AtomCoordinate::new(0.0, 0.0, 1.0),
+    @src.AtomCoordinate::new(1.0, 1.0, 0.0),
+  ]
+  let atoms2 = [
+    @src.AtomCoordinate::new(0.0, 1.0, 0.0),
+    @src.AtomCoordinate::new(-1.0, 0.0, 0.0),
+    @src.AtomCoordinate::new(0.0, 0.0, 1.0),
+    @src.AtomCoordinate::new(-1.0, 1.0, 0.0),
+  ]
+  let (transformed, rmsd) = @src.superimpose(atoms1, atoms2)
+  assert_true(rmsd < 1.0e-9)
+  for i = 0; i < transformed.length(); i = i + 1 {
+    assert_true(transformed[i].distance(atoms2[i]) < 1.0e-9)
+  }
+}
+
+///|
+test "svd_superimposer_coplanar_rotation" {
+  let atoms1 = [
+    @src.AtomCoordinate::new(0.0, 0.0, 0.0),
+    @src.AtomCoordinate::new(1.0, 0.0, 0.0),
+    @src.AtomCoordinate::new(0.0, 1.0, 0.0),
+    @src.AtomCoordinate::new(1.0, 1.0, 0.0),
+  ]
+  let atoms2 = [
+    @src.AtomCoordinate::new(0.0, 0.0, 0.0),
+    @src.AtomCoordinate::new(0.0, 1.0, 0.0),
+    @src.AtomCoordinate::new(-1.0, 0.0, 0.0),
+    @src.AtomCoordinate::new(-1.0, 1.0, 0.0),
+  ]
+  let (transformed, rmsd) = @src.superimpose(atoms1, atoms2)
+  assert_true(rmsd < 1.0e-9)
+  for i = 0; i < transformed.length(); i = i + 1 {
+    assert_true(transformed[i].distance(atoms2[i]) < 1.0e-9)
+  }
+}

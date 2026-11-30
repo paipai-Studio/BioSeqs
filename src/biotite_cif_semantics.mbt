@@ -163,36 +163,162 @@ fn cif_split_list(value : String) -> Array[String] {
 }
 
 ///|
-fn cif_expand_oper_expression(expression : String) -> Array[String] {
+fn cif_oper_token_ids(token : String) -> Array[String] {
   let result : Array[String] = []
-  for part in expression.split(",") {
-    let raw = part.trim().to_owned()
-    let mut cleaned = ""
-    for i = 0; i < raw.length(); i = i + 1 {
-      let c = raw.unsafe_get(i).unsafe_to_char()
-      if c != '(' && c != ')' && c != ' ' {
-        cleaned = cleaned + c.to_string()
-      }
+  let mut cleaned = ""
+  for i = 0; i < token.length(); i = i + 1 {
+    let c = token.unsafe_get(i).unsafe_to_char()
+    if c != '(' && c != ')' && c != ' ' {
+      cleaned = cleaned + c.to_string()
     }
-    if cleaned.length() == 0 {
-      continue
-    }
-    match cleaned.find("-") {
-      Some(pos) => {
-        let first = parse_int(cleaned[0:pos].to_owned())
-        let second = parse_int(cleaned[pos + 1:].to_owned())
-        if first <= second && second - first < 100 {
-          for value = first; value <= second; value = value + 1 {
-            result.push(value.to_string())
-          }
-        } else {
-          result.push(cleaned)
+  }
+  if cleaned.length() == 0 {
+    return result
+  }
+  match cleaned.find("-") {
+    Some(pos) => {
+      let first = parse_int(cleaned[0:pos].to_owned())
+      let second = parse_int(cleaned[pos + 1:].to_owned())
+      if first <= second && second - first < 100 {
+        for value = first; value <= second; value = value + 1 {
+          result.push(value.to_string())
         }
+      } else {
+        result.push(cleaned)
       }
-      None => result.push(cleaned)
+    }
+    None => result.push(cleaned)
+  }
+  result
+}
+
+///|
+/// Split an oper_expression into operand groups.
+/// Parenthesised groups form a Cartesian product, while a bare comma list
+/// is a union of independent operations.
+fn cif_parse_oper_groups(expression : String) -> Array[Array[String]] {
+  let groups : Array[Array[String]] = []
+  let mut depth = 0
+  let mut current = ""
+  let mut has_group = false
+  for i = 0; i < expression.length(); i = i + 1 {
+    let c = expression.unsafe_get(i).unsafe_to_char()
+    if c == '(' {
+      if depth == 0 {
+        current = ""
+        has_group = true
+      } else {
+        current = current + c.to_string()
+      }
+      depth = depth + 1
+    } else if c == ')' {
+      depth = depth - 1
+      if depth == 0 {
+        let tokens = cif_split_list(current)
+        let ids : Array[String] = []
+        for token in tokens {
+          for id in cif_oper_token_ids(token) {
+            ids.push(id)
+          }
+        }
+        groups.push(ids)
+        current = ""
+      } else {
+        current = current + c.to_string()
+      }
+    } else {
+      current = current + c.to_string()
+    }
+  }
+  if !has_group {
+    let tokens = cif_split_list(expression)
+    let ids : Array[String] = []
+    for token in tokens {
+      for id in cif_oper_token_ids(token) {
+        ids.push(id)
+      }
+    }
+    if ids.length() > 0 {
+      groups.push(ids)
+    }
+  }
+  groups
+}
+
+///|
+fn cif_oper_combinations(groups : Array[Array[String]]) -> Array[Array[String]] {
+  let result : Array[Array[String]] = []
+  if groups.length() == 0 {
+    return result
+  }
+  if groups.length() == 1 {
+    for id in groups[0] {
+      result.push([id])
+    }
+    return result
+  }
+  let mut combinations : Array[Array[String]] = [[]]
+  for group in groups {
+    let next : Array[Array[String]] = []
+    for prefix in combinations {
+      for id in group {
+        let combo = prefix.copy()
+        combo.push(id)
+        next.push(combo)
+      }
+    }
+    combinations = next
+  }
+  combinations
+}
+
+///|
+fn cif_expand_oper_expression(expression : String) -> Array[Array[String]] {
+  cif_oper_combinations(cif_parse_oper_groups(expression))
+}
+
+///|
+fn cif_matmul3(a : Array[Double], b : Array[Double]) -> Array[Double] {
+  let result : Array[Double] = Array::make(9, 0.0)
+  for i = 0; i < 3; i = i + 1 {
+    for j = 0; j < 3; j = j + 1 {
+      let mut total = 0.0
+      for k = 0; k < 3; k = k + 1 {
+        total = total + a[i * 3 + k] * b[k * 3 + j]
+      }
+      result[i * 3 + j] = total
     }
   }
   result
+}
+
+///|
+fn cif_compose_opers(operands : Array[Array[Double]]) -> Array[Double] {
+  let mut rot : Array[Double] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]
+  let mut tran : Array[Double] = [0.0, 0.0, 0.0]
+  for oper in operands {
+    let next_tran : Array[Double] = [
+      oper[0] * tran[0] + oper[1] * tran[1] + oper[2] * tran[2] + oper[9],
+      oper[3] * tran[0] + oper[4] * tran[1] + oper[5] * tran[2] + oper[10],
+      oper[6] * tran[0] + oper[7] * tran[1] + oper[8] * tran[2] + oper[11],
+    ]
+    rot = cif_matmul3(oper, rot)
+    tran = next_tran
+  }
+  [
+    rot[0],
+    rot[1],
+    rot[2],
+    rot[3],
+    rot[4],
+    rot[5],
+    rot[6],
+    rot[7],
+    rot[8],
+    tran[0],
+    tran[1],
+    tran[2],
+  ]
 }
 
 ///|
@@ -274,6 +400,34 @@ fn cif_apply_oper(array : AtomArray, oper : Array[Double]) -> AtomArray {
 }
 
 ///|
+fn cif_chain_alphabet(index : Int32) -> Char {
+  let symbols = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+  let position = if index < 0 { 0 } else { index % 62 }
+  symbols.unsafe_get(position).unsafe_to_char()
+}
+
+///|
+fn cif_rename_chains(array : AtomArray, copy_index : Int32) -> AtomArray {
+  let mapping : Map[Char, Char] = Map([])
+  let chain_ids : Array[Char] = Array(capacity=array.len())
+  let mut next_slot = 0
+  for i = 0; i < array.len(); i = i + 1 {
+    let old = array.chain_ids[i]
+    let mapped = match mapping.get(old) {
+      Some(value) => value
+      None => {
+        let value = cif_chain_alphabet(copy_index * 26 + next_slot)
+        mapping[old] = value
+        next_slot = next_slot + 1
+        value
+      }
+    }
+    chain_ids.push(mapped)
+  }
+  AtomArray::{ ..array, chain_ids, }
+}
+
+///|
 pub fn CIFFile::get_assembly(
   self : CIFFile,
   assembly_id~ : String = "",
@@ -311,30 +465,41 @@ pub fn CIFFile::get_assembly(
   }
   let mut result = AtomArray::new()
   let mut has_result = false
+  let mut copy_index = 0
   for i = 1; i < gen_rows.length(); i = i + 1 {
     let row = gen_rows[i]
     if assembly_idx >= row.length() || row[assembly_idx] != target {
       continue
     }
-    let oper_ids = cif_expand_oper_expression(row[oper_idx])
+    let combinations = cif_expand_oper_expression(row[oper_idx])
     let chains = if asym_idx >= 0 && asym_idx < row.length() {
       cif_split_list(row[asym_idx])
     } else {
       []
     }
     let subset = structure.filter(cif_assembly_mask(structure, chains))
-    for oper_id in oper_ids {
-      match operations.get(oper_id) {
-        Some(oper) => {
-          let transformed = cif_apply_oper(subset, oper)
-          if has_result {
-            result = result.concatenate(transformed)
-          } else {
-            result = transformed
-            has_result = true
-          }
+    for oper_ids in combinations {
+      let operands : Array[Array[Double]] = []
+      let mut complete = true
+      for oper_id in oper_ids {
+        match operations.get(oper_id) {
+          Some(oper) => operands.push(oper)
+          None => complete = false
         }
-        None => ()
+      }
+      if complete && operands.length() > 0 {
+        let oper = cif_compose_opers(operands)
+        let transformed = cif_rename_chains(
+          cif_apply_oper(subset, oper),
+          copy_index,
+        )
+        if has_result {
+          result = result.concatenate(transformed)
+        } else {
+          result = transformed
+          has_result = true
+        }
+        copy_index = copy_index + 1
       }
     }
   }
