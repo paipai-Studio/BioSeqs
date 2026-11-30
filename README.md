@@ -326,7 +326,7 @@ BioSeqs 是一个基于 **MoonBit** 语言开发的生物信息学工具库，�
 | **BCF（二进制 VCF）** | Rsamtools（HTSlib）/ bcftools | BCF2.2 二进制解析：magic `BCF\2\2`、l_text 头部文本（FILTER/INFO/FORMAT/contig/sample 字典由解析文本隐式得到）、record 32 字节固定头 + shared 块（ID/REF+ALT/FILTER/INFO）+ indiv 块（FORMAT/samples）的 typed 值解码（size byte `count<<4|type`、int8/16/32、float32、char、null/flag）、GT 相位解码；`BcfFile::to_bcf_bytes` 逆序列化回 BCF 字节（round-trip） |
 | **VCF/BCF 统一打开** | pysam（VariantFile） | `open_variant` 自动识别裸 VCF / BGZF VCF / 裸 BCF / BGZF BCF；`open_indexed_variant` 按 `.tbi`/CSI magic 分派到 `VcfIndexedFile`/`BcfIndexedFile`，统一 `fetch(contig,start,stop)` 使用 1-based VCF 区间 |
 | **FASTA .gzi** | pyfaidx / bgzip | `parse_gzi`/`build_gzi_from_bgzf` 解析与生成 BGZF 块偏移表（支持多流拼接流）；`GziFasta::open/fetch` 扫描块表将全局 `.fai` 解压偏移映射为各流 BGZF 虚拟偏移，跨行/跨块/跨流读取子序列与 `fetch_all` 整条读取 |
-| **samtools/bcftools argv 分派** | pysam | `samtools_run`/`bcftools_run` 解析 argv 子命令（sort/view/flagstat/idxstats/depth/index/faidx/dict/quickcheck/fastq/addreplacerg；view/filter/norm/sort/query/stats/index/head），`samtools_merge_inputs`/`bcftools_merge_inputs` 处理多输入；补 `astats`/`roh` 与标准 flagstat/stats 输出；csq/consensus/gtcheck/ampliconstats 需外部数据并显式报错；全部内存输入输出 |
+| **samtools/bcftools argv 分派** | pysam | `samtools_run`/`bcftools_run` 解析 argv 子命令（sort/view/flagstat/idxstats/depth/ampliconstats/index/faidx/dict/quickcheck/fastq/addreplacerg；view/filter/norm/sort/roh/consensus/gtcheck/query/stats/index/head），`samtools_merge_inputs`/`bcftools_merge_inputs` 处理多输入；补 `astats` 与标准 flagstat/stats 输出；`ampliconstats`/`consensus`/`gtcheck` 通过可选载荷 `bed=`/`reference=`/`second=` 跑真实内存算法，`csq` 仍依赖转录注释库并显式报错；全部内存输入输出 |
 
 ### 注释与基因组数据库
 
@@ -694,7 +694,7 @@ MD 轨迹分析另提供与 MDAnalysis 的 Python 对拍基准：`test/python/md
 - **索引随机访问**：`BamIndexedFile`/`VcfIndexedFile`/`BcfIndexedFile` 在内存 BGZF 字节上用虚拟偏移 seek，无真实文件句柄；需由调用方提供已解压的 BGZF 数据与索引字节。索引构建（`build_*_from_bgzf`）会全量扫描一次，chunks 为真实偏移，BAI/TBI linear 按 16 kb 窗口填充、CSI loffset 为首 chunk 偏移。
 - **`.gzi` FASTA**：`build_gzi_from_bgzf` 为每个数据块生成条目；多流拼接 BGZF（流间含各自 EOF 块）由 `bgzf_blocks`/`BgzfReader` 跨 EOF 继续扫描，`GziFasta` 打开时重建块表，把 `.fai` 的全局解压偏移映射到对应流的虚拟偏移，支持 `fetch`/`fetch_all`。外部 `.gzi` 条目仅做格式校验，映射以实际块表为准。
 - **BGZF 压缩**：固定与 dynamic Huffman + greedy LZ77（哈希链深度 64），逐块选 fixed/dynamic/stored 中最小输出；码长受限 15 位（码长表 7 位），depth 超限时频率折半重建。未实现 lazy matching 与迭代最优化，压缩率仍略低于 zlib -9。
-- **samtools/bcftools CLI**：`samtools_run`/`bcftools_run` 只解析常用子命令与参数子集，未识别参数被忽略；`index` 返回原始索引字节而非落盘文件；`samtools sort` 为内存归并排序（非外部归并/临时文件），超大 BAM 仍需完整载入内存。
+- **samtools/bcftools CLI**：`samtools_run`/`bcftools_run` 只解析常用子命令与参数子集，未识别参数被忽略；`index` 返回原始索引字节而非落盘文件；`samtools sort` 为内存归并排序（非外部归并/临时文件），超大 BAM 仍需完整载入内存。`consensus`/`gtcheck`/`ampliconstats` 已实现内存算法（载荷由 `reference=`/`second=`/`bed=` 传入）：consensus 对杂合位点取首个非参考等位基因、跳过 REF 不符与坐标重叠记录（无 IUPAC 同义编码与单倍型选择）；gtcheck 按 CHROM/POS/REF/ALT 匹配并比较规范化 GT；ampliconstats 输出精简列集（reads/正反链/proper pair/平均深度/覆盖碱基数与比例）。`csq` 仍返回需转录注释库的明确错误。
 - **流式读取**：`BamRecordReader`/`VcfRecordReader`/`BcfRecordReader` 逐条产出记录；但未索引的 `parse_bam`/`parse_vcf`/`parse_bcf` 仍会一次性解析全部记录。`cmd/bench` 已可完整运行，新增 BAM 排序、pileup、索引 fetch、RDF 与 K-mer 基准。
 - **筛查级算法**：MHC 结合、ACMG 自动分级、Vina-lite 对接等按上文标注定位为筛查/教学级，不作为临床或生产精度替代。
 
@@ -877,7 +877,7 @@ MD 轨迹分析另提供与 MDAnalysis 的 Python 对拍基准：`test/python/md
 ```
 IvanAXu/BioSeqs/
 ├── moon.mod                          # 模块配置 (name="IvanAXu/BioSeqs", version=0.1.16)
-├── src/                              # 源代码（1302 个 .mbt 模块）
+├── src/                              # 源代码（1303 个 .mbt 模块）
 │   ├── seq.mbt                       # Bio.Seq 序列对象
 │   ├── seqio.mbt / fasta_io.mbt / ... # 序列 I/O（30+ 种格式）
 │   ├── alignment.mbt / align_*.mbt   # 比对算法 + 20+ 种比对格式严格 API
@@ -961,7 +961,7 @@ IvanAXu/BioSeqs/
 │   ├── hla_typing_demo/ / sv_caller_demo/ # 第十阶段 K 系列（HLA 分型：参考序列库→读取比对→GL String 闭环；SV 检测：CIGAR/SA tag→DEL/INS/DUP/INV/BND→深度置信度闭环）
 │   └── ... （更多 examples/*_demo/）
 ├── test/
-│   ├── moonbit/                      # MoonBit 单元测试（913 个测试文件，18011 用例）
+│   ├── moonbit/                      # MoonBit 单元测试（913 个测试文件，18017 用例）
 │   │   ├── bio_seq_test.mbt / seqio_wb_test.mbt / ...
 │   │   ├── alignment_test.mbt / pdb_test.mbt / phylo_test.mbt / ...
 │   │   ├── deseq2_test.mbt / rankprod_test.mbt / seurat_test.mbt / scran_test.mbt / ...
@@ -998,7 +998,7 @@ IvanAXu/BioSeqs/
 
 ```bash
 moon build                                              # ✅ 成功
-moon test                                               # ✅ 18011 个测试全部通过（test/moonbit 包）
+moon test                                               # ✅ 18017 个测试全部通过（test/moonbit 包）
 ```
 
 ---
@@ -1033,7 +1033,7 @@ moon test                                               # ✅ 18011 个测试全
 ```bash
 moon build                              # 构建项目（默认 wasm-gc）
 moon build --target native              # 指定后端构建
-moon test                               # 运行全部测试 (18011 个测试用例，test/moonbit 包)
+moon test                               # 运行全部测试 (18017 个测试用例，test/moonbit 包)
 moon test --target native               # 指定后端运行测试
 ```
 

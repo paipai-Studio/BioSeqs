@@ -286,6 +286,7 @@ fn cli_roh_text(vcf : VcfFile) -> String {
 pub fn samtools_run(
   argv : Array[String],
   input : String,
+  bed? : String,
 ) -> String raise PysamCliError {
   let (cmd, args) = cli_sub(argv)
   if cmd == "sort" {
@@ -383,9 +384,14 @@ pub fn samtools_run(
     return sb.to_string()
   }
   if cmd == "ampliconstats" {
-    raise PysamCliError(
-      "ampliconstats requires a BED amplicon file and is unavailable in-memory",
-    )
+    let bed_text = match bed {
+      Some(b) => b
+      None =>
+        raise PysamCliError(
+          "ampliconstats requires a BED amplicon payload (pass bed=...)",
+        )
+    }
+    return samtools_ampliconstats(cli_bam(input), bed_text)
   }
   if cmd == "depth" {
     let bam = cli_bam(input)
@@ -450,6 +456,8 @@ pub fn samtools_run(
 pub fn bcftools_run(
   argv : Array[String],
   input : String,
+  reference? : String,
+  second? : String,
 ) -> String raise PysamCliError {
   let (cmd, args) = cli_sub(argv)
   let vcf = parse_vcf(input)
@@ -494,10 +502,33 @@ pub fn bcftools_run(
     raise PysamCliError("csq requires a transcript database")
   }
   if cmd == "consensus" {
-    raise PysamCliError("consensus requires a reference FASTA payload")
+    let ref_text = match reference {
+      Some(r) => r
+      None =>
+        raise PysamCliError(
+          "consensus requires a reference FASTA payload (pass reference=...)",
+        )
+    }
+    let sample_arg = cli_value(args, "-s")
+    return match sample_arg {
+      Some(s) => bcftools_consensus(vcf, ref_text, sample=s)
+      None => bcftools_consensus(vcf, ref_text)
+    }
   }
   if cmd == "gtcheck" {
-    raise PysamCliError("gtcheck requires a second VCF payload")
+    let other = match second {
+      Some(s) => s
+      None =>
+        raise PysamCliError(
+          "gtcheck requires a second VCF payload (pass second=...)",
+        )
+    }
+    let other_vcf = parse_vcf(other)
+    let samples_arg = cli_value(args, "-s")
+    return match samples_arg {
+      Some(s) => bcftools_gtcheck(vcf, other_vcf, samples=s)
+      None => bcftools_gtcheck(vcf, other_vcf)
+    }
   }
   if cmd == "query" {
     return vcf_query_basic(vcf)

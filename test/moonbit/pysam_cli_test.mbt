@@ -106,3 +106,103 @@ test "bcftools_cli_index_returns_tbi" {
   assert_eq(tbi.unsafe_get(2).to_int(), 0x49)
   assert_eq(tbi.unsafe_get(3).to_int(), 0x01)
 }
+
+///|
+let cli_consensus_ref : String = ">chr1\nACGTACGTACGT\n"
+
+///|
+let cli_consensus_vcf : String = "##fileformat=VCFv4.2\n" +
+  "##contig=<ID=chr1,length=12>\n" +
+  "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\n" +
+  "chr1\t2\t.\tC\tG\t30\tPASS\t.\tGT\t0/1\n" +
+  "chr1\t4\t.\tT\tTA\t30\tPASS\t.\tGT\t1/1\n" +
+  "chr1\t10\t.\tC\tT\t30\tPASS\t.\tGT\t0/0\n"
+
+///|
+let cli_gtcheck_query : String = "##fileformat=VCFv4.2\n" +
+  "##contig=<ID=chr1,length=1000>\n" +
+  "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\n" +
+  "chr1\t100\t.\tA\tC\t30\tPASS\t.\tGT\t0/1\n" +
+  "chr1\t200\t.\tG\tT\t30\tPASS\t.\tGT\t1/1\n" +
+  "chr1\t300\t.\tC\tA\t30\tPASS\t.\tGT\t0/0\n"
+
+///|
+let cli_gtcheck_target : String = "##fileformat=VCFv4.2\n" +
+  "##contig=<ID=chr1,length=1000>\n" +
+  "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\n" +
+  "chr1\t100\t.\tA\tC\t30\tPASS\t.\tGT\t1/0\n" +
+  "chr1\t200\t.\tG\tT\t30\tPASS\t.\tGT\t1/1\n" +
+  "chr1\t300\t.\tC\tA\t30\tPASS\t.\tGT\t0/1\n"
+
+///|
+let cli_amplicon_bed : String = "chr1\t100\t104\tamp1\t0\t+\n" +
+  "chr1\t98\t102\tamp2\t0\t-\n"
+
+///|
+test "bcftools_cli_consensus" {
+  let out = @src.bcftools_run(
+    ["consensus", "-s", "S1"],
+    cli_consensus_vcf,
+    reference=cli_consensus_ref,
+  ) catch {
+    _ => abort("consensus")
+  }
+  assert_eq(out, ">chr1\nAGGTAACGTACGT\n")
+}
+
+///|
+test "bcftools_cli_consensus_requires_reference" {
+  let raised = try {
+    ignore(@src.bcftools_run(["consensus"], cli_consensus_vcf))
+    false
+  } catch {
+    @src.PysamCliError(_) => true
+  }
+  assert_true(raised)
+}
+
+///|
+test "bcftools_cli_gtcheck" {
+  let out = @src.bcftools_run(
+    ["gtcheck"],
+    cli_gtcheck_query,
+    second=cli_gtcheck_target,
+  ) catch {
+    _ => abort("gtcheck")
+  }
+  assert_true(out.contains("DC\t0\t0\t0\t1\tS1\tS1\t"))
+  assert_true(out.contains("\t3\t2\t1\t0\n"))
+}
+
+///|
+test "bcftools_cli_gtcheck_requires_second_vcf" {
+  let raised = try {
+    ignore(@src.bcftools_run(["gtcheck"], cli_gtcheck_query))
+    false
+  } catch {
+    @src.PysamCliError(_) => true
+  }
+  assert_true(raised)
+}
+
+///|
+test "samtools_cli_ampliconstats" {
+  let out = @src.samtools_run(["ampliconstats"], cli_sam, bed=cli_amplicon_bed) catch {
+    _ => abort("ampliconstats")
+  }
+  assert_true(out.contains("AMPLICON\tchr1\t100\t104\tamp1\t1\t1\t0\t0\t"))
+  assert_true(out.contains("\t4\t4\t100%"))
+  assert_true(out.contains("amp2"))
+  assert_true(out.contains("50%"))
+}
+
+///|
+test "samtools_cli_ampliconstats_requires_bed" {
+  let raised = try {
+    ignore(@src.samtools_run(["ampliconstats"], cli_sam))
+    false
+  } catch {
+    @src.PysamCliError(_) => true
+  }
+  assert_true(raised)
+}
