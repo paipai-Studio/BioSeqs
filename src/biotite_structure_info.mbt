@@ -416,3 +416,41 @@ pub fn atom_is_backbone(atom_name : String) -> Bool {
     _ => false
   }
 }
+
+///|
+pub fn residue_bonds(code : String) -> Array[CcdBond] {
+  match ccd_lookup(code.to_upper()) {
+    Some(entry) => entry.bonds.copy()
+    None => []
+  }
+}
+
+///|
+pub fn atom_properties(code : String, atom_name : String) -> CcdAtom? {
+  match ccd_lookup(code.to_upper()) {
+    Some(entry) => {
+      let target = to_uppercase(atom_name)
+      let mut found : CcdAtom? = None
+      for atom in entry.atoms {
+        if to_uppercase(atom.name) == target {
+          found = Some(atom)
+        }
+      }
+      found
+    }
+    None => None
+  }
+}
+
+///|
+pub fn residue_is_standard(code : String) -> Bool {
+  match ccd_lookup(code.to_upper()) {
+    Some(_) => true
+    None => false
+  }
+}
+
+///|
+pub fn residue_atom_count(code : String) -> Int32 {
+  residue_atoms(code).length()
+}

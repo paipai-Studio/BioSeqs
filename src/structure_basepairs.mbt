@@ -72,8 +72,15 @@ pub fn detect_basepairs(
       }
     }
   }
-  // Collect all atoms per residue for H-bond counting
-  // For each pair of base representative atoms, check distance and H-bonds
+  // Group atoms by residue to avoid full scans for every pair.
+  let residue_groups : Map[String, Array[Atom]] = Map([])
+  for atom in atoms {
+    let key = atom.chainid.to_string() + ":" + atom.resseq.to_string()
+    match residue_groups.get(key) {
+      Some(group) => group.push(atom)
+      None => residue_groups[key] = [atom]
+    }
+  }
   let result : Array[BasePair] = Array(capacity=0)
   for i = 0; i < base_atoms.length(); i = i + 1 {
     for j = i + 1; j < base_atoms.length(); j = j + 1 {
@@ -88,35 +95,34 @@ pub fn detect_basepairs(
         continue
       }
       // Count H-bonds between atoms of these two residues
+      let key1 = ch1.to_string() + ":" + rs1.to_string()
+      let key2 = ch2.to_string() + ":" + rs2.to_string()
       let mut hbond_count = 0
-      for a = 0; a < atoms.length(); a = a + 1 {
-        if atoms[a].chainid != ch1 || atoms[a].resseq != rs1 {
-          continue
-        }
-        for b = 0; b < atoms.length(); b = b + 1 {
-          if atoms[b].chainid != ch2 || atoms[b].resseq != rs2 {
-            continue
+      match (residue_groups.get(key1), residue_groups.get(key2)) {
+        (Some(group1), Some(group2)) =>
+          for atom_a in group1 {
+            let an = to_uppercase(atom_a.name)
+            let a_is_donor = an == "N1" ||
+              an == "N2" ||
+              an == "N6" ||
+              an == "N7" ||
+              an == "O2" ||
+              an == "O4"
+            for atom_b in group2 {
+              let bn = to_uppercase(atom_b.name)
+              let b_is_acceptor = bn == "O2" ||
+                bn == "O4" ||
+                bn == "O6" ||
+                bn == "N1" ||
+                bn == "N3" ||
+                bn == "N7"
+              let d = atom_a.coord.distance(atom_b.coord)
+              if a_is_donor && b_is_acceptor && d <= 3.5 && d >= 2.5 {
+                hbond_count = hbond_count + 1
+              }
+            }
           }
-          let d = atoms[a].coord.distance(atoms[b].coord)
-          // N-H...O or N-H...N hydrogen bond: donor-acceptor ≤ 3.5 Å
-          let an = to_uppercase(atoms[a].name)
-          let bn = to_uppercase(atoms[b].name)
-          let a_is_donor = an == "N1" ||
-            an == "N2" ||
-            an == "N6" ||
-            an == "N7" ||
-            an == "O2" ||
-            an == "O4"
-          let b_is_acceptor = bn == "O2" ||
-            bn == "O4" ||
-            bn == "O6" ||
-            bn == "N1" ||
-            bn == "N3" ||
-            bn == "N7"
-          if a_is_donor && b_is_acceptor && d <= 3.5 && d >= 2.5 {
-            hbond_count = hbond_count + 1
-          }
-        }
+        _ => ()
       }
       if hbond_count >= 1 {
         // Classify pair type

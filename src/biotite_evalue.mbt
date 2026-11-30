@@ -32,7 +32,11 @@ pub fn BiotiteEValueEstimator::for_matrix(
     "BLOSUM62" => { lambda: 0.3176, k: 0.134, h: 0.40, }
     "BLOSUM50" => { lambda: 0.2299, k: 0.075, h: 0.33, }
     "BLOSUM80" => { lambda: 0.3430, k: 0.177, h: 0.66, }
+    "BLOSUM45" => { lambda: 0.229, k: 0.029, h: 0.18, }
+    "BLOSUM90" => { lambda: 0.310, k: 0.183, h: 0.83, }
     "PAM250" => { lambda: 0.229, k: 0.014, h: 0.33, }
+    "PAM70" => { lambda: 0.283, k: 0.083, h: 0.58, }
+    "PAM30" => { lambda: 0.340, k: 0.130, h: 0.74, }
     _ => BiotiteEValueEstimator::new()
   }
 }

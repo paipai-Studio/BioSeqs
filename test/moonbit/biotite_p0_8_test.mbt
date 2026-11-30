@@ -84,3 +84,88 @@ test "p1_9_create_atom_names_mse" {
   assert_eq(named.names[6], "SE")
   assert_eq(named.names[7], "CE")
 }
+
+///|
+test "p0_9_evalue_more_matrices" {
+  let blosum45 = @src.BiotiteEValueEstimator::for_matrix("BLOSUM45")
+  let explicit45 = @src.BiotiteEValueEstimator::new(
+    lambda=0.229,
+    k=0.029,
+    h=0.18,
+  )
+  assert_true(
+    (blosum45.bit_score(10.0) - explicit45.bit_score(10.0)).abs() < 1.0e-12,
+  )
+  let pam30 = @src.BiotiteEValueEstimator::for_matrix("PAM30")
+  let explicit30 = @src.BiotiteEValueEstimator::new(
+    lambda=0.340,
+    k=0.130,
+    h=0.74,
+  )
+  assert_true(
+    (pam30.bit_score(10.0) - explicit30.bit_score(10.0)).abs() < 1.0e-12,
+  )
+}
+
+///|
+test "p0_9_create_atom_names_oxt" {
+  let elements = ["N", "C", "C", "O", "C", "O"]
+  let atoms : Array[@src.Atom] = Array(capacity=elements.length())
+  for i = 0; i < elements.length(); i = i + 1 {
+    atoms.push(
+      @src.Atom::new(
+        name="",
+        coord=@src.Vector3::new(i.to_double(), 0.0, 0.0),
+        resname="ALA",
+        chainid='A',
+        resseq=1,
+        element=elements[i],
+      ),
+    )
+  }
+  let named = @src.create_atom_names(@src.AtomArray::from_atoms(atoms))
+  assert_eq(named.names[3], "O")
+  assert_eq(named.names[5], "OXT")
+}
+
+///|
+test "k2_sequence_graph_ext" {
+  let graph = @src.BiotiteSGraph::new(["A", "B", "C", "D"])
+  graph.add_edge("A", "B")
+  graph.add_edge("C", "D")
+  assert_eq(graph.get_distance("A", "B"), 1)
+  assert_eq(graph.get_distance("A", "D"), -1)
+  let colors = graph.color_by_components()
+  assert_eq(colors["A"], colors["B"])
+  assert_true(colors["A"] != colors["C"])
+  let align_graph = @src.BiotiteSGraph::from_alignment(["ACGT", "AGGT"])
+  assert_true(align_graph.neighbors("C").contains("G"))
+}
+
+///|
+test "k2_structure_info_atom_props" {
+  assert_true(@src.residue_is_standard("ALA"))
+  assert_false(@src.residue_is_standard("XYZ"))
+  assert_true(@src.residue_atom_count("ALA") >= 5)
+  match @src.atom_properties("ALA", "CA") {
+    Some(atom) => assert_eq(atom.element, "C")
+    None => abort("CA should exist")
+  }
+  let bonds = @src.residue_bonds("ALA")
+  assert_true(bonds.length() >= 0)
+}
+
+///|
+test "k2_pdb_assembly_roundtrip" {
+  let assembly = @src.pdb_get_assembly(p08_pdb_assembly()) catch {
+    _ => abort("valid PDB assembly should expand")
+  }
+  let reloaded = @src.load_structure(assembly.to_pdb_string(), format="pdb") catch {
+    _ => abort("serialized PDB should parse")
+  }
+  assert_eq(reloaded.len(), assembly.len())
+  for i = 0; i < reloaded.len(); i = i + 1 {
+    assert_true((reloaded.coords[i].x - assembly.coords[i].x).abs() < 1.0e-3)
+    assert_true((reloaded.coords[i].y - assembly.coords[i].y).abs() < 1.0e-3)
+  }
+}

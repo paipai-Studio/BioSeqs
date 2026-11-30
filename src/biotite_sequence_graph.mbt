@@ -227,3 +227,57 @@ pub fn BiotiteSGraph::connected_components(
   }
   components
 }
+
+///|
+pub fn BiotiteSGraph::get_distance(
+  self : BiotiteSGraph,
+  start : String,
+  end : String,
+) -> Int32 {
+  let path = self.shortest_path(start, end)
+  if path.length() == 0 {
+    -1
+  } else {
+    path.length() - 1
+  }
+}
+
+///|
+pub fn BiotiteSGraph::color_by_components(
+  self : BiotiteSGraph,
+) -> Map[String, Int32] {
+  let colors : Map[String, Int32] = Map([])
+  let components = self.connected_components()
+  for i = 0; i < components.length(); i = i + 1 {
+    for node in components[i] {
+      colors[node] = i
+    }
+  }
+  colors
+}
+
+///|
+pub fn BiotiteSGraph::from_alignment(aligned : Array[String]) -> BiotiteSGraph {
+  let graph = BiotiteSGraph::new([])
+  if aligned.length() == 0 {
+    return graph
+  }
+  let columns = aligned[0].length()
+  for c = 0; c < columns; c = c + 1 {
+    let symbols : Array[String] = []
+    for row in aligned {
+      if c < row.length() {
+        let symbol = row[c:c + 1].to_owned()
+        if symbol != "-" && !symbols.contains(symbol) {
+          symbols.push(symbol)
+        }
+      }
+    }
+    for i = 0; i < symbols.length(); i = i + 1 {
+      for j = i + 1; j < symbols.length(); j = j + 1 {
+        graph.add_edge_undirected(symbols[i], symbols[j])
+      }
+    }
+  }
+  graph
+}

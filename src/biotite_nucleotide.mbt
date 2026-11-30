@@ -121,6 +121,15 @@ fn biotite_nucleotide_reference_coords(code : String) -> Map[String, Vector3] {
       result["O4"] = Vector3::new(-0.615, -1.065, 0.0)
     }
   }
+  result["C1'"] = Vector3::new(0.0, 0.0, 0.0)
+  result["C2'"] = Vector3::new(1.0, -1.2, 0.0)
+  result["C3'"] = Vector3::new(2.3, -0.8, 0.0)
+  result["C4'"] = Vector3::new(2.2, 0.6, 0.0)
+  result["O4'"] = Vector3::new(1.0, 1.2, 0.0)
+  result["O3'"] = Vector3::new(3.2, -1.6, 0.0)
+  if code != "T" && code != "DT" {
+    result["O2'"] = Vector3::new(1.2, -2.4, 0.0)
+  }
   result
 }
 
@@ -265,6 +274,46 @@ fn biotite_nucleotide_edge_atoms(
       } else {
         ["N1", "C2", "O2"]
       }
+  }
+}
+
+///|
+/// Hydrogen-bond role of a base atom: 1 = donor, -1 = acceptor, 0 = neither.
+/// Based on the standard tautomers of A/G/C/T/U.
+fn biotite_nucleotide_atom_role(code : String, atom_name : String) -> Int32 {
+  let name = to_uppercase(atom_name)
+  if code == "A" {
+    if name == "N6" {
+      1
+    } else if name == "N1" || name == "N3" || name == "N7" {
+      -1
+    } else {
+      0
+    }
+  } else if code == "G" {
+    if name == "N1" || name == "N2" {
+      1
+    } else if name == "O6" || name == "N3" || name == "N7" {
+      -1
+    } else {
+      0
+    }
+  } else if code == "C" {
+    if name == "N4" {
+      1
+    } else if name == "O2" {
+      -1
+    } else {
+      0
+    }
+  } else if code == "T" || code == "U" {
+    if name == "O2" || name == "O4" {
+      -1
+    } else {
+      0
+    }
+  } else {
+    0
   }
 }
 
@@ -645,9 +694,13 @@ pub fn base_pairs_interaction(
     let first_end = ends[first_res]
     let second_start = starts[second_res]
     let second_end = ends[second_res]
-    let is_cis = atom_array.biotite_base_pair_is_cis(
-      first_start, first_end, second_start, second_end,
+    let (first_center, _) = atom_array.biotite_base_center_normal(
+      first_start, first_end,
     )
+    let (second_center, _) = atom_array.biotite_base_center_normal(
+      second_start, second_end,
+    )
+    let axis = second_center.sub(first_center)
     let first_code = biotite_nucleotide_one_letter(
       atom_array.res_names[first_start],
     )
@@ -657,6 +710,7 @@ pub fn base_pairs_interaction(
     let first_set = biotite_nucleotide_edge_atom_set(first_code)
     let second_set = biotite_nucleotide_edge_atom_set(second_code)
     let pairs : Array[(String, String)] = []
+    let mut projection_sum = 0.0
     for i = first_start; i < first_end; i = i + 1 {
       let first_name = to_uppercase(atom_array.names[i])
       if !first_set.contains(first_name) {
@@ -673,14 +727,56 @@ pub fn base_pairs_interaction(
         }
         let first_element = atom_array.elements[i]
         let second_element = atom_array.elements[j]
-        if first_element == "N" && second_element == "O" {
+        let first_role = biotite_nucleotide_atom_role(first_code, first_name)
+        let second_role = biotite_nucleotide_atom_role(second_code, second_name)
+        let mut donor_coord = atom_array.coords[i]
+        let mut acceptor_coord = atom_array.coords[j]
+        let mut has_pair = false
+        if first_role == 1 && second_role == -1 {
           pairs.push((first_name, second_name))
-        } else if first_element == "O" && second_element == "N" {
+          donor_coord = atom_array.coords[i]
+          acceptor_coord = atom_array.coords[j]
+          has_pair = true
+        } else if first_role == -1 && second_role == 1 {
           pairs.push((second_name, first_name))
-        } else if first_element == "N" && second_element == "N" {
-          pairs.push((first_name, second_name))
+          donor_coord = atom_array.coords[j]
+          acceptor_coord = atom_array.coords[i]
+          has_pair = true
+        } else if first_role == 0 || second_role == 0 {
+          if first_element == "N" && second_element == "O" {
+            pairs.push((first_name, second_name))
+            donor_coord = atom_array.coords[i]
+            acceptor_coord = atom_array.coords[j]
+            has_pair = true
+          } else if first_element == "O" && second_element == "N" {
+            pairs.push((second_name, first_name))
+            donor_coord = atom_array.coords[j]
+            acceptor_coord = atom_array.coords[i]
+            has_pair = true
+          } else if first_element == "N" && second_element == "N" {
+            pairs.push((first_name, second_name))
+          }
+        }
+        if has_pair {
+          projection_sum = projection_sum +
+            acceptor_coord.sub(donor_coord).dot(axis)
         }
       }
+    }
+    let has_glycosidic = match
+      (
+        atom_array.biotite_glycosidic_vector(first_start, first_end),
+        atom_array.biotite_glycosidic_vector(second_start, second_end),
+      ) {
+      (Some(_), Some(_)) => true
+      _ => false
+    }
+    let is_cis = if has_glycosidic {
+      atom_array.biotite_base_pair_is_cis(
+        first_start, first_end, second_start, second_end,
+      )
+    } else {
+      projection_sum >= 0.0
     }
     result.push(BasePairInteraction::{
       residue1: first_res,

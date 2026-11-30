@@ -214,6 +214,17 @@ pub fn create_atom_names(array : AtomArray) -> AtomArray {
           }
         }
       }
+      if assigned.length() == 0 && element == "O" && template.length() > 0 {
+        let mut has_unused_oxygen = false
+        for t = 0; t < template.length(); t = t + 1 {
+          if !used[t] && biotite3_template_element(template[t]) == "O" {
+            has_unused_oxygen = true
+          }
+        }
+        if !has_unused_oxygen {
+          assigned = "OXT"
+        }
+      }
       if assigned.length() == 0 {
         let count = counts.get(element).unwrap_or(0) + 1
         counts[element] = count
