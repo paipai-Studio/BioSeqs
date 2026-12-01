@@ -188,87 +188,24 @@ pub fn BamIndexedFile::fetch(
 ///|
 /// Walk a BGZF BAM once and build a BAI with real virtual offsets.
 ///
-/// Chunks are merged per bin when adjacent; the linear index records the
-/// first record virtual offset covering each 16 kb window.
+/// Records are consumed through `BamRecordReader`; the per-record bookkeeping
+/// lives in `BaiIndexBuilder`, which can also be driven incrementally.
 pub fn build_bai_from_bgzf(
   bgzf_data : String,
 ) -> BaiIndex raise BamIndexedError {
-  let (reader, header) = bam_indexed_read_header(bgzf_data)
-  let n_ref = header.references.length()
-  let ref_bins : Array[Map[Int32, Array[BaiChunk]]] = Array(capacity=n_ref)
-  let ref_linear : Array[Array[Int64]] = Array(capacity=n_ref)
-  let ref_filled : Array[Array[Bool]] = Array(capacity=n_ref)
-  for i = 0; i < n_ref; i = i + 1 {
-    ref_bins.push(Map([]))
-    let n_windows = (header.references[i].length >> 14) + 1
-    ref_linear.push(Array::make(n_windows, 0L))
-    ref_filled.push(Array::make(n_windows, false))
+  let reader = BamRecordReader::open(bgzf_data) catch {
+    _ => raise BamIndexedError("Cannot open BAM stream")
   }
-  let mut no_coor = 0L
+  let builder = BaiIndexBuilder::new(reader.header())
   while true {
     let vo_beg = reader.tell()
-    let bs_bytes = reader.read(size=4) catch {
-      _ => raise BamIndexedError("Cannot read BAM record size")
-    }
-    if bs_bytes.length() < 4 {
-      break
-    }
-    let block_size = bam_indexed_i32(bs_bytes)
-    if block_size < 0 {
-      break
-    }
-    let body = reader.read(size=block_size) catch {
-      _ => raise BamIndexedError("Cannot read BAM record body")
-    }
-    if body.length() < block_size {
-      break
-    }
-    let rec_data = bs_bytes + body
-    let parsed = parse_bam_record(rec_data, 4, rec_data.length()) catch {
-      _ => break
-    }
-    let rec = parsed.0
-    let vo_end = reader.tell()
-    if rec.ref_id < 0 ||
-      rec.ref_id >= n_ref ||
-      rec.pos < 0 ||
-      rec.cigar.length() == 0 {
-      no_coor = no_coor + 1L
-      continue
-    }
-    let bin_chunks = ref_bins[rec.ref_id]
-    let bin = rec.bin
-    match bin_chunks.get(bin) {
-      Some(list) =>
-        if list.length() > 0 && list[list.length() - 1].chunk_end == vo_beg {
-          let last = list[list.length() - 1]
-          list[list.length() - 1] = BaiChunk::{
-            chunk_beg: last.chunk_beg,
-            chunk_end: vo_end,
-          }
-        } else {
-          list.push(BaiChunk::{ chunk_beg: vo_beg, chunk_end: vo_end, })
-        }
-      None =>
-        bin_chunks[bin] = [BaiChunk::{ chunk_beg: vo_beg, chunk_end: vo_end, }]
-    }
-    let linear = ref_linear[rec.ref_id]
-    let filled = ref_filled[rec.ref_id]
-    let mut iv = rec.pos >> 14
-    let end_iv = rec.get_end() >> 14
-    while iv <= end_iv && iv < linear.length() {
-      if !filled[iv] {
-        linear[iv] = vo_beg
-        filled[iv] = true
-      }
-      iv = iv + 1
+    let next = reader.next() catch { _ => break }
+    match next {
+      Some(rec) => builder.add(rec, vo_beg, reader.tell())
+      None => break
     }
   }
-  let references : Array[BaiReference] = Array(capacity=n_ref)
-  for i = 0; i < n_ref; i = i + 1 {
-    references.push(BaiReference::{ bins: ref_bins[i], linear: ref_linear[i], })
-  }
-  BaiIndex::{ n_ref, references, n_no_coor: Some(no_coor), }
+  builder.finish()
 }
 
 ///|

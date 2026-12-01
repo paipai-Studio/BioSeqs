@@ -465,7 +465,8 @@ pub fn csi_index(bgzf_data : String) -> String raise VariantIndexedError {
 
 ///|
 /// Build a tabix index with real BGZF virtual offsets by scanning the
-/// compressed stream line by line.
+/// compressed stream line by line. Per-line bookkeeping is delegated to
+/// `TabixIndexBuilder`, which can also be fed incrementally.
 pub fn build_tabix_index_from_bgzf(
   bgzf_data : String,
   col_seq~ : Int32 = 1,
@@ -478,10 +479,14 @@ pub fn build_tabix_index_from_bgzf(
   let reader = BgzfReader::new(bgzf_data) catch {
     _ => raise VariantIndexedError("Cannot open BGZF stream")
   }
-  let names : Array[String] = []
-  let name_to_id : Map[String, Int32] = Map([])
-  let ref_bins : Array[Map[Int32, Array[BaiChunk]]] = []
-  let ref_linear : Array[Array[Int64]] = []
+  let builder = TabixIndexBuilder::new(
+    format~,
+    col_seq~,
+    col_beg~,
+    col_end~,
+    meta~,
+    skip~,
+  )
   let mut header_skip = skip
   while true {
     let vo_beg = reader.tell()
@@ -512,151 +517,33 @@ pub fn build_tabix_index_from_bgzf(
     } else {
       s
     }
-    let ref_id = match name_to_id.get(seq_name) {
-      Some(id) => id
-      None => {
-        let id = names.length()
-        names.push(seq_name)
-        name_to_id[seq_name] = id
-        ref_bins.push(Map([]))
-        ref_linear.push([])
-        id
-      }
-    }
-    let bins = ref_bins[ref_id]
-    let reg_end = if e > s { e } else { s + 1 }
-    for bin in bai_reg2bins(s, reg_end) {
-      match bins.get(bin) {
-        Some(list) =>
-          if list.length() > 0 && list[list.length() - 1].chunk_end == vo_beg {
-            let last = list[list.length() - 1]
-            list[list.length() - 1] = BaiChunk::{
-              chunk_beg: last.chunk_beg,
-              chunk_end: vo_end,
-            }
-          } else {
-            list.push(BaiChunk::{ chunk_beg: vo_beg, chunk_end: vo_end, })
-          }
-        None =>
-          bins[bin] = [BaiChunk::{ chunk_beg: vo_beg, chunk_end: vo_end, }]
-      }
-    }
-    let linear = ref_linear[ref_id]
-    let last = if e > s { e - 1 } else { s }
-    let mut iv = s >> 14
-    let end_iv = last >> 14
-    while iv <= end_iv {
-      while linear.length() <= iv {
-        linear.push(0L)
-      }
-      if linear[iv] == 0L {
-        linear[iv] = vo_beg
-      }
-      iv = iv + 1
-    }
+    builder.add(seq_name, s, e, vo_beg, vo_end)
   }
-  let references : Array[BaiReference] = Array(capacity=names.length())
-  for i = 0; i < names.length(); i = i + 1 {
-    references.push(BaiReference::{ bins: ref_bins[i], linear: ref_linear[i], })
-  }
-  TabixIndex::{
-    n_ref: names.length(),
-    format,
-    col_seq,
-    col_beg,
-    col_end,
-    meta: meta.to_int(),
-    skip,
-    names,
-    references,
-  }
+  builder.finish()
 }
 
 ///|
 /// Build a CSI index with real offsets by scanning a BGZF BCF stream.
+/// Records are consumed through `BcfRecordReader`; binning is delegated to
+/// `CsiIndexBuilder`.
 pub fn build_csi_from_bgzf(
   bgzf_data : String,
   min_shift~ : Int32 = 14,
   n_lvls~ : Int32 = 5,
 ) -> CsiIndex raise VariantIndexedError {
-  let reader = BgzfReader::new(bgzf_data) catch {
+  let reader = BcfRecordReader::open(bgzf_data) catch {
     _ => raise VariantIndexedError("Cannot open BGZF stream")
   }
-  let header = vi_read_bcf_header(reader)
-  let n_ref = header.contig_names.length()
-  let ref_bins : Array[Map[Int32, Array[CsiChunk]]] = Array(capacity=n_ref)
-  let ref_loffset : Array[Map[Int32, Int64]] = Array(capacity=n_ref)
-  for i = 0; i < n_ref; i = i + 1 {
-    ref_bins.push(Map([]))
-    ref_loffset.push(Map([]))
-  }
-  let mut n_no_coor = 0L
+  let builder = CsiIndexBuilder::new(reader.header(), min_shift~, n_lvls~)
   while true {
     let vo_beg = reader.tell()
-    let head = vi_read(reader, 8)
-    if head.length() < 8 {
-      break
-    }
-    let l_shared = vi_i32(head[0:4].to_owned())
-    let l_indiv = vi_i32(head[4:8].to_owned())
-    if l_shared < 24 || l_indiv < 0 {
-      break
-    }
-    let rest = vi_read(reader, l_shared + l_indiv)
-    if rest.length() < l_shared + l_indiv {
-      break
-    }
-    let vo_end = reader.tell()
-    let record_data = head + rest
-    let parsed = bcf_parse_record(record_data, 0, header) catch { _ => break }
-    let rec = parsed.0
-    if rec.rid < 0 || rec.rid >= n_ref {
-      n_no_coor = n_no_coor + 1L
-      continue
-    }
-    let bins = ref_bins[rec.rid]
-    let loffsets = ref_loffset[rec.rid]
-    let reg_end = rec.pos + rec.rlen
-    for bin in csi_reg2bins(rec.pos, reg_end, min_shift, n_lvls) {
-      match bins.get(bin) {
-        Some(list) =>
-          if list.length() > 0 && list[list.length() - 1].chunk_end == vo_beg {
-            let last = list[list.length() - 1]
-            list[list.length() - 1] = CsiChunk::{
-              chunk_beg: last.chunk_beg,
-              chunk_end: vo_end,
-            }
-          } else {
-            list.push(CsiChunk::{ chunk_beg: vo_beg, chunk_end: vo_end, })
-          }
-        None =>
-          bins[bin] = [CsiChunk::{ chunk_beg: vo_beg, chunk_end: vo_end, }]
-      }
-      if !loffsets.contains(bin) {
-        loffsets[bin] = vo_beg
-      }
+    let next = reader.next() catch { _ => break }
+    match next {
+      Some(rec) => builder.add(rec, vo_beg, reader.tell())
+      None => break
     }
   }
-  let references : Array[CsiReference] = Array(capacity=n_ref)
-  for i = 0; i < n_ref; i = i + 1 {
-    let bins_map = ref_bins[i]
-    let loffsets = ref_loffset[i]
-    let keys : Array[Int32] = []
-    for (k, _) in bins_map {
-      keys.push(k)
-    }
-    keys.sort_by(fn(a, b) { if a < b { -1 } else if a > b { 1 } else { 0 } })
-    let bins : Array[CsiBin] = Array(capacity=keys.length())
-    for k in keys {
-      bins.push(CsiBin::{
-        bin: k,
-        loffset: loffsets.get(k).unwrap_or(0L),
-        chunks: bins_map.get(k).unwrap_or([]),
-      })
-    }
-    references.push(CsiReference::{ bins, })
-  }
-  CsiIndex::{ min_shift, n_lvls, n_no_coor, references, }
+  builder.finish()
 }
 
 ///|
@@ -726,6 +613,12 @@ pub fn BcfRecordReader::open(
 ///|
 pub fn BcfRecordReader::header(self : BcfRecordReader) -> BcfHeader {
   self.header
+}
+
+///|
+/// Current virtual offset (for index builders).
+pub fn BcfRecordReader::tell(self : BcfRecordReader) -> Int64 {
+  self.reader.tell()
 }
 
 ///|

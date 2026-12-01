@@ -27,6 +27,12 @@ pub fn BamRecordReader::header(self : BamRecordReader) -> BamHeader {
 }
 
 ///|
+/// Current virtual offset (for index builders).
+pub fn BamRecordReader::tell(self : BamRecordReader) -> Int64 {
+  self.reader.tell()
+}
+
+///|
 /// Return the next record, or `None` at EOF.
 pub fn BamRecordReader::next(
   self : BamRecordReader,
