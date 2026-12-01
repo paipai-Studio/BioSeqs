@@ -376,7 +376,17 @@ pub fn samtools_run(
   }
   if cmd == "sort" {
     let bam = cli_bam(input)
+    if cli_has(args, "-n") {
+      return bam_to_sam_text(bam_sort_by_name(bam))
+    }
+    match cli_value(args, "-t") {
+      Some(tag) => return bam_to_sam_text(bam_sort_by_tag(bam, tag))
+      None => ()
+    }
     return bam_to_sam_text(bam_sort(bam))
+  }
+  if cmd == "split" {
+    return bam_split_by_rg(cli_bam(input))
   }
   if cmd == "view" {
     let mut bam = cli_bam(input)
@@ -575,6 +585,9 @@ pub fn bcftools_run(
 ) -> String raise PysamCliError {
   let (cmd, args) = cli_sub(argv)
   let vcf = parse_vcf(input)
+  if cmd == "convert" {
+    return vcf_to_bcf_bytes(vcf)
+  }
   if cmd == "merge" {
     let payloads = match inputs {
       Some(v) => v
