@@ -458,6 +458,7 @@ pub fn bcftools_run(
   input : String,
   reference? : String,
   second? : String,
+  annotation? : String,
 ) -> String raise PysamCliError {
   let (cmd, args) = cli_sub(argv)
   let vcf = parse_vcf(input)
@@ -499,7 +500,25 @@ pub fn bcftools_run(
     return cli_roh_text(vcf)
   }
   if cmd == "csq" {
-    raise PysamCliError("csq requires a transcript database")
+    let ref_text = match reference {
+      Some(r) => r
+      None =>
+        raise PysamCliError(
+          "csq requires a reference FASTA payload (pass reference=...)",
+        )
+    }
+    let annot = match annotation {
+      Some(a) => a
+      None =>
+        raise PysamCliError(
+          "csq requires a GFF3 annotation payload (pass annotation=...)",
+        )
+    }
+    let sample_arg = cli_value(args, "-s")
+    return match sample_arg {
+      Some(s) => bcftools_csq(vcf, ref_text, annot, sample=s)
+      None => bcftools_csq(vcf, ref_text, annot)
+    }
   }
   if cmd == "consensus" {
     let ref_text = match reference {
