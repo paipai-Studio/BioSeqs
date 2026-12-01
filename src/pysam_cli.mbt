@@ -319,6 +319,14 @@ pub fn samtools_run(
     }
     return samtools_merge_inputs(payloads)
   }
+  if cmd == "cat" {
+    let payloads = match inputs {
+      Some(v) => v
+      None =>
+        raise PysamCliError("cat requires multiple payloads (pass inputs=...)")
+    }
+    return samtools_merge_inputs(payloads)
+  }
   if cmd == "subsample" {
     let fraction = match cli_value(args, "-s") {
       Some(v) => parse_double(v).unwrap_or(0.5)
@@ -537,6 +545,7 @@ pub fn bcftools_run(
   inputs? : Array[String],
   regions? : String,
   bed? : String,
+  header? : String,
 ) -> String raise PysamCliError {
   let (cmd, args) = cli_sub(argv)
   let vcf = parse_vcf(input)
@@ -549,6 +558,16 @@ pub fn bcftools_run(
         )
     }
     return bcftools_merge_inputs(payloads)
+  }
+  if cmd == "reheader" {
+    let new_header = match header {
+      Some(h) => h
+      None =>
+        raise PysamCliError(
+          "reheader requires a VCF header payload (pass header=...)",
+        )
+    }
+    return vcf_reheader(vcf, new_header).to_string()
   }
   if cmd == "concat" {
     let payloads = match inputs {
