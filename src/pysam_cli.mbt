@@ -287,8 +287,30 @@ pub fn samtools_run(
   argv : Array[String],
   input : String,
   bed? : String,
+  inputs? : Array[String],
 ) -> String raise PysamCliError {
   let (cmd, args) = cli_sub(argv)
+  if cmd == "merge" {
+    let payloads = match inputs {
+      Some(v) => v
+      None =>
+        raise PysamCliError(
+          "merge requires multiple payloads (pass inputs=...)",
+        )
+    }
+    return samtools_merge_inputs(payloads)
+  }
+  if cmd == "coverage" {
+    return samtools_coverage_text(cli_bam(input), cli_value(args, "-r"))
+  }
+  if cmd == "bedcov" {
+    let bed_text = match bed {
+      Some(b) => b
+      None =>
+        raise PysamCliError("bedcov requires a BED payload (pass bed=...)")
+    }
+    return samtools_bedcov_text(cli_bam(input), bed_text)
+  }
   if cmd == "sort" {
     let bam = cli_bam(input)
     return bam_to_sam_text(bam_sort(bam))
@@ -474,9 +496,38 @@ pub fn bcftools_run(
   reference? : String,
   second? : String,
   annotation? : String,
+  inputs? : Array[String],
 ) -> String raise PysamCliError {
   let (cmd, args) = cli_sub(argv)
   let vcf = parse_vcf(input)
+  if cmd == "merge" {
+    let payloads = match inputs {
+      Some(v) => v
+      None =>
+        raise PysamCliError(
+          "merge requires multiple payloads (pass inputs=...)",
+        )
+    }
+    return bcftools_merge_inputs(payloads)
+  }
+  if cmd == "isec" {
+    let other = match second {
+      Some(s) => s
+      None =>
+        raise PysamCliError(
+          "isec requires a second VCF payload (pass second=...)",
+        )
+    }
+    let other_vcf = parse_vcf(other)
+    let result = if cli_has(args, "-C") {
+      vcf_isec_complement(vcf, other_vcf)
+    } else if cli_has(args, "-c") {
+      vcf_isec_complement(other_vcf, vcf)
+    } else {
+      vcf_isec(vcf, other_vcf)
+    }
+    return result.to_string()
+  }
   if cmd == "view" {
     let mut out = vcf
     if cli_has(args, "-v") {
