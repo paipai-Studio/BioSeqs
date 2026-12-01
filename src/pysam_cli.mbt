@@ -289,8 +289,34 @@ pub fn samtools_run(
   bed? : String,
   inputs? : Array[String],
   header? : String,
+  reference? : String,
 ) -> String raise PysamCliError {
   let (cmd, args) = cli_sub(argv)
+  if cmd == "mpileup" {
+    let bam = cli_bam(input)
+    let region = cli_value(args, "-r").unwrap_or(
+      if bam.header.references.length() > 0 {
+        bam.header.references[0].name
+      } else {
+        ""
+      },
+    )
+    let (chrom, start, end) = match region.find(":") {
+      Some(_) => vcf_view_parse_region(region)
+      None => (region, 1, 0)
+    }
+    let ref_text = match reference {
+      Some(r) => r
+      None => ""
+    }
+    return samtools_mpileup_text(
+      bam,
+      chrom,
+      start,
+      end,
+      mpileup_ref_for(ref_text, chrom),
+    )
+  }
   if cmd == "fixmate" {
     return bam_to_sam_text(bam_fixmate(cli_bam(input)))
   }
