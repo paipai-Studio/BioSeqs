@@ -255,6 +255,12 @@ pub fn load_structure(
     }
     "mol" => MOLFile::from_text(content).get_structure()
     "pqr" => AtomArray::from_pqr_text(content)
+    "npz" => {
+      let array = npz_load_atom_array(content) catch {
+        NpzError(msg) => raise StructureIOError(msg)
+      }
+      array
+    }
     _ => raise StructureIOError("Unsupported structure format: \{format}")
   }
 }
@@ -328,6 +334,10 @@ pub fn save_structure(
       }
       pqr_write(PqrStructure::new(atoms))
     }
+    "npz" =>
+      npz_save_atom_array(array) catch {
+        NpzError(msg) => raise StructureIOError(msg)
+      }
     _ => raise StructureIOError("Unsupported structure format: \{format}")
   }
 }

@@ -877,7 +877,7 @@ MD 轨迹分析另提供与 MDAnalysis 的 Python 对拍基准：`test/python/md
 ```
 IvanAXu/BioSeqs/
 ├── moon.mod                          # 模块配置 (name="IvanAXu/BioSeqs", version=0.1.16)
-├── src/                              # 源代码（1324 个 .mbt 模块）
+├── src/                              # 源代码（1325 个 .mbt 模块）
 │   ├── seq.mbt                       # Bio.Seq 序列对象
 │   ├── seqio.mbt / fasta_io.mbt / ... # 序列 I/O（30+ 种格式）
 │   ├── alignment.mbt / align_*.mbt   # 比对算法 + 20+ 种比对格式严格 API
@@ -963,7 +963,7 @@ IvanAXu/BioSeqs/
 │   ├── hla_typing_demo/ / sv_caller_demo/ # 第十阶段 K 系列（HLA 分型：参考序列库→读取比对→GL String 闭环；SV 检测：CIGAR/SA tag→DEL/INS/DUP/INV/BND→深度置信度闭环）
 │   └── ... （更多 examples/*_demo/）
 ├── test/
-│   ├── moonbit/                      # MoonBit 单元测试（928 个测试文件，18086 用例）
+│   ├── moonbit/                      # MoonBit 单元测试（929 个测试文件，18092 用例）
 │   │   ├── bio_seq_test.mbt / seqio_wb_test.mbt / ...
 │   │   ├── alignment_test.mbt / pdb_test.mbt / phylo_test.mbt / ...
 │   │   ├── deseq2_test.mbt / rankprod_test.mbt / seurat_test.mbt / scran_test.mbt / ...
@@ -1000,7 +1000,7 @@ IvanAXu/BioSeqs/
 
 ```bash
 moon build                                              # ✅ 成功
-moon test                                               # ✅ 18086 个测试全部通过（test/moonbit 包）
+moon test                                               # ✅ 18092 个测试全部通过（test/moonbit 包）
 ```
 
 ---
@@ -1035,7 +1035,7 @@ moon test                                               # ✅ 18086 个测试全
 ```bash
 moon build                              # 构建项目（默认 wasm-gc）
 moon build --target native              # 指定后端构建
-moon test                               # 运行全部测试 (18086 个测试用例，test/moonbit 包)
+moon test                               # 运行全部测试 (18092 个测试用例，test/moonbit 包)
 moon test --target native               # 指定后端运行测试
 ```
 
@@ -1089,7 +1089,7 @@ GitHub Actions 的 `ubuntu-latest` runner 默认栈空间充足，仍建议在�
 | structure.superimpose/sasa/filter/CellList | 完整 | 同序原子对叠合；SASA 需显式点数/探针 |
 | structure.annotate_sse / DSSP | 部分 | annotate_sse 返回 PseaResult(H/E/C)；DSSP 需 Chain |
 | structure.io pdb/mmcif/bcif/dcd/mol | 完整（内存） | PDB 已支持 CONECT 读写；mmCIF 写回仅 atom_site；无文件句柄 |
-| structure.io mmtf / npz | 缺失/降级 | MMTF 为简化文本（非 MessagePack）；NPZ 未实现 |
+| structure.io mmtf / npz | 部分 | NPZ 已支持（读 STORED/DEFLATE，写 STORED，coords/注解/box 往返）；MMTF 仍为简化文本（非 MessagePack） |
 | structure.graphics.plot_structure | 部分 | 仅 SVG 2D 投影，无 3D 渲染 |
 | structure.interface PyMOL/ChimeraX | 缺失 | 无会话/脚本桥 |
 | sequence.Seq/Alphabet/Annotation | 部分 | 无 NucleotideSequence/ProteinSequence 专用类 |
