@@ -214,3 +214,20 @@ pub fn bam_to_sam_text(bam : BamFile) -> String {
 pub fn write_sam(bam : BamFile) -> String {
   bam_to_sam_text(bam)
 }
+
+///|
+/// SAM header lines only (`samtools view -H`).
+pub fn bam_header_to_sam_text(bam : BamFile) -> String {
+  flags_to_sam_string(bam.header.text, bam.header.references)
+}
+
+///|
+/// SAM alignment lines without the header (`samtools view` default output).
+pub fn bam_to_sam_records_text(bam : BamFile) -> String {
+  let sb = StringBuilder()
+  for rec in bam.records {
+    sb.write_string(bam_record_to_sam_line(rec, bam.header.references))
+    sb.write_string("\n")
+  }
+  sb.to_string()
+}

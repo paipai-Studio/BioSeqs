@@ -343,7 +343,22 @@ pub fn samtools_run(
         }
       None => ()
     }
-    return bam_to_sam_text(bam_view(bam, filter))
+    let out_bam = bam_view(bam, filter)
+    if cli_has(args, "-b") {
+      return out_bam.to_bgzf_bytes() catch {
+        _ => raise PysamCliError("Cannot write BGZF BAM")
+      }
+    }
+    if cli_has(args, "-C") {
+      raise PysamCliError("CRAM output (-C) requires an external CRAM writer")
+    }
+    if cli_has(args, "-H") {
+      return bam_header_to_sam_text(out_bam)
+    }
+    if cli_has(args, "-h") {
+      return bam_to_sam_text(out_bam)
+    }
+    return bam_to_sam_records_text(out_bam)
   }
   if cmd == "flagstat" {
     return cli_flagstat_text(cli_bam(input).flagstat())
@@ -463,14 +478,31 @@ pub fn bcftools_run(
   let (cmd, args) = cli_sub(argv)
   let vcf = parse_vcf(input)
   if cmd == "view" {
+    let mut out = vcf
     if cli_has(args, "-v") {
       match cli_value(args, "-v") {
-        Some("snps") => return vcf_view_snps(vcf).to_string()
-        Some("indels") => return vcf_view_indels(vcf).to_string()
+        Some("snps") => out = vcf_view_snps(out)
+        Some("indels") => out = vcf_view_indels(out)
         _ => ()
       }
     }
-    return vcf.to_string()
+    match cli_value(args, "-r") {
+      Some(r) => out = vcf_view_select_region(out, r)
+      None => ()
+    }
+    match cli_value(args, "-s") {
+      Some(s) => out = vcf_view_select_samples(out, s)
+      None => ()
+    }
+    match cli_value(args, "-i") {
+      Some(e) => out = vcf_view_filter_expr(out, e, true)
+      None => ()
+    }
+    match cli_value(args, "-e") {
+      Some(e) => out = vcf_view_filter_expr(out, e, false)
+      None => ()
+    }
+    return out.to_string()
   }
   if cmd == "filter" {
     let mut filtered = vcf
