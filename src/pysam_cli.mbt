@@ -288,8 +288,27 @@ pub fn samtools_run(
   input : String,
   bed? : String,
   inputs? : Array[String],
+  header? : String,
 ) -> String raise PysamCliError {
   let (cmd, args) = cli_sub(argv)
+  if cmd == "fixmate" {
+    return bam_to_sam_text(bam_fixmate(cli_bam(input)))
+  }
+  if cmd == "markdup" {
+    return bam_to_sam_text(bam_markdup(cli_bam(input)))
+  }
+  if cmd == "reheader" {
+    let new_header = match header {
+      Some(h) => h
+      None =>
+        raise PysamCliError(
+          "reheader requires a SAM header payload (pass header=...)",
+        )
+    }
+    return bam_to_sam_text(
+      bam_reheader(cli_bam(input), bam_parse_sam_header(new_header)),
+    )
+  }
   if cmd == "merge" {
     let payloads = match inputs {
       Some(v) => v
@@ -633,7 +652,10 @@ pub fn bcftools_run(
     }
   }
   if cmd == "query" {
-    return vcf_query_basic(vcf)
+    match cli_value(args, "-f") {
+      Some(fmt) => return vcf_query_format(vcf, fmt)
+      None => return vcf_query_basic(vcf)
+    }
   }
   if cmd == "stats" {
     let s = vcf_stats(vcf)
