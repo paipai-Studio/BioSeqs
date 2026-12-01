@@ -319,6 +319,16 @@ pub fn samtools_run(
     }
     return samtools_merge_inputs(payloads)
   }
+  if cmd == "subsample" {
+    let fraction = match cli_value(args, "-s") {
+      Some(v) => parse_double(v).unwrap_or(0.5)
+      None => 0.5
+    }
+    if fraction < 0.0 || fraction > 1.0 {
+      raise PysamCliError("subsample fraction must be in [0, 1]")
+    }
+    return bam_to_sam_text(bam_subsample(cli_bam(input), fraction))
+  }
   if cmd == "coverage" {
     return samtools_coverage_text(cli_bam(input), cli_value(args, "-r"))
   }
@@ -528,6 +538,20 @@ pub fn bcftools_run(
         )
     }
     return bcftools_merge_inputs(payloads)
+  }
+  if cmd == "concat" {
+    let payloads = match inputs {
+      Some(v) => v
+      None =>
+        raise PysamCliError(
+          "concat requires multiple payloads (pass inputs=...)",
+        )
+    }
+    let files : Array[VcfFile] = []
+    for p in payloads {
+      files.push(parse_vcf(p))
+    }
+    return vcf_concat(files).to_string()
   }
   if cmd == "isec" {
     let other = match second {
