@@ -695,7 +695,7 @@ MD 轨迹分析另提供与 MDAnalysis 的 Python 对拍基准：`test/python/md
 - **`.gzi` FASTA**：`build_gzi_from_bgzf` 为每个数据块生成条目；多流拼接 BGZF（流间含各自 EOF 块）由 `bgzf_blocks`/`BgzfReader` 跨 EOF 继续扫描，`GziFasta` 打开时重建块表，把 `.fai` 的全局解压偏移映射到对应流的虚拟偏移，支持 `fetch`/`fetch_all`。外部 `.gzi` 条目仅做格式校验，映射以实际块表为准。
 - **BGZF 压缩**：固定与 dynamic Huffman + greedy LZ77（哈希链深度 64），逐块选 fixed/dynamic/stored 中最小输出；码长受限 15 位（码长表 7 位），depth 超限时频率折半重建。未实现 lazy matching 与迭代最优化，压缩率仍略低于 zlib -9。
 - **samtools/bcftools CLI**：`samtools_run`/`bcftools_run` 只解析常用子命令与参数子集，未识别参数被忽略；`index` 返回原始索引字节而非落盘文件；`samtools sort` 为内存归并排序（非外部归并/临时文件），超大 BAM 仍需完整载入内存。`consensus`/`gtcheck`/`ampliconstats` 已实现内存算法（载荷由 `reference=`/`second=`/`bed=` 传入）：consensus 对杂合位点取首个非参考等位基因、跳过 REF 不符与坐标重叠记录（无 IUPAC 同义编码与单倍型选择）；gtcheck 按 CHROM/POS/REF/ALT 匹配并比较规范化 GT；ampliconstats 输出精简列集（reads/正反链/proper pair/平均深度/覆盖碱基数与比例）。`csq` 已实现（`reference=` 传 FASTA、`annotation=` 传 GFF3 CDS）：逐变异判定同义/错义/终止获得/终止丢失/移码并写入 BCSQ INFO；限制为按单变异独立评估（未做同单倍型多变异联合）、忽略 GFF phase、后果词表为精简集、负链按反向互补拼接 CDS 但未与 bcftools 全面对拍。
-- **流式读取**：BGZF 输入用 `BamRecordReader`/`VcfRecordReader`/`BcfRecordReader` 逐条产出；未索引的纯字节/文本输入新增 `BamBytesReader`/`VcfTextReader`/`BcfBytesReader`（header 在 open 时解析，记录按需解码，可提前停止而不触碰剩余 payload），`parse_bam`/`parse_vcf`/`parse_bcf` 已改为驱动同一批迭代器；聚合 API 因类型持有 records 数组，调用 `parse_*` 时仍会收集全部记录。`cmd/bench` 已可完整运行，新增 BAM 排序、pileup、索引 fetch、RDF 与 K-mer 基准。
+- **流式读取**：BGZF 输入用 `BamRecordReader`/`VcfRecordReader`/`BcfRecordReader` 逐条产出；未索引的纯字节/文本输入新增 `BamBytesReader`/`VcfTextReader`/`BcfBytesReader`（header 在 open 时解析，记录按需解码，可提前停止而不触碰剩余 payload），`parse_bam`/`parse_vcf`/`parse_bcf` 已改为驱动同一批迭代器；聚合 API 因类型持有 records 数组，调用 `parse_*` 时仍会收集全部记录。`cmd/bench` 已可完整运行，新增 BAM 排序、pileup、索引 fetch、RDF 与 K-mer，以及 BGZF 压缩/解压、BAI/TBI 构建、逐条流式读取、ampliconstats/consensus/gtcheck/csq 基准。
 - **筛查级算法**：MHC 结合、ACMG 自动分级、Vina-lite 对接等按上文标注定位为筛查/教学级，不作为临床或生产精度替代。
 
 ---
@@ -885,6 +885,8 @@ IvanAXu/BioSeqs/
 │   ├── phylo.mbt / tree_*.mbt / parsimony.mbt / parsimony_tree.mbt / paml_*.mbt # 发育树 + 最大简约建树 + PAML 分子进化
 │   ├── pdb*.mbt / mmcif*.mbt / binary_cif.mbt / ... # 结构分析与格式
 │   ├── sam.mbt / bam.mbt / bgzf.mbt / vcf.mbt / cram.mbt / cram_wbtest.mbt # NGS 文件（BGZF 压缩/随机访问）
+│   ├── lazy_parsers.mbt / index_builders.mbt / bgzf_dynamic.mbt # NGS 惰性解析 / BAI·TBI·CSI 增量索引 builder / dynamic Huffman 压缩
+│   ├── pysam_cli.mbt / pysam_extra_ops.mbt / pysam_csq.mbt # Pysam 风格 CLI（samtools/bcftools 分派、consensus/gtcheck/ampliconstats/csq）
 │   ├── seqio_index.mbt / ncbiblast_web.mbt # SeqIO 字节偏移索引 / NCBI WWW qblast 客户端
 │   ├── genomic_ranges.mbt / iranges.mbt / plyranges.mbt # 区间操作
 │   ├── deseq2.mbt / edger.mbt / limma.mbt / rankprod.mbt / geneset_tests.mbt / seurat.mbt / ... # Bioconductor 分析套件

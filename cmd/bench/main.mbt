@@ -686,6 +686,95 @@ fn main {
   }
 
   // ---------------------------------------------------------------------------
+  // BGZF / index builder / streaming / CLI benchmarks
+  // ---------------------------------------------------------------------------
+  println("")
+  println("=== MoonBit NGS index/streaming/CLI benchmark ===")
+  let raw_bam = @lib.bgzf_decompress(bam_bgzf) catch { _ => "" }
+  if raw_bam.length() > 0 {
+    ignore(
+      bench("bgzf_compress (BAM bytes)", 3, fn() {
+        ignore(@lib.bgzf_compress(raw_bam)) catch {
+          _ => ()
+        }
+      }),
+    )
+    ignore(
+      bench("bgzf_decompress (BAM bytes)", 3, fn() {
+        ignore(@lib.bgzf_decompress(bam_bgzf)) catch {
+          _ => ()
+        }
+      }),
+    )
+  }
+  ignore(
+    bench("build_bai_from_bgzf", 3, fn() {
+      ignore(@lib.build_bai_from_bgzf(bam_bgzf)) catch {
+        _ => ()
+      }
+    }),
+  )
+  ignore(
+    bench("build_tabix_index_from_bgzf", 3, fn() {
+      ignore(@lib.build_tabix_index_from_bgzf(vcf_bgzf)) catch {
+        _ => ()
+      }
+    }),
+  )
+  ignore(
+    bench("BamRecordReader::next (all records)", 3, fn() {
+      try {
+        let reader = @lib.BamRecordReader::open(bam_bgzf)
+        while true {
+          match reader.next() {
+            Some(_) => ()
+            None => break
+          }
+        }
+      } catch {
+        _ => ()
+      }
+    }),
+  )
+  let bench_amp_bed = "chr1\t0\t500\tamp1\n"
+  ignore(
+    bench("samtools ampliconstats", 3, fn() {
+      ignore(@lib.samtools_ampliconstats(bam_file, bench_amp_bed)) catch {
+        _ => ()
+      }
+    }),
+  )
+  let csq_ref = ">chr1\nATGAAACCCGGGTTTAAATAA\n"
+  let csq_gff = "##gff-version 3\nchr1\t.\tCDS\t1\t21\t.\t+\t0\tID=cds1;Parent=tx1;gene=GENE1\n"
+  let csq_vcf_text = "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=21>\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\nchr1\t4\t.\tA\tT\t30\tPASS\t.\tGT\t1/1\n"
+  let csq_vcf = @lib.parse_vcf(csq_vcf_text)
+  ignore(
+    bench("bcftools consensus", 3, fn() {
+      ignore(@lib.bcftools_consensus(csq_vcf, csq_ref)) catch {
+        _ => ()
+      }
+    }),
+  )
+  let gt_a_text = "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=1000>\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\nchr1\t100\t.\tA\tC\t30\tPASS\t.\tGT\t0/1\n"
+  let gt_b_text = "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=1000>\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\nchr1\t100\t.\tA\tC\t30\tPASS\t.\tGT\t1/1\n"
+  let gt_a = @lib.parse_vcf(gt_a_text)
+  let gt_b = @lib.parse_vcf(gt_b_text)
+  ignore(
+    bench("bcftools gtcheck", 3, fn() {
+      ignore(@lib.bcftools_gtcheck(gt_a, gt_b)) catch {
+        _ => ()
+      }
+    }),
+  )
+  ignore(
+    bench("bcftools csq", 3, fn() {
+      ignore(@lib.bcftools_csq(csq_vcf, csq_ref, csq_gff)) catch {
+        _ => ()
+      }
+    }),
+  )
+
+  // ---------------------------------------------------------------------------
   // Structure / k-mer benchmarks
   // ---------------------------------------------------------------------------
   println("")
