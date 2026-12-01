@@ -200,6 +200,7 @@ pub fn PDBFile::get_structure(
   }
   let array = AtomArray::from_structure(structure, model_index=model)
   array.set_box(pdb_get_unit_cell(self.text))
+  array.bonds = array.compute_bonds()
   array
 }
 
@@ -271,6 +272,7 @@ pub fn CIFFile::get_structure(self : CIFFile, model~ : Int32 = 0) -> AtomArray {
     AtomArray::from_mmcif(self.text)
   }
   array.set_box(self.get_unit_cell())
+  array.bonds = array.compute_bonds()
   array
 }
 

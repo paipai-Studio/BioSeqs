@@ -246,13 +246,14 @@ pub fn load_structure(
       }
       AtomArray::from_chain(mol2_to_chain(molecules[0]))
     }
-    "sdf" | "sd" | "mol" => {
+    "sdf" | "sd" => {
       let molecules = chem_parse_sdf(content)
       if molecules.length() == 0 {
         raise StructureIOError("SDF content contains no molecule")
       }
       AtomArray::from_chain(sdf_to_chain(molecules[0]))
     }
+    "mol" => MOLFile::from_text(content).get_structure()
     "pqr" => AtomArray::from_pqr_text(content)
     _ => raise StructureIOError("Unsupported structure format: \{format}")
   }
@@ -286,12 +287,20 @@ pub fn save_structure(
   match fmt {
     "pdb" => array.to_pdb_string()
     "cif" | "mmcif" | "pdbx" => array.to_mmcif()
-    "mol2" | "mol" => {
+    "mol2" => {
       let chains = array.to_chains()
       if chains.length() == 0 {
         raise StructureIOError("cannot write an empty structure as MOL2")
       }
       mol2_to_string(chain_to_mol2(chains[0], "MOL"))
+    }
+    "mol" => {
+      let chains = array.to_chains()
+      if chains.length() == 0 {
+        raise StructureIOError("cannot write an empty structure as MOL")
+      }
+      let sdf = sdf_to_string(chain_to_sdf(chains[0], "MOL"))
+      MOLFile::from_text(sdf).to_text()
     }
     "sdf" | "sd" => {
       let chains = array.to_chains()
