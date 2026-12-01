@@ -198,3 +198,45 @@ pub fn vcf_view_filter_expr(
     records,
   }
 }
+
+///|
+/// Keep records falling in any region listed in `text` (`-R` payload). Accepts
+/// one region per line and comma-separated entries on each line.
+pub fn vcf_view_select_regions(file : VcfFile, text : String) -> VcfFile {
+  let specs : Array[(String, Int32, Int32)] = []
+  for raw in text.split("\n") {
+    let line = raw.to_owned()
+    if line.length() == 0 || line.unsafe_get(0).to_int() == '#'.to_int() {
+      continue
+    }
+    for part in line.split(",") {
+      let s = part.to_owned()
+      if s.length() > 0 {
+        specs.push(vcf_view_parse_region(s))
+      }
+    }
+  }
+  if specs.length() == 0 {
+    return file
+  }
+  let records : Array[VcfRecord] = Array(capacity=file.records.length())
+  for rec in file.records {
+    let mut hit = false
+    for spec in specs {
+      if rec.chrom == spec.0 &&
+        (spec.1 == 0 || rec.pos >= spec.1) &&
+        (spec.2 == 0 || rec.pos <= spec.2) {
+        hit = true
+        break
+      }
+    }
+    if hit {
+      records.push(rec)
+    }
+  }
+  VcfFile::{
+    meta_headers: file.meta_headers,
+    fixed_header: file.fixed_header,
+    records,
+  }
+}

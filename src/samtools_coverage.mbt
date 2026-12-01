@@ -146,3 +146,77 @@ pub fn samtools_bedcov_text(bam : BamFile, bed : String) -> String {
   }
   sb.to_string()
 }
+
+///|
+/// `samtools depth`: per-position depth on `contig`. With `all_sites` zero
+/// depth positions are included; a non-empty BED limits output to the
+/// corresponding 1-based intervals.
+pub fn samtools_depth_text(
+  bam : BamFile,
+  contig : String,
+  all_sites : Bool,
+  bed : String,
+) -> String {
+  let ref_id = extra_contig_id(bam, contig)
+  if ref_id < 0 {
+    return ""
+  }
+  let ref_len = bam.header.references[ref_id].length
+  let diff : Array[Int32] = Array::make(ref_len + 1, 0)
+  for r in bam.records {
+    if r.is_unmapped() || r.ref_id != ref_id {
+      continue
+    }
+    let s = r.pos
+    let e = r.get_end() + 1
+    if e > s {
+      diff[s] = diff[s] + 1
+      diff[e] = diff[e] - 1
+    }
+  }
+  let ranges : Array[(Int32, Int32)] = []
+  if bed.length() > 0 {
+    for raw in bed.split("\n") {
+      if raw.length() == 0 ||
+        raw.has_prefix("#") ||
+        raw.has_prefix("track") ||
+        raw.has_prefix("browser") {
+        continue
+      }
+      let cols = raw.split("\t").to_array()
+      if cols.length() < 3 {
+        continue
+      }
+      let chrom = cols[0].to_owned()
+      if chrom != contig {
+        continue
+      }
+      let start = parse_int(cols[1].to_owned())
+      let end = parse_int(cols[2].to_owned())
+      if end > start {
+        ranges.push((start + 1, end))
+      }
+    }
+  }
+  let sb = StringBuilder()
+  let mut depth = 0
+  let mut p = 0
+  while p < ref_len {
+    depth = depth + diff[p]
+    let pos = p + 1
+    let mut in_range = ranges.length() == 0
+    for r in ranges {
+      if pos >= r.0 && pos <= r.1 {
+        in_range = true
+        break
+      }
+    }
+    if in_range && (all_sites || depth > 0) {
+      sb.write_string(
+        contig + "\t" + pos.to_string() + "\t" + depth.to_string() + "\n",
+      )
+    }
+    p = p + 1
+  }
+  sb.to_string()
+}

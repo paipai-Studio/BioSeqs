@@ -468,13 +468,11 @@ pub fn samtools_run(
         ""
       },
     )
-    let sb = StringBuilder()
-    for (pos, depth) in bam_depth(bam, contig) {
-      sb.write_string(
-        contig + "\t" + pos.to_string() + "\t" + depth.to_string() + "\n",
-      )
+    let bed_text = match bed {
+      Some(b) => b
+      None => ""
     }
-    return sb.to_string()
+    return samtools_depth_text(bam, contig, cli_has(args, "-a"), bed_text)
   }
   if cmd == "index" {
     return serialize_bai(build_bai_from_bgzf(input)) catch {
@@ -526,6 +524,7 @@ pub fn bcftools_run(
   second? : String,
   annotation? : String,
   inputs? : Array[String],
+  regions? : String,
 ) -> String raise PysamCliError {
   let (cmd, args) = cli_sub(argv)
   let vcf = parse_vcf(input)
@@ -583,6 +582,16 @@ pub fn bcftools_run(
     match cli_value(args, "-r") {
       Some(r) => out = vcf_view_select_region(out, r)
       None => ()
+    }
+    if cli_has(args, "-R") {
+      let regions_text = match regions {
+        Some(r) => r
+        None =>
+          raise PysamCliError(
+            "view -R requires a region-list payload (pass regions=...)",
+          )
+      }
+      out = vcf_view_select_regions(out, regions_text)
     }
     match cli_value(args, "-s") {
       Some(s) => out = vcf_view_select_samples(out, s)
