@@ -13,6 +13,10 @@ pub fn parse_pdb(content : String) -> Structure {
   let mut current_chainid = ' '
   let mut current_resseq = 1
   let mut current_hetfield = " "
+  let conect_pairs : Array[(Int32, Int32)] = Array(capacity=0)
+  let serial_to_index : Map[Int32, Int32] = Map([])
+  let mut first_model_atoms = 0
+  let mut first_model_open = true
 
   for line in lines {
     let n = line.length()
@@ -21,6 +25,12 @@ pub fn parse_pdb(content : String) -> Structure {
     }
 
     let record_type = line[0:6]
+    if record_type[0:6] == "CONECT" {
+      for pair in pdb_conect_pairs(line) {
+        conect_pairs.push(pair)
+      }
+      continue
+    }
     if record_type[0:4] != "ATOM" &&
       record_type[0:6] != "HETATM" &&
       record_type[0:5] != "MODEL" &&
@@ -52,6 +62,15 @@ pub fn parse_pdb(content : String) -> Structure {
         current_model_chains = Array(capacity=0)
       }
     } else if record_type[0:4] == "ATOM" || record_type == "HETATM" {
+      if first_model_open {
+        if n >= 11 {
+          let serial = pdb_parse_int_fast(line[6:11])
+          if serial > 0 && serial_to_index.get(serial) == None {
+            serial_to_index.set(serial, first_model_atoms)
+          }
+        }
+        first_model_atoms = first_model_atoms + 1
+      }
       let atom = parse_atom_line(line, record_type == "HETATM")
 
       if current_residue_atoms.length() > 0 &&
@@ -120,6 +139,7 @@ pub fn parse_pdb(content : String) -> Structure {
         models.push(m)
         current_model_chains = Array(capacity=0)
       }
+      first_model_open = false
     }
   }
 
@@ -142,7 +162,60 @@ pub fn parse_pdb(content : String) -> Structure {
     models.push(m)
   }
 
-  Structure::new(id="", models~)
+  let bonds = pdb_build_conect_bonds(
+    conect_pairs, serial_to_index, first_model_atoms,
+  )
+  Structure::new(id="", models~, bonds~)
+}
+
+///|
+/// Parse the neighbor serials of one CONECT record.
+///
+/// A CONECT record holds one central atom serial (columns 7-11) followed by
+/// up to four bonded atom serials (columns 12-31).
+fn pdb_conect_pairs(line : StringView) -> Array[(Int32, Int32)] {
+  let out : Array[(Int32, Int32)] = Array(capacity=4)
+  let n = line.length()
+  if n < 11 {
+    return out
+  }
+  let center = pdb_parse_int_fast(line[6:11])
+  if center <= 0 {
+    return out
+  }
+  let mut start = 11
+  while start < 31 && start + 5 <= n {
+    let neighbor = pdb_parse_int_fast(line[start:start + 5])
+    if neighbor > 0 {
+      out.push((center, neighbor))
+    }
+    start = start + 5
+  }
+  out
+}
+
+///|
+/// Build a `BondList` from CONECT serial pairs.
+///
+/// Serials are translated through `serial_to_index`, which maps the serials of
+/// the first model onto flat atom indices. A bond is inserted once, so files
+/// that list each bond in both directions do not produce duplicates.
+fn pdb_build_conect_bonds(
+  pairs : Array[(Int32, Int32)],
+  serial_to_index : Map[Int32, Int32],
+  n_atoms : Int32,
+) -> BondList {
+  let mut bonds = BondList::new(n_atoms~)
+  for pair in pairs {
+    match (serial_to_index.get(pair.0), serial_to_index.get(pair.1)) {
+      (Some(i), Some(j)) =>
+        if i != j && i < j {
+          bonds = bonds.add(i, j, bond_type=BondType::Single)
+        }
+      _ => ()
+    }
+  }
+  bonds
 }
 
 ///|
@@ -302,6 +375,7 @@ pub fn write_pdb(structure : Structure) -> String {
   let buf = StringBuilder()
 
   let mut model_idx = 0
+  let mut serial = 0
   for model in structure.models {
     model_idx = model_idx + 1
     buf.write_string("MODEL     ")
@@ -311,7 +385,10 @@ pub fn write_pdb(structure : Structure) -> String {
     for chain in model.chains {
       for residue in chain.residues {
         for atom in residue.atoms {
-          buf.write_string(write_atom_line(atom, residue.hetfield == "H"))
+          serial = serial + 1
+          buf.write_string(
+            write_atom_line(atom, residue.hetfield == "H", serial),
+          )
           buf.write_char('\n')
         }
         buf.write_string("TER\n")
@@ -321,18 +398,52 @@ pub fn write_pdb(structure : Structure) -> String {
     buf.write_string("ENDMDL\n")
   }
 
+  if structure.bonds.len() > 0 {
+    buf.write_string(pdb_conect_text(structure.bonds))
+  }
+
   buf.write_string("END\n")
   buf.to_string()
 }
 
 ///|
+/// Serialize a `BondList` as CONECT records.
+///
+/// Atom indices are written as 1-based serials, matching the first model.
+/// Each record lists at most four partners to stay within the PDB column layout.
+fn pdb_conect_text(bonds : BondList) -> String {
+  let buf = StringBuilder()
+  for atom = 0; atom < bonds.n_atoms; atom = atom + 1 {
+    let neighbors = bonds.get_neighbors(atom)
+    let mut start = 0
+    while start < neighbors.length() {
+      buf.write_string("CONECT")
+      buf.write_string(pad_left((atom + 1).to_string(), 5, ' '))
+      let stop = if start + 4 < neighbors.length() {
+        start + 4
+      } else {
+        neighbors.length()
+      }
+      let mut k = start
+      while k < stop {
+        buf.write_string(pad_left((neighbors[k] + 1).to_string(), 5, ' '))
+        k = k + 1
+      }
+      buf.write_char('\n')
+      start = start + 4
+    }
+  }
+  buf.to_string()
+}
+
+///|
 /// Write an atom to a PDB ATOM or HETATM line.
-fn write_atom_line(atom : Atom, is_hetatm : Bool) -> String {
+fn write_atom_line(atom : Atom, is_hetatm : Bool, serial : Int32) -> String {
   let buf = StringBuilder()
 
   buf.write_string(if is_hetatm { "HETATM" } else { "ATOM  " })
 
-  let serial_str = pad_left("1", 5, ' ')
+  let serial_str = pad_left(serial.to_string(), 5, ' ')
   buf.write_string(serial_str)
   buf.write_char(' ')
 

@@ -285,12 +285,32 @@ pub fn Model::get_atoms(self : Model) -> Array[Atom] {
 pub struct Structure {
   id : String
   models : Array[Model]
+  bonds : BondList
 }
 
 ///|
 /// Construct a Structure.
-pub fn Structure::new(id~ : String, models~ : Array[Model] = []) -> Structure {
-  Structure::{ id, models, }
+pub fn Structure::new(
+  id~ : String,
+  models~ : Array[Model] = [],
+  bonds~ : BondList = BondList::new(n_atoms=0),
+) -> Structure {
+  Structure::{ id, models, bonds, }
+}
+
+///|
+/// Get the explicit bond connectivity read from CONECT records.
+///
+/// An empty `BondList` means the source contained no CONECT records; callers
+/// may then fall back to distance-based inference.
+pub fn Structure::get_bonds(self : Structure) -> BondList {
+  self.bonds
+}
+
+///|
+/// Attach an explicit bond connectivity table.
+pub fn Structure::set_bonds(self : Structure, bonds : BondList) -> Structure {
+  Structure::{ ..self, bonds, }
 }
 
 ///|

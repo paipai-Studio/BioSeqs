@@ -21,7 +21,12 @@ pub fn AtomArray::from_structure(
   let mi = if model_index < models.length() { model_index } else { 0 }
   let model = models[mi]
   let all_atoms = model.get_atoms()
-  AtomArray::from_atoms(all_atoms)
+  let array = AtomArray::from_atoms(all_atoms)
+  let bonds = structure.get_bonds()
+  if mi == 0 && bonds.len() > 0 && bonds.n_atoms == array.len() {
+    array.bonds = bonds
+  }
+  array
 }
 
 ///|
