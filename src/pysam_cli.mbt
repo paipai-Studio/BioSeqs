@@ -345,7 +345,15 @@ pub fn samtools_run(
     return bam_to_sam_text(bam_sort(bam))
   }
   if cmd == "view" {
-    let bam = cli_bam(input)
+    let mut bam = cli_bam(input)
+    if cli_has(args, "-L") {
+      let bed_text = match bed {
+        Some(b) => b
+        None =>
+          raise PysamCliError("view -L requires a BED payload (pass bed=...)")
+      }
+      bam = bam_filter_bed(bam, bed_text)
+    }
     let mut filter : BamViewFilter = {
       require_flags: 0,
       exclude_flags: 0,
@@ -395,6 +403,9 @@ pub fn samtools_run(
       None => ()
     }
     let out_bam = bam_view(bam, filter)
+    if cli_has(args, "-c") {
+      return out_bam.records.length().to_string() + "\n"
+    }
     if cli_has(args, "-b") {
       return out_bam.to_bgzf_bytes() catch {
         _ => raise PysamCliError("Cannot write BGZF BAM")
@@ -525,6 +536,7 @@ pub fn bcftools_run(
   annotation? : String,
   inputs? : Array[String],
   regions? : String,
+  bed? : String,
 ) -> String raise PysamCliError {
   let (cmd, args) = cli_sub(argv)
   let vcf = parse_vcf(input)
@@ -619,12 +631,44 @@ pub fn bcftools_run(
     }
     return filtered.to_string()
   }
+  if cmd == "annotate" {
+    let spec = cli_value(args, "-c").unwrap_or("INFO/ANN")
+    let key = if spec.has_prefix("INFO/") {
+      spec[5:spec.length()].to_owned()
+    } else {
+      spec
+    }
+    let result = match second {
+      Some(src) => vcf_annotate_info_from_vcf(vcf, parse_vcf(src), key)
+      None => {
+        let bed_text = match bed {
+          Some(b) => b
+          None =>
+            raise PysamCliError(
+              "annotate requires an annotation payload (pass second= for VCF or bed= for BED)",
+            )
+        }
+        vcf_annotate_info_from_bed(vcf, bed_text, key)
+      }
+    }
+    return result.to_string()
+  }
   if cmd == "norm" {
     let mode = cli_value(args, "-m").unwrap_or("-")
-    let out = if mode == "+" {
+    let mut out = if mode == "+" {
       vcf_norm_merge(vcf)
     } else {
       vcf_norm_split(vcf)
+    }
+    if cli_has(args, "-f") {
+      let ref_text = match reference {
+        Some(r) => r
+        None =>
+          raise PysamCliError(
+            "norm -f requires a reference FASTA payload (pass reference=...)",
+          )
+      }
+      out = vcf_norm_check_ref(out, ref_text)
     }
     return out.to_string()
   }

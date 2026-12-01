@@ -2407,8 +2407,34 @@ pub fn bam_sort(bam : BamFile) -> BamFile {
   if n <= 1 {
     return BamFile::{ header: bam.header, records: bam.records.copy(), }
   }
-  let records = bam.records.copy()
-  let scratch = Array::make(n, bam.records[0])
+  let src = bam.records.copy()
+  // Already sorted: avoid the merge passes entirely.
+  let mut ordered = true
+  for i = 1; i < n; i = i + 1 {
+    if bam_record_less(src[i], src[i - 1]) {
+      ordered = false
+      break
+    }
+  }
+  if ordered {
+    return BamFile::{ header: bam.header, records: src, }
+  }
+  // Small inputs: insertion sort beats setting up merge passes.
+  if n <= 16 {
+    for i = 1; i < n; i = i + 1 {
+      let v = src[i]
+      let mut j = i
+      while j > 0 && bam_record_less(v, src[j - 1]) {
+        src[j] = src[j - 1]
+        j = j - 1
+      }
+      src[j] = v
+    }
+    return BamFile::{ header: bam.header, records: src, }
+  }
+  // Bottom-up merge with two buffers swapped each pass (no per-pass copy-back).
+  let mut a = src
+  let mut b : Array[BamRecord] = Array::make(n, bam.records[0])
   let mut width = 1
   while width < n {
     let mut i = 0
@@ -2419,33 +2445,33 @@ pub fn bam_sort(bam : BamFile) -> BamFile {
       let mut r = mid
       let mut k = i
       while l < mid && r < end {
-        if bam_record_less(records[r], records[l]) {
-          scratch[k] = records[r]
+        if bam_record_less(a[r], a[l]) {
+          b[k] = a[r]
           r = r + 1
         } else {
-          scratch[k] = records[l]
+          b[k] = a[l]
           l = l + 1
         }
         k = k + 1
       }
       while l < mid {
-        scratch[k] = records[l]
+        b[k] = a[l]
         l = l + 1
         k = k + 1
       }
       while r < end {
-        scratch[k] = records[r]
+        b[k] = a[r]
         r = r + 1
         k = k + 1
       }
       i = i + 2 * width
     }
-    for j = 0; j < n; j = j + 1 {
-      records[j] = scratch[j]
-    }
+    let t = a
+    a = b
+    b = t
     width = width * 2
   }
-  BamFile::{ header: bam.header, records, }
+  BamFile::{ header: bam.header, records: a, }
 }
 
 ///|
