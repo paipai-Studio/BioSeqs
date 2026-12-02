@@ -40,6 +40,93 @@ fn bf_interval_distance(a : BedInterval, b : BedInterval) -> Int32 {
 }
 
 ///|
+fn bf_closest_indexed(
+  index : BfIntervalIndex,
+  subject : Array[BedInterval],
+  qi : BedInterval,
+  k : Int32,
+) -> Array[(BedInterval, Int32)] {
+  let result : Array[(BedInterval, Int32)] = Array(capacity=0)
+  if k <= 0 {
+    return result
+  }
+  match index.lookup.get(qi.chrom) {
+    None => return result
+    Some(pos) => {
+      let bucket_size = index.buckets[pos].starts.length()
+      if bucket_size == 0 {
+        return result
+      }
+      let max_w : Int32 = 1073741824
+      let mut w : Int32 = if k > 1 { k } else { 1 }
+      if w > max_w {
+        w = max_w
+      }
+      let min_i32 : Int32 = -2147483647 - 1
+      let max_i32 : Int32 = 2147483647
+      let candidates : Array[(Int32, Int32)] = Array(capacity=0)
+      let mut done = false
+      while !done {
+        let lo64 = qi.start.to_int64() - w.to_int64()
+        let hi64 = qi.end.to_int64() + w.to_int64()
+        let lo = if lo64 < min_i32.to_int64() {
+          min_i32
+        } else if lo64 > max_i32.to_int64() {
+          max_i32
+        } else {
+          lo64.to_int()
+        }
+        let hi = if hi64 < min_i32.to_int64() {
+          min_i32
+        } else if hi64 > max_i32.to_int64() {
+          max_i32
+        } else {
+          hi64.to_int()
+        }
+        let hits = index.query_closed(qi.chrom, lo, hi)
+        candidates.clear()
+        for j in hits {
+          let d = bf_interval_distance(qi, subject[j])
+          if d < 2147483647 {
+            candidates.push((d, j))
+          }
+        }
+        candidates.sort_by(fn(a, b) {
+          if a.0 < b.0 {
+            -1
+          } else if a.0 > b.0 {
+            1
+          } else if a.1 < b.1 {
+            -1
+          } else if a.1 > b.1 {
+            1
+          } else {
+            0
+          }
+        })
+        if candidates.length() >= bucket_size || w >= max_w {
+          done = true
+        } else if candidates.length() >= k && w >= candidates[k - 1].0 {
+          done = true
+        }
+        if !done {
+          if w > max_w / 2 {
+            w = max_w
+          } else {
+            w = w * 2
+          }
+        }
+      }
+      let n = if candidates.length() < k { candidates.length() } else { k }
+      for t = 0; t < n; t = t + 1 {
+        result.push((subject[candidates[t].1], candidates[t].0))
+      }
+    }
+  }
+  result
+}
+
+///|
 /// For each interval in `query`, find the k nearest intervals in `subject`.
 ///
 /// k: number of nearest neighbors to return (default 1)
@@ -49,38 +136,10 @@ pub fn bf_closest_k(
   subject : Array[BedInterval],
   k~ : Int32 = 1,
 ) -> Array[BfClosestKResult] {
-  let results : Array[BfClosestKResult] = Array(capacity=0)
+  let results : Array[BfClosestKResult] = Array(capacity=query.length())
+  let index = bf_interval_index(subject)
   for qi in query {
-    // Collect all (interval, distance) pairs
-    let candidates : Array[(BedInterval, Int32)] = Array(capacity=0)
-    for si in subject {
-      let d = bf_interval_distance(qi, si)
-      if d < 2147483647 {
-        candidates.push((si, d))
-      }
-    }
-    // Sort by distance (selection sort for simplicity, k is usually small)
-    let sorted : Array[(BedInterval, Int32)] = Array(capacity=0)
-    let n = candidates.length()
-    let used : Array[Bool] = Array::make(n, false)
-    while k > 0 && sorted.length() < n {
-      let mut best_idx = -1
-      let mut best_dist : Int32 = 2147483647
-      for j = 0; j < n; j = j + 1 {
-        if !used[j] && candidates[j].1 < best_dist {
-          best_dist = candidates[j].1
-          best_idx = j
-        }
-      }
-      if best_idx < 0 {
-        break
-      }
-      used[best_idx] = true
-      sorted.push(candidates[best_idx])
-      if sorted.length() >= k {
-        break
-      }
-    }
+    let sorted = bf_closest_indexed(index, subject, qi, k)
     results.push({ query: qi, hits: sorted, })
   }
   results

@@ -200,17 +200,13 @@ pub fn bf_coverage_per_interval(
 ) -> Array[Int32] {
   // Merge b so we count each covered bp only once
   let merged_b = bf_coverage_merge(b)
+  let index = bf_interval_index(merged_b)
   let out : Array[Int32] = Array(capacity=a.length())
   for ai in a {
     let mut covered : Int32 = 0
-    // Only scan B on the same chromosome that overlaps this A interval
-    for bi in merged_b {
-      if bi.chrom != ai.chrom {
-        continue
-      }
-      if bi.end <= ai.start || bi.start >= ai.end {
-        continue
-      }
+    let candidates = index.query(ai.chrom, ai.start, ai.end)
+    for j in candidates {
+      let bi = merged_b[j]
       let overlap_start = if bi.start > ai.start { bi.start } else { ai.start }
       let overlap_end = if bi.end < ai.end { bi.end } else { ai.end }
       covered = covered + (overlap_end - overlap_start)
