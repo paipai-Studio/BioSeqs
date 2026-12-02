@@ -199,17 +199,26 @@ pub fn bf_ucsc_gaps_url(assembly : String) -> String {
 ///|
 /// Fetch gap regions from UCSC.
 ///
-/// The complete UCSC gap table is not bundled. When the remote fetch is
-/// unavailable and `fallback_to_centromeres=true`, the built-in centromere
-/// coordinates are returned as an approximate gap set (centromeres are a
-/// subset of assembly gaps). Set the flag to false for strict remote-only
-/// behaviour.
+/// Sources are tried in order:
+///   1. `gap_text` — caller-supplied raw UCSC gap table (exact gaps).
+///   2. `fetch_url` — remote UCSC `database/gap.txt.gz`.
+///   3. `use_builtin_gaps=true` — curated built-in gaps: centromeres plus
+///      10 kb telomere caps (`bf_assembly_gaps`).
+///   4. `fallback_to_centromeres=true` — centromeres only.
 /// Returns Array[(chrom, start, end)].
 pub fn bf_fetch_gaps_from_ucsc(
   assembly : String,
   fetch_url~ : FetchUrlFn? = None,
   fallback_to_centromeres~ : Bool = true,
+  gap_text~ : String = "",
+  use_builtin_gaps~ : Bool = true,
 ) -> Array[(String, Int32, Int32)] {
+  if gap_text.length() > 0 {
+    let local_gaps = bf_parse_gaps_tsv(gap_text)
+    if local_gaps.length() > 0 {
+      return local_gaps
+    }
+  }
   let remote = match fetch_url {
     Some(fetcher) =>
       match fetcher(bf_ucsc_gaps_url(assembly)) {
@@ -221,6 +230,12 @@ pub fn bf_fetch_gaps_from_ucsc(
   if remote.length() > 0 {
     return remote
   }
+  if use_builtin_gaps {
+    let builtin = bf_assembly_gaps(assembly)
+    if builtin.length() > 0 {
+      return builtin
+    }
+  }
   if fallback_to_centromeres {
     bf_assembly_centromeres(assembly)
   } else {
@@ -230,7 +245,8 @@ pub fn bf_fetch_gaps_from_ucsc(
 
 ///|
 /// Parse UCSC gap table rows (bin, chrom, start, end, ...).
-fn bf_parse_gaps_tsv(body : String) -> Array[(String, Int32, Int32)] {
+/// Public so callers can turn a local gap file into intervals directly.
+pub fn bf_parse_gaps_tsv(body : String) -> Array[(String, Int32, Int32)] {
   let out : Array[(String, Int32, Int32)] = Array(capacity=0)
   for line in bf_split_lines(body) {
     if line.length() == 0 {

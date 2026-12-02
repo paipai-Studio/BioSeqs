@@ -963,7 +963,7 @@ IvanAXu/BioSeqs/
 │   ├── hla_typing_demo/ / sv_caller_demo/ # 第十阶段 K 系列（HLA 分型：参考序列库→读取比对→GL String 闭环；SV 检测：CIGAR/SA tag→DEL/INS/DUP/INV/BND→深度置信度闭环）
 │   └── ... （更多 examples/*_demo/）
 ├── test/
-│   ├── moonbit/                      # MoonBit 单元测试（962 个测试文件，18268 用例）
+│   ├── moonbit/                      # MoonBit 单元测试（962 个测试文件，18274 用例）
 │   │   ├── bio_seq_test.mbt / seqio_wb_test.mbt / ...
 │   │   ├── alignment_test.mbt / pdb_test.mbt / phylo_test.mbt / ...
 │   │   ├── deseq2_test.mbt / rankprod_test.mbt / seurat_test.mbt / scran_test.mbt / ...
@@ -1000,7 +1000,7 @@ IvanAXu/BioSeqs/
 
 ```bash
 moon build                                              # ✅ 成功
-moon test                                               # ✅ 18268 个测试全部通过（test/moonbit 包）
+moon test                                               # ✅ 18274 个测试全部通过（test/moonbit 包）
 ```
 
 ---
@@ -1035,7 +1035,7 @@ moon test                                               # ✅ 18268 个测试全
 ```bash
 moon build                              # 构建项目（默认 wasm-gc）
 moon build --target native              # 指定后端构建
-moon test                               # 运行全部测试 (18268 个测试用例，test/moonbit 包)
+moon test                               # 运行全部测试 (18274 个测试用例，test/moonbit 包)
 moon test --target native               # 指定后端运行测试
 ```
 
@@ -1089,7 +1089,7 @@ GitHub Actions 的 `ubuntu-latest` runner 默认栈空间充足，仍建议在�
 | structure.superimpose/sasa/filter/CellList | 完整 | 同序原子对叠合；SASA 需显式点数/探针 |
 | structure.annotate_sse / DSSP | 部分 | 已提供 Biotite 风格 `annotate_sse`（逐残基 a/b/c）；`AtomArray::annotate_sse` 保留 PseaResult(H/E/C)；DSSP 需 Chain |
 | structure.io pdb/mmcif/bcif/dcd/mol | 完整（内存） | PDB 已支持 CONECT 读写；mmCIF 写回仅 atom_site；无文件句柄 |
-| structure.io mmtf / npz | 部分 | NPZ 读 STORED/DEFLATE、写 STORED，coords/注解/box 往返；MMTF 支持 MessagePack 二进制读取（codec 1–5、RLE+delta、坐标 ×1000），不支持写 MMTF |
+| structure.io mmtf / npz | 部分 | NPZ 读 STORED/DEFLATE、写 STORED，coords/注解/box 往返；MMTF 支持 MessagePack 二进制读写（codec 1–5、RLE+delta、坐标 ×1000；写出按 group 生成 type、不做类型去重） |
 | structure.graphics.plot_structure | 部分 | 仅 SVG 2D 投影，无 3D 渲染 |
 | structure.interface PyMOL/ChimeraX | 缺失 | 无会话/脚本桥 |
 | sequence.Seq/Alphabet/Annotation | 部分 | 已补 ProteinSequence/NucleotideSequence 专用类；无完整 LetterAlphabet/Polymer 泛型层级 |
@@ -1106,9 +1106,10 @@ GitHub Actions 的 `ubuntu-latest` runner 默认栈空间充足，仍建议在�
 BioSeqs 的 `bf_*` 区间层主要入口：
 
 - 核心算子：`bf_interval_index`、`bf_overlap_join`、`bf_merge`、`bf_complement`、`bf_subtract`、`bf_union`
-- 序列/覆盖：`bf_base_composition`、`bf_frac_gc`、`bf_coverage_bedgraph`、`bf_bam_to_bedgraph`、`bf_bam_to_bigwig`
+- 序列/覆盖：`bf_base_composition`、`bf_frac_gc`、`bf_coverage_weighted`（`weight_mode="sum"|"max"|"min"|"mean"`）、`bf_coverage_bedgraph`、`bf_bam_to_bedgraph`、`bf_bam_to_bigwig`
 - IO/格式：`bf_read_table`（`schema_hint` 消歧）、`bf_bed12_expand`、`bf_bed12_fold`、`bf_plot_intervals`、`bf_plot_genes`
 - 互操作：`bf_intervals_to_granges`、`bf_granges_to_intervals`、`bf_intervals_to_tidified`、`bf_bedgraph_to_intervals`
 - 校验：`bf_validate`、`bf_check_intervals`、`bf_validate_or_raise`
+- Gap 资源：`bf_fetch_gaps_from_ucsc`（`gap_text` 本地表、`use_builtin_gaps` 内置精选）、`bf_assembly_gaps`、`bf_parse_gaps_tsv`
 - 歧义提示：`bf_schema_candidates_for_width`、`bf_schema_width_ambiguous`
 - 性能门槛：`moon run cmd/bench --target native -- --gate`（Bioframe 阈值 FAIL 时非零退出，CI 已接入）

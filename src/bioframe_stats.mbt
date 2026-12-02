@@ -245,11 +245,30 @@ pub fn bf_coverage_per_interval_fraction(
 ///|
 /// Weighted coverage of each A interval by B intervals.
 ///
-/// B intervals with the same weight are merged first, so overlapping B rows
-/// do not double count. Different weights remain independent because there is
-/// no meaningful merged weight. When `weights` does not match `b.length()`,
-/// every B uses weight 1.0 (equivalent to merged unweighted coverage).
+/// `weight_mode` selects how multiple B weights covering the same base are
+/// combined:
+/// - `"sum"` (default): legacy behaviour — same-weight B rows are merged
+///   first, while different weights add up where they overlap.
+/// - `"max"`: use the largest weight covering each base.
+/// - `"min"`: use the smallest weight covering each base.
+/// - `"mean"`: use the average weight covering each base.
+/// When `weights` does not match `b.length()`, every B uses weight 1.0.
 pub fn bf_coverage_weighted(
+  a : Array[BedInterval],
+  b : Array[BedInterval],
+  weights~ : Array[Double] = [],
+  weight_mode~ : String = "sum",
+) -> Array[Double] {
+  if weight_mode == "sum" {
+    bf_coverage_weighted_sum(a, b, weights~)
+  } else {
+    bf_coverage_weighted_scan(a, b, weights, weight_mode)
+  }
+}
+
+///|
+/// Legacy per-weight-group accumulation used by `weight_mode="sum"`.
+fn bf_coverage_weighted_sum(
   a : Array[BedInterval],
   b : Array[BedInterval],
   weights~ : Array[Double] = [],
@@ -290,6 +309,90 @@ pub fn bf_coverage_weighted(
         if e > s {
           out[i] = out[i] + (e - s).to_double() * weight_values[gi]
         }
+      }
+    }
+  }
+  out
+}
+
+///|
+/// Endpoint sweep used by `weight_mode` in {"max", "min", "mean"}.
+/// Every pairwise boundary partitions the A interval into segments where the
+/// set of covering B rows is constant, so one aggregate per segment is exact.
+fn bf_coverage_weighted_scan(
+  a : Array[BedInterval],
+  b : Array[BedInterval],
+  weights : Array[Double],
+  mode : String,
+) -> Array[Double] {
+  let out : Array[Double] = Array::make(a.length(), 0.0)
+  let use_weights = weights.length() == b.length()
+  for i = 0; i < a.length(); i = i + 1 {
+    let ai = a[i]
+    if !bf_interval_is_valid(ai) {
+      continue
+    }
+    let seg_starts : Array[Int32] = Array(capacity=0)
+    let seg_ends : Array[Int32] = Array(capacity=0)
+    let seg_weights : Array[Double] = Array(capacity=0)
+    for j = 0; j < b.length(); j = j + 1 {
+      let bj = b[j]
+      if bj.chrom == ai.chrom {
+        let s = if bj.start > ai.start { bj.start } else { ai.start }
+        let e = if bj.end < ai.end { bj.end } else { ai.end }
+        if e > s {
+          seg_starts.push(s)
+          seg_ends.push(e)
+          seg_weights.push(if use_weights { weights[j] } else { 1.0 })
+        }
+      }
+    }
+    if seg_starts.length() == 0 {
+      continue
+    }
+    let points : Array[Int32] = Array(capacity=seg_starts.length() * 2)
+    for k = 0; k < seg_starts.length(); k = k + 1 {
+      points.push(seg_starts[k])
+      points.push(seg_ends[k])
+    }
+    points.sort_by(fn(x, y) { if x < y { -1 } else if x > y { 1 } else { 0 } })
+    let uniq : Array[Int32] = Array(capacity=points.length())
+    for p in points {
+      if uniq.length() == 0 || uniq[uniq.length() - 1] != p {
+        uniq.push(p)
+      }
+    }
+    for k = 0; k + 1 < uniq.length(); k = k + 1 {
+      let s = uniq[k]
+      let e = uniq[k + 1]
+      let mut count = 0
+      let mut acc = if mode == "max" {
+        -1.7976931348623157e308
+      } else if mode == "min" {
+        1.7976931348623157e308
+      } else {
+        0.0
+      }
+      for m = 0; m < seg_starts.length(); m = m + 1 {
+        if seg_starts[m] <= s && seg_ends[m] >= e {
+          let w = seg_weights[m]
+          if mode == "max" {
+            if w > acc {
+              acc = w
+            }
+          } else if mode == "min" {
+            if w < acc {
+              acc = w
+            }
+          } else {
+            acc = acc + w
+          }
+          count = count + 1
+        }
+      }
+      if count > 0 {
+        let value = if mode == "mean" { acc / count.to_double() } else { acc }
+        out[i] = out[i] + value * (e - s).to_double()
       }
     }
   }

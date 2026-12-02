@@ -31,7 +31,7 @@ test "bf_fetch_gaps_from_ucsc: header row and missing callback" {
   )
   assert_eq(gaps.length(), 1)
   assert_eq(gaps[0].1, 10)
-  let none = @src.bf_fetch_gaps_from_ucsc("hg38")
+  let none = @src.bf_fetch_gaps_from_ucsc("hg38", use_builtin_gaps=false)
   assert_eq(none.length(), 0)
 }
 
@@ -80,8 +80,50 @@ test "bf_fetch_gaps_from_ucsc: centromere fallback" {
   let strict = @src.bf_fetch_gaps_from_ucsc(
     "hg19",
     fallback_to_centromeres=false,
+    use_builtin_gaps=false,
   )
   assert_eq(strict.length(), 0)
+}
+
+///|
+test "bf_fetch_gaps_from_ucsc: gap_text wins over remote and builtin" {
+  let body = "0\tchr1\t5\t15\t0\tN\t10\tcontig\tno\n"
+  let gaps = @src.bf_fetch_gaps_from_ucsc(
+    "hg19",
+    fetch_url=Some(fn(_url) { Some("0\tchr2\t0\t1\t0\tN\t1\tcontig\tno\n") }),
+    gap_text=body,
+  )
+  assert_eq(gaps.length(), 1)
+  assert_eq(gaps[0].0, "chr1")
+  assert_eq(gaps[0].1, 5)
+  assert_eq(gaps[0].2, 15)
+}
+
+///|
+test "bf_assembly_gaps: centromere plus telomere caps" {
+  let gaps = @src.bf_assembly_gaps("hg19")
+  assert_true(gaps.length() > 24)
+  let mut has_start_cap = false
+  let mut has_end_cap = false
+  for g in gaps {
+    if g.0 == "chr1" && g.1 == 0 && g.2 == 10000 {
+      has_start_cap = true
+    }
+    if g.0 == "chr1" && g.2 == 249250621 {
+      has_end_cap = true
+    }
+  }
+  assert_true(has_start_cap)
+  assert_true(has_end_cap)
+}
+
+///|
+test "bf_parse_gaps_tsv: public parser skips header" {
+  let body = "#bin\tchrom\tchromStart\tchromEnd\n0\tchr1\t10\t20\n"
+  let gaps = @src.bf_parse_gaps_tsv(body)
+  assert_eq(gaps.length(), 1)
+  assert_eq(gaps[0].0, "chr1")
+  assert_eq(gaps[0].1, 10)
 }
 
 ///|

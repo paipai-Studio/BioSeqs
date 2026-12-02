@@ -70,3 +70,65 @@ test "bf_count_overlaps_weighted: sums matching weights" {
   let plain = @src.bf_count_overlaps_weighted(a, b)
   assert_true((plain[0] - 2.0).abs() < 0.000001)
 }
+
+///|
+test "bf_coverage_weighted: max/min/mean across overlapping weights" {
+  let a = [@src.BedInterval::new("chr1", 0, 10)]
+  let b = [
+    @src.BedInterval::new("chr1", 0, 10),
+    @src.BedInterval::new("chr1", 0, 10),
+  ]
+  let sum = @src.bf_coverage_weighted(a, b, weights=[1.0, 3.0])
+  assert_true((sum[0] - 40.0).abs() < 0.000001)
+  let max = @src.bf_coverage_weighted(
+    a,
+    b,
+    weights=[1.0, 3.0],
+    weight_mode="max",
+  )
+  assert_true((max[0] - 30.0).abs() < 0.000001)
+  let min = @src.bf_coverage_weighted(
+    a,
+    b,
+    weights=[1.0, 3.0],
+    weight_mode="min",
+  )
+  assert_true((min[0] - 10.0).abs() < 0.000001)
+  let mean = @src.bf_coverage_weighted(
+    a,
+    b,
+    weights=[1.0, 3.0],
+    weight_mode="mean",
+  )
+  assert_true((mean[0] - 20.0).abs() < 0.000001)
+}
+
+///|
+test "bf_coverage_weighted: partial overlap max/min/mean" {
+  let a = [@src.BedInterval::new("chr1", 0, 20)]
+  let b = [
+    @src.BedInterval::new("chr1", 0, 10),
+    @src.BedInterval::new("chr1", 5, 15),
+  ]
+  let max = @src.bf_coverage_weighted(
+    a,
+    b,
+    weights=[1.0, 3.0],
+    weight_mode="max",
+  )
+  assert_true((max[0] - 35.0).abs() < 0.000001)
+  let min = @src.bf_coverage_weighted(
+    a,
+    b,
+    weights=[1.0, 3.0],
+    weight_mode="min",
+  )
+  assert_true((min[0] - 25.0).abs() < 0.000001)
+  let mean = @src.bf_coverage_weighted(
+    a,
+    b,
+    weights=[1.0, 3.0],
+    weight_mode="mean",
+  )
+  assert_true((mean[0] - 30.0).abs() < 0.000001)
+}

@@ -1910,6 +1910,26 @@ pub fn bf_assembly_centromeres(
 }
 
 ///|
+/// Curated gap approximation for an assembly: built-in centromeres plus
+/// 10 kb telomere caps on every assembled chromosome (chrM excluded).
+/// The complete UCSC gap table is not bundled; pass raw gap text to
+/// `bf_fetch_gaps_from_ucsc(gap_text=...)` for exact gaps.
+pub fn bf_assembly_gaps(assembly : String) -> Array[(String, Int32, Int32)] {
+  let out : Array[(String, Int32, Int32)] = Array(capacity=0)
+  for c in bf_assembly_centromeres(assembly) {
+    out.push(c)
+  }
+  for cs in bf_assembly_chromsizes(assembly) {
+    let (chrom, len) = cs
+    if len > 20000 && chrom != "chrM" {
+      out.push((chrom, 0, 10000))
+      out.push((chrom, len - 10000, len))
+    }
+  }
+  out
+}
+
+///|
 /// Resolve a possibly-aliased chromosome name to canonical UCSC form.
 /// E.g. alias "MT" → "chrM"; "1" → "chr1" (hg38); "X" → "chrX".
 /// If the name is already canonical, returns it unchanged.

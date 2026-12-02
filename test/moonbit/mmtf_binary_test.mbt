@@ -95,3 +95,51 @@ test "p2_30_text_reader_still_works" {
   assert_eq(back.total_num_models, structure.total_num_models)
   assert_eq(back.get_num_models(), structure.get_num_models())
 }
+
+///|
+test "mmtf_write_binary: round-trip sample structure" {
+  let original = @src.mmtf_sample()
+  let binary = @src.mmtf_write_binary(original)
+  assert_true(binary.length() > 0)
+  let back = @src.mmtf_read_binary(binary) catch {
+    _ => abort("mmtf_write_binary round-trip")
+  }
+  assert_eq(back.structure_id, original.structure_id)
+  assert_eq(back.total_num_models, original.get_num_models())
+  assert_eq(back.total_num_chains, original.get_chains().length())
+  assert_eq(back.total_num_groups, original.get_groups().length())
+  assert_eq(back.total_num_atoms, original.get_atoms().length())
+  assert_eq(back.total_num_bonds, original.bonds.length())
+  let orig_chains = original.get_chains()
+  let back_chains = back.get_chains()
+  assert_eq(back_chains.length(), orig_chains.length())
+  for i = 0; i < orig_chains.length(); i = i + 1 {
+    assert_eq(back_chains[i].chain_id, orig_chains[i].chain_id)
+    let orig_groups = orig_chains[i].get_groups()
+    let back_groups = back_chains[i].get_groups()
+    assert_eq(back_groups.length(), orig_groups.length())
+    for g = 0; g < orig_groups.length(); g = g + 1 {
+      assert_eq(back_groups[g].group_name, orig_groups[g].group_name)
+      assert_eq(
+        back_groups[g].single_letter_code,
+        orig_groups[g].single_letter_code,
+      )
+    }
+  }
+  let orig_atoms = original.get_atoms()
+  let back_atoms = back.get_atoms()
+  assert_eq(back_atoms.length(), orig_atoms.length())
+  for i = 0; i < orig_atoms.length(); i = i + 1 {
+    assert_eq(back_atoms[i].name, orig_atoms[i].name)
+    assert_eq(back_atoms[i].element, orig_atoms[i].element)
+    assert_true(mmtf_bin_close(back_atoms[i].x, orig_atoms[i].x))
+    assert_true(mmtf_bin_close(back_atoms[i].y, orig_atoms[i].y))
+    assert_true(mmtf_bin_close(back_atoms[i].z, orig_atoms[i].z))
+  }
+  assert_eq(back.bonds.length(), original.bonds.length())
+  for i = 0; i < original.bonds.length(); i = i + 1 {
+    assert_eq(back.bonds[i].atom_index1, original.bonds[i].atom_index1)
+    assert_eq(back.bonds[i].atom_index2, original.bonds[i].atom_index2)
+    assert_eq(back.bonds[i].bond_order, original.bonds[i].bond_order)
+  }
+}

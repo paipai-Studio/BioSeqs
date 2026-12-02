@@ -1848,3 +1848,211 @@ pub fn mmtf_read_binary_bonds(structure : MmtfStructure) -> BondList {
   }
   bonds
 }
+
+// ---------------------------------------------------------------------------
+// Binary MMTF writer
+// ---------------------------------------------------------------------------
+
+///|
+fn mmtf_sec_struct_code(s : MmtfSecStruct) -> Int32 {
+  match s {
+    MmtfSecPpiHelix => 0
+    MmtfSecBend => 1
+    MmtfSecAlphaHelix => 2
+    MmtfSecExtended => 3
+    MmtfSecThreeTenHelix => 4
+    MmtfSecBridge => 5
+    MmtfSecTurn => 6
+    MmtfSecCoil => 7
+    MmtfSecUndefined => -1
+  }
+}
+
+///|
+/// Run-length encode consecutive equal values as (value, count) pairs.
+fn mmtf_pack_runs(values : Array[Int32]) -> Array[Int32] {
+  let out : Array[Int32] = Array(capacity=values.length())
+  let mut i = 0
+  while i < values.length() {
+    let value = values[i]
+    let mut count = 1
+    while i + count < values.length() && values[i + count] == value {
+      count = count + 1
+    }
+    out.push(value)
+    out.push(count)
+    i = i + count
+  }
+  out
+}
+
+///|
+/// Encode an integer array as MMTF `[codec, length, payload]`:
+/// delta encoded, run-length encoded, then big-endian packed.
+/// `width` is 4 (codec 2) or 8 (codec 4); `codec` overrides the marker.
+fn mmtf_pack_int_array(
+  values : Array[Int32],
+  width : Int32,
+  codec : Int32,
+) -> BcifMessage {
+  let deltas = mmtf_encode_delta(values)
+  let runs = mmtf_pack_runs(deltas)
+  let bytes : Array[Int32] = Array(capacity=runs.length() * width)
+  for value in runs {
+    if width == 8 {
+      let high = if value < 0 { -1 } else { 0 }
+      bcif_write_u32_be(bytes, high)
+    }
+    bcif_write_u32_be(bytes, value)
+  }
+  bcif_message_array([
+    BcifIntegerValue(codec),
+    BcifIntegerValue(values.length()),
+    BcifBinaryValue(bytes),
+  ])
+}
+
+///|
+/// Encode coordinates as MMTF float32 codec 3 (value × 1000, delta + RLE).
+fn mmtf_pack_float_array(values : Array[Double]) -> BcifMessage {
+  let ints : Array[Int32] = Array(capacity=values.length())
+  for value in values {
+    ints.push((value * 1000.0).round().to_int())
+  }
+  mmtf_pack_int_array(ints, 4, 3)
+}
+
+///|
+/// Encode a string array as MMTF codec 5 (NUL-separated UTF-8 bytes).
+fn mmtf_pack_string_array(values : Array[String]) -> BcifMessage {
+  let bytes : Array[Int32] = Array(capacity=values.length() * 4)
+  for value in values {
+    for c in value {
+      bytes.push(c.to_int() & 0xFF)
+    }
+    bytes.push(0)
+  }
+  bcif_message_array([
+    BcifIntegerValue(5),
+    BcifIntegerValue(values.length()),
+    BcifBinaryValue(bytes),
+  ])
+}
+
+///|
+fn mmtf_pack_group_type(group : MmtfGroup) -> BcifMessage {
+  let names : Array[String] = Array(capacity=group.atoms.length())
+  let elements : Array[String] = Array(capacity=group.atoms.length())
+  let charges : Array[Int32] = Array(capacity=group.atoms.length())
+  for atom in group.atoms {
+    names.push(atom.name)
+    elements.push(atom.element)
+    charges.push(atom.charge)
+  }
+  bcif_message_map([
+    ("groupName", BcifTextValue(group.group_name)),
+    ("chemCompType", BcifTextValue(group.group_type)),
+    ("singleLetterCode", BcifTextValue(group.single_letter_code)),
+    ("atomNameList", mmtf_pack_string_array(names)),
+    ("elementList", mmtf_pack_string_array(elements)),
+    ("formalChargeList", mmtf_pack_int_array(charges, 4, 2)),
+    ("bondAtomList", mmtf_pack_int_array(Array(capacity=0), 4, 2)),
+    ("bondOrderList", mmtf_pack_int_array(Array(capacity=0), 4, 2)),
+  ])
+}
+
+///|
+/// Serialize an `MmtfStructure` to binary MessagePack MMTF.
+///
+/// One group-type record is emitted per group, so repeated residue types are
+/// not deduplicated; the format stays valid and round-trips with
+/// `mmtf_read_binary`. Coordinates use the standard ×1000 delta+RLE codec.
+pub fn mmtf_write_binary(structure : MmtfStructure) -> String {
+  let chains_per_model : Array[Int32] = Array(
+    capacity=structure.models.length(),
+  )
+  let groups_per_chain : Array[Int32] = Array(capacity=0)
+  let chain_ids : Array[String] = Array(capacity=0)
+  let group_types : Array[BcifMessage] = Array(capacity=0)
+  let group_type_list : Array[Int32] = Array(capacity=0)
+  let sec_structs : Array[Int32] = Array(capacity=0)
+  let ins_codes : Array[String] = Array(capacity=0)
+  let xs : Array[Double] = Array(capacity=0)
+  let ys : Array[Double] = Array(capacity=0)
+  let zs : Array[Double] = Array(capacity=0)
+  let b_factors : Array[Double] = Array(capacity=0)
+  let occupancies : Array[Double] = Array(capacity=0)
+  for model in structure.models {
+    chains_per_model.push(model.chains.length())
+    for chain in model.chains {
+      groups_per_chain.push(chain.groups.length())
+      chain_ids.push(
+        if chain.chain_id.length() > 0 {
+          chain.chain_id
+        } else {
+          chain.chain_name
+        },
+      )
+      for group in chain.groups {
+        group_types.push(mmtf_pack_group_type(group))
+        let type_index = group_type_list.length()
+        group_type_list.push(type_index)
+        sec_structs.push(mmtf_sec_struct_code(group.sec_struct))
+        ins_codes.push(group.insertion_code)
+        for atom in group.atoms {
+          xs.push(atom.x)
+          ys.push(atom.y)
+          zs.push(atom.z)
+          b_factors.push(atom.b_factor)
+          occupancies.push(atom.occupancy)
+        }
+      }
+    }
+  }
+  let bond_atoms : Array[Int32] = Array(capacity=structure.bonds.length() * 2)
+  let bond_orders : Array[Int32] = Array(capacity=structure.bonds.length())
+  for bond in structure.bonds {
+    bond_atoms.push(bond.atom_index1)
+    bond_atoms.push(bond.atom_index2)
+    bond_orders.push(bond.bond_order)
+  }
+  let root = bcif_message_map([
+    ("mmtfVersion", BcifTextValue("1.0.0")),
+    ("mmtfProducer", BcifTextValue("BioSeqs")),
+    ("structureId", BcifTextValue(structure.structure_id)),
+    ("title", BcifTextValue(structure.header.title)),
+    ("depositionDate", BcifTextValue(structure.header.deposition_date)),
+    ("releaseDate", BcifTextValue(structure.header.release_date)),
+    (
+      "experimentalMethods",
+      mmtf_pack_string_array(structure.header.experimental_methods),
+    ),
+    ("resolution", BcifFloatValue(structure.header.resolution)),
+    ("rFree", BcifFloatValue(structure.header.r_free)),
+    ("rWork", BcifFloatValue(structure.header.r_work)),
+    ("spaceGroup", BcifTextValue(structure.xtal_info.space_group)),
+    ("unitCell", mmtf_pack_float_array(structure.xtal_info.unit_cell)),
+    ("numModels", BcifIntegerValue(structure.models.length())),
+    ("numChains", BcifIntegerValue(chain_ids.length())),
+    ("numGroups", BcifIntegerValue(group_type_list.length())),
+    ("numAtoms", BcifIntegerValue(xs.length())),
+    ("numBonds", BcifIntegerValue(structure.bonds.length())),
+    ("chainsPerModel", mmtf_pack_int_array(chains_per_model, 4, 2)),
+    ("groupsPerChain", mmtf_pack_int_array(groups_per_chain, 4, 2)),
+    ("chainIdList", mmtf_pack_string_array(chain_ids)),
+    ("groupList", bcif_message_array(group_types)),
+    ("groupTypeList", mmtf_pack_int_array(group_type_list, 4, 2)),
+    ("secStructList", mmtf_pack_int_array(sec_structs, 4, 2)),
+    ("insCodeList", mmtf_pack_string_array(ins_codes)),
+    ("xCoords", mmtf_pack_float_array(xs)),
+    ("yCoords", mmtf_pack_float_array(ys)),
+    ("zCoords", mmtf_pack_float_array(zs)),
+    ("bFactorList", mmtf_pack_float_array(b_factors)),
+    ("occupancyList", mmtf_pack_float_array(occupancies)),
+    ("bondAtomList", mmtf_pack_int_array(bond_atoms, 4, 2)),
+    ("bondOrderList", mmtf_pack_int_array(bond_orders, 4, 2)),
+  ])
+  let output : Array[Int32] = Array(capacity=1024)
+  bcif_pack_message(output, root)
+  biotite_structure_bytes_to_string(output)
+}
