@@ -374,3 +374,110 @@ pub fn vcf_merge_stats(
   }
   (total_input_records, merged.records.length(), contigs.length())
 }
+
+///|
+/// Merge VCF files by variant while unioning SAMPLE columns.
+///
+/// Records sharing `(chrom, pos, ref, alt)` collapse into one row. Samples
+/// absent from an input are filled with `./.`. Only the `GT` FORMAT field is
+/// emitted; other FORMAT fields from the template record are dropped.
+/// Output records are sorted by (chrom, pos).
+pub fn vcf_merge_samples(files : Array[VcfFile]) -> VcfFile {
+  if files.length() == 0 {
+    return VcfFile::{ meta_headers: [], fixed_header: None, records: [], }
+  }
+  let sample_names : Array[String] = Array(capacity=0)
+  let seen_samples : Map[String, Bool] = Map([])
+  for file in files {
+    match file.fixed_header {
+      Some(header) =>
+        for i = 9; i < header.columns.length(); i = i + 1 {
+          let name = header.columns[i]
+          if !seen_samples.contains(name) {
+            seen_samples[name] = true
+            sample_names.push(name)
+          }
+        }
+      None => ()
+    }
+  }
+  let base : Array[String] = match files[0].fixed_header {
+    Some(header) => header.columns[0:8].to_owned()
+    None => ["CHROM", "POS", "ID", "REF", "ALT", "QUAL", "FILTER", "INFO"]
+  }
+  let columns = base.copy()
+  if sample_names.length() > 0 {
+    columns.push("FORMAT")
+    for name in sample_names {
+      columns.push(name)
+    }
+  }
+  let order : Array[String] = Array(capacity=0)
+  let groups : Map[String, Array[(Int32, VcfRecord)]] = Map([])
+  for file_index = 0; file_index < files.length(); file_index = file_index + 1 {
+    for record in files[file_index].records {
+      let key = record.chrom +
+        "\t" +
+        record.pos.to_string() +
+        "\t" +
+        record.ref_seq +
+        "\t" +
+        join_str_array(record.alt, ",")
+      match groups.get(key) {
+        Some(entries) => {
+          let copy = entries.copy()
+          copy.push((file_index, record))
+          groups[key] = copy
+        }
+        None => {
+          order.push(key)
+          groups[key] = [(file_index, record)]
+        }
+      }
+    }
+  }
+  let records : Array[VcfRecord] = Array(capacity=order.length())
+  for key in order {
+    let entries = groups.get(key).unwrap()
+    let template = entries[0].1
+    let samples : Map[String, Array[String]] = Map([])
+    if sample_names.length() > 0 {
+      for name in sample_names {
+        let mut gt = "./."
+        for entry in entries {
+          match entry.1.sample_format(name, "GT") {
+            Some(value) =>
+              if value != "./." && value != "." && value != ".|." {
+                gt = value
+                break
+              }
+            None => ()
+          }
+        }
+        samples[name] = [gt]
+      }
+    }
+    records.push(VcfRecord::{
+      chrom: template.chrom,
+      pos: template.pos,
+      id: template.id.copy(),
+      ref_seq: template.ref_seq,
+      alt: template.alt.copy(),
+      qual: template.qual,
+      filter: template.filter.copy(),
+      info: template.info,
+      format: if sample_names.length() > 0 {
+        Some(["GT"])
+      } else {
+        None
+      },
+      samples,
+    })
+  }
+  let merged = VcfFile::{
+    meta_headers: merge_vcf_meta(files),
+    fixed_header: Some(VcfFixedHeader::{ columns, }),
+    records,
+  }
+  vcf_merge_sort_records_only(merged)
+}

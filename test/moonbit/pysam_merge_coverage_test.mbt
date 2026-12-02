@@ -45,7 +45,7 @@ test "bcftools_cli_merge_inputs" {
     _ => abort("merge")
   }
   assert_true(out.contains("\tFORMAT\tS1"))
-  assert_eq(mc_count(out, "chr1\t100"), 2)
+  assert_eq(mc_count(out, "chr1\t100"), 1)
   assert_true(out.contains("chr1\t200"))
   assert_true(out.contains("chr1\t300"))
 }

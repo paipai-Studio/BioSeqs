@@ -198,24 +198,57 @@ fn pdb_conect_pairs(line : StringView) -> Array[(Int32, Int32)] {
 /// Build a `BondList` from CONECT serial pairs.
 ///
 /// Serials are translated through `serial_to_index`, which maps the serials of
-/// the first model onto flat atom indices. A bond is inserted once, so files
-/// that list each bond in both directions do not produce duplicates.
+/// the first model onto flat atom indices. Each unordered pair's bond order is
+/// the number of times it appears (1 = single, 2 = double, 3+ = triple).
+/// Files that list a bond from both endpoints use the larger direction count.
 fn pdb_build_conect_bonds(
   pairs : Array[(Int32, Int32)],
   serial_to_index : Map[Int32, Int32],
   n_atoms : Int32,
 ) -> BondList {
-  let mut bonds = BondList::new(n_atoms~)
+  let forward : Map[String, Int32] = Map([])
+  let backward : Map[String, Int32] = Map([])
+  let keys : Map[String, (Int32, Int32)] = Map([])
+  let order : Array[String] = Array(capacity=0)
   for pair in pairs {
     match (serial_to_index.get(pair.0), serial_to_index.get(pair.1)) {
       (Some(i), Some(j)) =>
-        if i != j && i < j {
-          bonds = bonds.add(i, j, bond_type=BondType::Single)
+        if i != j {
+          let (low, high) = if i < j { (i, j) } else { (j, i) }
+          let key = low.to_string() + ":" + high.to_string()
+          if !keys.contains(key) {
+            keys[key] = (low, high)
+            order.push(key)
+          }
+          if i < j {
+            forward[key] = forward.get(key).unwrap_or(0) + 1
+          } else {
+            backward[key] = backward.get(key).unwrap_or(0) + 1
+          }
         }
       _ => ()
     }
   }
-  bonds
+  let bonds : Array[Bond] = Array(capacity=order.length())
+  for key in order {
+    let (low, high) = keys.get(key).unwrap()
+    let forward_count = forward.get(key).unwrap_or(0)
+    let backward_count = backward.get(key).unwrap_or(0)
+    let count = if forward_count > backward_count {
+      forward_count
+    } else {
+      backward_count
+    }
+    let bond_type = if count >= 3 {
+      BondType::Triple
+    } else if count == 2 {
+      BondType::Double
+    } else {
+      BondType::Single
+    }
+    bonds.push(Bond::new(atom1=low, atom2=high, bond_type~))
+  }
+  BondList::from_bonds(n_atoms~, bonds~)
 }
 
 ///|
@@ -410,27 +443,54 @@ pub fn write_pdb(structure : Structure) -> String {
 /// Serialize a `BondList` as CONECT records.
 ///
 /// Atom indices are written as 1-based serials, matching the first model.
-/// Each record lists at most four partners to stay within the PDB column layout.
+/// Bond order follows the CONECT convention: a pair appears once for a single
+/// bond, twice for a double bond, three times for a triple bond. Each record
+/// lists at most four partners to stay within the PDB column layout.
 fn pdb_conect_text(bonds : BondList) -> String {
   let buf = StringBuilder()
+  let all = bonds.get_bonds()
   for atom = 0; atom < bonds.n_atoms; atom = atom + 1 {
-    let neighbors = bonds.get_neighbors(atom)
-    let mut start = 0
-    while start < neighbors.length() {
-      buf.write_string("CONECT")
-      buf.write_string(pad_left((atom + 1).to_string(), 5, ' '))
-      let stop = if start + 4 < neighbors.length() {
-        start + 4
+    let tier1 : Array[Int32] = Array(capacity=0)
+    let tier2 : Array[Int32] = Array(capacity=0)
+    let tier3 : Array[Int32] = Array(capacity=0)
+    for bond in all {
+      let neighbor = if bond.atom1 == atom {
+        bond.atom2
+      } else if bond.atom2 == atom {
+        bond.atom1
       } else {
-        neighbors.length()
+        -1
       }
-      let mut k = start
-      while k < stop {
-        buf.write_string(pad_left((neighbors[k] + 1).to_string(), 5, ' '))
-        k = k + 1
+      if neighbor >= 0 {
+        tier1.push(neighbor)
+        match bond.bond_type {
+          BondType::Double => tier2.push(neighbor)
+          BondType::Triple => {
+            tier2.push(neighbor)
+            tier3.push(neighbor)
+          }
+          _ => ()
+        }
       }
-      buf.write_char('\n')
-      start = start + 4
+    }
+    for tier in [tier1, tier2, tier3] {
+      let mut start = 0
+      while start < tier.length() {
+        buf.write_string("CONECT")
+        buf.write_string(pad_left((atom + 1).to_string(), 5, ' '))
+        let stop = if start + 4 < tier.length() {
+          start + 4
+        } else {
+          tier.length()
+        }
+        let mut k = start
+        while k < stop {
+          buf.write_string(pad_left((tier[k] + 1).to_string(), 5, ' '))
+          k = k + 1
+        }
+        buf.write_char('\n')
+        start = start + 4
+      }
     }
   }
   buf.to_string()

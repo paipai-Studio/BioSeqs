@@ -43,6 +43,74 @@ fn npz_u32(s : String, pos : Int32) -> Int32 {
 }
 
 ///|
+fn npz_u64(s : String, pos : Int32) -> Int64 {
+  (npz_u32(s, pos).to_int64() & 4294967295L) |
+  (npz_u32(s, pos + 4).to_int64() << 32)
+}
+
+///|
+fn npz_u64_to_i32(value : Int64, label : String) -> Int32 raise NpzError {
+  if value < 0L || value > 2147483647L {
+    raise NpzError("\{label} exceeds the supported Int32 range")
+  }
+  value.to_int()
+}
+
+///|
+/// Read the ZIP64 extra field (id 0x0001) and fill any 0xFFFFFFFF sentinel.
+/// Fields appear in the spec order: uncompressed, compressed, local offset.
+fn npz_read_zip64_extra(
+  content : String,
+  extra_start : Int32,
+  extra_len : Int32,
+  uncomp : Int32,
+  comp : Int32,
+  offset : Int32,
+) -> (Int32, Int32, Int32) raise NpzError {
+  let mut uncomp_size = uncomp
+  let mut comp_size = comp
+  let mut local_offset = offset
+  let n = content.length()
+  let end = if extra_start + extra_len < n {
+    extra_start + extra_len
+  } else {
+    n
+  }
+  let mut p = extra_start
+  while p + 4 <= end {
+    let id = npz_u16(content, p)
+    let size = npz_u16(content, p + 2)
+    let data = p + 4
+    if id == 0x0001 {
+      let mut cursor = data
+      if uncomp_size == -1 {
+        uncomp_size = npz_u64_to_i32(
+          npz_u64(content, cursor),
+          "ZIP64 uncompressed size",
+        )
+        cursor = cursor + 8
+      }
+      if comp_size == -1 {
+        comp_size = npz_u64_to_i32(
+          npz_u64(content, cursor),
+          "ZIP64 compressed size",
+        )
+        cursor = cursor + 8
+      }
+      if local_offset == -1 {
+        local_offset = npz_u64_to_i32(
+          npz_u64(content, cursor),
+          "ZIP64 local header offset",
+        )
+      }
+      break
+    }
+    p = data + size
+  }
+  (uncomp_size, comp_size, local_offset)
+}
+
+///|
 fn npz_put_u16(buf : StringBuilder, v : Int32) -> Unit {
   buf.write_char((v & 0xFF).to_uint16().unsafe_to_char())
   buf.write_char(((v >> 8) & 0xFF).to_uint16().unsafe_to_char())
@@ -543,8 +611,25 @@ pub fn npz_parse(content : String) -> NpzArchive raise NpzError {
   if eocd < 0 {
     raise NpzError("NPZ archive has no end-of-central-directory record")
   }
-  let total = npz_u16(content, eocd + 10)
-  let cd_offset = npz_u32(content, eocd + 16)
+  let mut total = npz_u16(content, eocd + 10)
+  let mut cd_offset = npz_u32(content, eocd + 16)
+  if eocd >= 20 && npz_u32(content, eocd - 20) == 0x07064B50 {
+    let zip64_offset = npz_u64_to_i32(
+      npz_u64(content, eocd - 12),
+      "ZIP64 end-of-central-directory offset",
+    )
+    if zip64_offset + 56 > n || npz_u32(content, zip64_offset) != 0x06064B50 {
+      raise NpzError("Malformed ZIP64 end-of-central-directory record")
+    }
+    total = npz_u64_to_i32(
+      npz_u64(content, zip64_offset + 32),
+      "ZIP64 entry count",
+    )
+    cd_offset = npz_u64_to_i32(
+      npz_u64(content, zip64_offset + 48),
+      "ZIP64 central directory offset",
+    )
+  }
   let entries : Array[(String, NpyArray)] = []
   let mut q = cd_offset
   for k = 0; k < total; k = k + 1 {
@@ -552,12 +637,21 @@ pub fn npz_parse(content : String) -> NpzArchive raise NpzError {
       raise NpzError("Malformed NPZ central directory")
     }
     let comp_method = npz_u16(content, q + 10)
-    let comp_size = npz_u32(content, q + 20)
-    let uncomp_size = npz_u32(content, q + 24)
+    let mut comp_size = npz_u32(content, q + 20)
+    let mut uncomp_size = npz_u32(content, q + 24)
     let name_len = npz_u16(content, q + 28)
     let extra_len = npz_u16(content, q + 30)
     let comment_len = npz_u16(content, q + 32)
-    let local_offset = npz_u32(content, q + 42)
+    let mut local_offset = npz_u32(content, q + 42)
+    if comp_size == -1 || uncomp_size == -1 || local_offset == -1 {
+      let extra_start = q + 46 + name_len
+      let (filled_uncomp, filled_comp, filled_offset) = npz_read_zip64_extra(
+        content, extra_start, extra_len, uncomp_size, comp_size, local_offset,
+      )
+      uncomp_size = filled_uncomp
+      comp_size = filled_comp
+      local_offset = filled_offset
+    }
     if q + 46 + name_len > n {
       raise NpzError("NPZ central directory name is truncated")
     }

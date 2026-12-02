@@ -853,5 +853,5 @@ pub fn bcftools_merge_inputs(inputs : Array[String]) -> String {
   for input in inputs {
     files.push(parse_vcf(input))
   }
-  vcf_merge(files).to_string()
+  vcf_merge_samples(files).to_string()
 }
