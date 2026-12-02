@@ -877,7 +877,7 @@ MD 轨迹分析另提供与 MDAnalysis 的 Python 对拍基准：`test/python/md
 ```
 IvanAXu/BioSeqs/
 ├── moon.mod                          # 模块配置 (name="IvanAXu/BioSeqs", version=0.1.16)
-├── src/                              # 源代码（1325 个 .mbt 模块）
+├── src/                              # 源代码（1329 个 .mbt 模块）
 │   ├── seq.mbt                       # Bio.Seq 序列对象
 │   ├── seqio.mbt / fasta_io.mbt / ... # 序列 I/O（30+ 种格式）
 │   ├── alignment.mbt / align_*.mbt   # 比对算法 + 20+ 种比对格式严格 API
@@ -963,7 +963,7 @@ IvanAXu/BioSeqs/
 │   ├── hla_typing_demo/ / sv_caller_demo/ # 第十阶段 K 系列（HLA 分型：参考序列库→读取比对→GL String 闭环；SV 检测：CIGAR/SA tag→DEL/INS/DUP/INV/BND→深度置信度闭环）
 │   └── ... （更多 examples/*_demo/）
 ├── test/
-│   ├── moonbit/                      # MoonBit 单元测试（931 个测试文件，18102 用例）
+│   ├── moonbit/                      # MoonBit 单元测试（935 个测试文件，18116 用例）
 │   │   ├── bio_seq_test.mbt / seqio_wb_test.mbt / ...
 │   │   ├── alignment_test.mbt / pdb_test.mbt / phylo_test.mbt / ...
 │   │   ├── deseq2_test.mbt / rankprod_test.mbt / seurat_test.mbt / scran_test.mbt / ...
@@ -1000,7 +1000,7 @@ IvanAXu/BioSeqs/
 
 ```bash
 moon build                                              # ✅ 成功
-moon test                                               # ✅ 18102 个测试全部通过（test/moonbit 包）
+moon test                                               # ✅ 18116 个测试全部通过（test/moonbit 包）
 ```
 
 ---
@@ -1035,7 +1035,7 @@ moon test                                               # ✅ 18102 个测试全
 ```bash
 moon build                              # 构建项目（默认 wasm-gc）
 moon build --target native              # 指定后端构建
-moon test                               # 运行全部测试 (18102 个测试用例，test/moonbit 包)
+moon test                               # 运行全部测试 (18116 个测试用例，test/moonbit 包)
 moon test --target native               # 指定后端运行测试
 ```
 
@@ -1085,17 +1085,18 @@ GitHub Actions 的 `ubuntu-latest` runner 默认栈空间充足，仍建议在�
 
 | Biotite 模块 | 本仓库状态 | 主要缺口/降级 |
 |---|---|---|
-| structure.AtomArray/BondList | 完整 | 无 Substructure 类型；BondList 已用惰性 CSR 邻接（get_neighbors/are_bonded 为 O(degree)） |
+| structure.AtomArray/BondList | 完整 | Substructure 视图已提供（坐标写透父 AtomArray，可 filter/to_atom_array）；BondList 已用惰性 CSR 邻接（get_neighbors/are_bonded 为 O(degree)） |
 | structure.superimpose/sasa/filter/CellList | 完整 | 同序原子对叠合；SASA 需显式点数/探针 |
-| structure.annotate_sse / DSSP | 部分 | annotate_sse 返回 PseaResult(H/E/C)；DSSP 需 Chain |
+| structure.annotate_sse / DSSP | 部分 | 已提供 Biotite 风格 `annotate_sse`（逐残基 a/b/c）；`AtomArray::annotate_sse` 保留 PseaResult(H/E/C)；DSSP 需 Chain |
 | structure.io pdb/mmcif/bcif/dcd/mol | 完整（内存） | PDB 已支持 CONECT 读写；mmCIF 写回仅 atom_site；无文件句柄 |
 | structure.io mmtf / npz | 部分 | NPZ 读 STORED/DEFLATE、写 STORED，coords/注解/box 往返；MMTF 支持 MessagePack 二进制读取（codec 1–5、RLE+delta、坐标 ×1000），不支持写 MMTF |
 | structure.graphics.plot_structure | 部分 | 仅 SVG 2D 投影，无 3D 渲染 |
 | structure.interface PyMOL/ChimeraX | 缺失 | 无会话/脚本桥 |
-| sequence.Seq/Alphabet/Annotation | 部分 | 无 NucleotideSequence/ProteinSequence 专用类 |
+| sequence.Seq/Alphabet/Annotation | 部分 | 已补 ProteinSequence/NucleotideSequence 专用类；无完整 LetterAlphabet/Polymer 泛型层级 |
 | sequence.align | 部分 | 已补 Alignment.trace（Biotite 形状 (k,n,3)）；矩阵比对需 align_optimal_matrix |
-| sequence.search / typing | 部分 | 已补 naive/regex 与 Phred；无完整 typing 体系 |
+| sequence.search / typing | 部分 | 已补 naive/regex、Phred 与 AminoAcid/Nucleotide 枚举（一二三字母编解码）；无完整 LetterAlphabet/Polymer 泛型 |
 | sequence.io fasta/fastq/genbank/embl/newick | 完整（内存） | EMBL/Newick 为 File 薄类，无流式 |
 | database entrez/rcsb/uniprot/pubchem | 部分 | 仅 URL/解析层，无真实 HTTP；Rfam 缺失 |
+| sequence.db RefSeq/Ensembl/GenBank | 部分 | 离线内存索引 + accession 规范化 + 官方 fetch URL 构造；无真实 HTTP |
 | application mafft/muscle/blast/phyml | 部分 | 内部替代算法或参数构造，不执行外部进程 |
 | application pymol/chimerax/tcoffee | 缺失 | 平台/进程限制 |
