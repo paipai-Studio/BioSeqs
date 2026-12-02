@@ -174,3 +174,217 @@ pub fn align_optimal_matrix(
     dp[n][m],
   )
 }
+
+///|
+fn align_ext_max3_state(m : Double, x : Double, y : Double) -> (Double, Int32) {
+  if m >= x {
+    if m >= y {
+      (m, 0)
+    } else {
+      (y, 2)
+    }
+  } else if x >= y {
+    (x, 1)
+  } else {
+    (y, 2)
+  }
+}
+
+///|
+/// Optimal alignment with affine gap penalties (Gotoh), in global or local mode.
+///
+/// A gap of length L costs `gap_open + (L - 1) * gap_extend`.
+/// `mode = "global"` runs Needleman-Wunsch affine (default); `mode = "local"`
+/// runs Smith-Waterman affine and reports the best matching sub-alignment.
+pub fn align_optimal_affine(
+  seq1 : String,
+  seq2 : String,
+  matrix : @data.SubstitutionMatrix,
+  gap_open~ : Double = -1.0,
+  gap_extend~ : Double = -0.5,
+  mode~ : String = "global",
+) -> Alignment {
+  let n = seq1.length()
+  let m = seq2.length()
+  let is_local = mode == "local"
+  let neg_inf = -1.0e18
+  let init = if is_local { 0.0 } else { neg_inf }
+  let mm : Array[Array[Double]] = Array(capacity=n + 1)
+  let xx : Array[Array[Double]] = Array(capacity=n + 1)
+  let yy : Array[Array[Double]] = Array(capacity=n + 1)
+  let tm : Array[Array[Int32]] = Array(capacity=n + 1)
+  let tx : Array[Array[Int32]] = Array(capacity=n + 1)
+  let ty : Array[Array[Int32]] = Array(capacity=n + 1)
+  for _i = 0; _i <= n; _i = _i + 1 {
+    mm.push(Array::make(m + 1, init))
+    xx.push(Array::make(m + 1, init))
+    yy.push(Array::make(m + 1, init))
+    tm.push(Array::make(m + 1, -1))
+    tx.push(Array::make(m + 1, -1))
+    ty.push(Array::make(m + 1, -1))
+  }
+  if !is_local {
+    mm[0][0] = 0.0
+    for i = 1; i <= n; i = i + 1 {
+      xx[i][0] = gap_open + (i - 1).to_double() * gap_extend
+      tx[i][0] = if i == 1 { 0 } else { 1 }
+    }
+    for j = 1; j <= m; j = j + 1 {
+      yy[0][j] = gap_open + (j - 1).to_double() * gap_extend
+      ty[0][j] = if j == 1 { 0 } else { 2 }
+    }
+  }
+  for i = 1; i <= n; i = i + 1 {
+    for j = 1; j <= m; j = j + 1 {
+      let s = align_ext_score(
+        matrix,
+        seq1.unsafe_get(i - 1).to_int(),
+        seq2.unsafe_get(j - 1).to_int(),
+      )
+      let (diag_value, diag_state) = align_ext_max3_state(
+        mm[i - 1][j - 1],
+        xx[i - 1][j - 1],
+        yy[i - 1][j - 1],
+      )
+      let candidate = diag_value + s
+      if is_local && candidate < 0.0 {
+        mm[i][j] = 0.0
+        tm[i][j] = -1
+      } else {
+        mm[i][j] = candidate
+        tm[i][j] = diag_state
+      }
+      let x_open = mm[i - 1][j] + gap_open
+      let x_extend = xx[i - 1][j] + gap_extend
+      if x_open >= x_extend {
+        if is_local && x_open < 0.0 {
+          xx[i][j] = 0.0
+          tx[i][j] = -1
+        } else {
+          xx[i][j] = x_open
+          tx[i][j] = 0
+        }
+      } else if is_local && x_extend < 0.0 {
+        xx[i][j] = 0.0
+        tx[i][j] = -1
+      } else {
+        xx[i][j] = x_extend
+        tx[i][j] = 1
+      }
+      let y_open = mm[i][j - 1] + gap_open
+      let y_extend = yy[i][j - 1] + gap_extend
+      if y_open >= y_extend {
+        if is_local && y_open < 0.0 {
+          yy[i][j] = 0.0
+          ty[i][j] = -1
+        } else {
+          yy[i][j] = y_open
+          ty[i][j] = 0
+        }
+      } else if is_local && y_extend < 0.0 {
+        yy[i][j] = 0.0
+        ty[i][j] = -1
+      } else {
+        yy[i][j] = y_extend
+        ty[i][j] = 2
+      }
+    }
+  }
+  let mut best_score = 0.0
+  let mut i = 0
+  let mut j = 0
+  let mut state = 0
+  if is_local {
+    for a = 0; a <= n; a = a + 1 {
+      for b = 0; b <= m; b = b + 1 {
+        if mm[a][b] > best_score {
+          best_score = mm[a][b]
+          i = a
+          j = b
+          state = 0
+        }
+        if xx[a][b] > best_score {
+          best_score = xx[a][b]
+          i = a
+          j = b
+          state = 1
+        }
+        if yy[a][b] > best_score {
+          best_score = yy[a][b]
+          i = a
+          j = b
+          state = 2
+        }
+      }
+    }
+  } else {
+    let (score, final_state) = align_ext_max3_state(
+      mm[n][m],
+      xx[n][m],
+      yy[n][m],
+    )
+    best_score = score
+    i = n
+    j = m
+    state = final_state
+  }
+  let a_buf = StringBuilder()
+  let b_buf = StringBuilder()
+  while true {
+    if state == 0 {
+      if i == 0 || j == 0 {
+        break
+      }
+      a_buf.write_char(seq1.unsafe_get(i - 1).unsafe_to_char())
+      b_buf.write_char(seq2.unsafe_get(j - 1).unsafe_to_char())
+      let prev = tm[i][j]
+      i = i - 1
+      j = j - 1
+      if prev < 0 {
+        break
+      }
+      state = prev
+    } else if state == 1 {
+      if i == 0 {
+        break
+      }
+      a_buf.write_char(seq1.unsafe_get(i - 1).unsafe_to_char())
+      b_buf.write_char('-')
+      let prev = tx[i][j]
+      i = i - 1
+      if prev < 0 {
+        break
+      }
+      state = prev
+    } else {
+      if j == 0 {
+        break
+      }
+      a_buf.write_char('-')
+      b_buf.write_char(seq2.unsafe_get(j - 1).unsafe_to_char())
+      let prev = ty[i][j]
+      j = j - 1
+      if prev < 0 {
+        break
+      }
+      state = prev
+    }
+  }
+  alignment_with_score(
+    [
+      ("target", align_ext_reverse(a_buf.to_string())),
+      ("query", align_ext_reverse(b_buf.to_string())),
+    ],
+    if matrix.alphabet.length() > 0 {
+      "PROTEIN"
+    } else {
+      "GENERAL"
+    },
+    if is_local {
+      "local affine alignment (matrix)"
+    } else {
+      "global affine alignment (matrix)"
+    },
+    best_score,
+  )
+}

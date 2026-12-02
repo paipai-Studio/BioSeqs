@@ -145,6 +145,29 @@ fn entity_id_for(chain_order : Array[Char], chain : Char) -> String {
   "1".to_string()
 }
 
+///|
+/// Insertion code for atom/residue `index`, read from the `ins_code`
+/// annotation; falls back to "." when absent or blank.
+fn mmcif_ins_code(array : AtomArray, index : Int32) -> String {
+  match array.annotations.get("ins_code") {
+    Some(values) =>
+      if index < values.length() {
+        match values[index] {
+          AnnotationChar(c) =>
+            if c == ' ' || c == '?' || c == '.' {
+              ".".to_string()
+            } else {
+              c.to_string()
+            }
+          _ => ".".to_string()
+        }
+      } else {
+        ".".to_string()
+      }
+    None => ".".to_string()
+  }
+}
+
 // ============================================================================
 // Top-level writer — AtomArray → complete mmCIF text
 // ============================================================================
@@ -189,6 +212,23 @@ pub fn AtomArray::to_mmcif_full(self : AtomArray) -> String {
   mmcif_write_single(sb, "struct", "title", "BioSeqs generated structure")
   sb.write_string("#\n")
 
+  // --- _cell (when a box is present) and _symmetry ---
+  match self.box {
+    Some(box) => {
+      let (a, b, c, alpha, beta, gamma) = box.to_unitcell()
+      mmcif_write_single(sb, "cell", "length_a", mmcif_format_double(a))
+      mmcif_write_single(sb, "cell", "length_b", mmcif_format_double(b))
+      mmcif_write_single(sb, "cell", "length_c", mmcif_format_double(c))
+      mmcif_write_single(sb, "cell", "angle_alpha", mmcif_format_double(alpha))
+      mmcif_write_single(sb, "cell", "angle_beta", mmcif_format_double(beta))
+      mmcif_write_single(sb, "cell", "angle_gamma", mmcif_format_double(gamma))
+      sb.write_string("#\n")
+    }
+    None => ()
+  }
+  mmcif_write_single(sb, "symmetry", "space_group_name_H-M", "P 1")
+  sb.write_string("#\n")
+
   // --- _entity (one per chain) ---
   let entity_headers : Array[String] = [
     "id", "type", "src_method", "pdbx_description",
@@ -223,7 +263,7 @@ pub fn AtomArray::to_mmcif_full(self : AtomArray) -> String {
       entity_id,
       rid.to_string(),
       rn,
-      ".".to_string(), // ins_code
+      mmcif_ins_code(self, rs),
     ])
     ri = ri + 1
   }
@@ -234,7 +274,8 @@ pub fn AtomArray::to_mmcif_full(self : AtomArray) -> String {
   let atom_headers : Array[String] = [
     "group_PDB", "id", "type_symbol", "label_atom_id", "label_alt_id", "label_comp_id",
     "label_asym_id", "label_entity_id", "label_seq_id", "pdbx_PDB_ins_code", "Cartn_x",
-    "Cartn_y", "Cartn_z", "occupancy", "B_iso_or_equiv", "pdbx_PDB_model_num",
+    "Cartn_y", "Cartn_z", "occupancy", "B_iso_or_equiv", "pdbx_PDB_model_num", "auth_seq_id",
+    "auth_asym_id", "auth_atom_id",
   ]
   let atom_rows : Array[Array[String]] = Array(capacity=n)
   let mut serial : Int32 = 1
@@ -257,13 +298,16 @@ pub fn AtomArray::to_mmcif_full(self : AtomArray) -> String {
       self.chain_ids[mi].to_string(),
       entity_id,
       self.res_ids[mi].to_string(),
-      ".".to_string(), // ins_code
+      mmcif_ins_code(self, mi),
       mmcif_format_double(self.coords[mi].x),
       mmcif_format_double(self.coords[mi].y),
       mmcif_format_double(self.coords[mi].z),
       mmcif_format_double(self.occupancies[mi]),
       mmcif_format_double(self.b_factors[mi]),
       "1".to_string(),
+      self.res_ids[mi].to_string(),
+      self.chain_ids[mi].to_string(),
+      self.names[mi],
     ])
     serial = serial + 1
     mi = mi + 1
