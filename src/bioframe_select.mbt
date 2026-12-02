@@ -19,6 +19,44 @@ pub fn bf_select(
 }
 
 ///|
+/// Select intervals overlapping a genomic window `[start, end)` on `chrom`.
+pub fn bf_select_range(
+  intervals : Array[BedInterval],
+  chrom : String,
+  start : Int32,
+  end : Int32,
+) -> Array[BedInterval] {
+  let result : Array[BedInterval] = Array(capacity=0)
+  for iv in intervals {
+    if iv.chrom == chrom && iv.start < end && start < iv.end {
+      result.push(iv)
+    }
+  }
+  result
+}
+
+///|
+/// Select intervals overlapping a samtools-style region string.
+///
+/// Coordinates are 1-based on input (`chr1:100-200` → BED `[99, 200)`).
+/// A bare chromosome name selects every interval on that chromosome.
+pub fn bf_select_region(
+  intervals : Array[BedInterval],
+  region : String,
+) -> Array[BedInterval] {
+  let (chrom, start_opt, end_opt) = bf_parse_region_string(region)
+  let start = match start_opt {
+    Some(s) => s
+    None => 0
+  }
+  let end = match end_opt {
+    Some(e) => e
+    None => 2147483647
+  }
+  bf_select_range(intervals, chrom, start, end)
+}
+
+///|
 /// Drop intervals on specific chromosomes.
 pub fn bf_drop(
   intervals : Array[BedInterval],
@@ -89,6 +127,7 @@ pub fn bf_expand(
   intervals : Array[BedInterval],
   pad : Int32,
   chromsizes~ : Array[(String, Int32)] = [],
+  side~ : String = "both",
 ) -> Array[BedInterval] {
   let bound_map : Map[String, Int32] = Map([])
   for cs in chromsizes {
@@ -96,10 +135,27 @@ pub fn bf_expand(
   }
   let result : Array[BedInterval] = Array(capacity=0)
   for iv in intervals {
-    let new_start = if iv.start - pad < 0 { 0 } else { iv.start - pad }
-    let new_end = match bound_map.get(iv.chrom) {
-      Some(length) => if iv.end + pad > length { length } else { iv.end + pad }
-      None => iv.end + pad
+    let expand_left = side != "right"
+    let expand_right = side != "left"
+    let new_start = if !expand_left {
+      iv.start
+    } else if iv.start - pad < 0 {
+      0
+    } else {
+      iv.start - pad
+    }
+    let new_end = if !expand_right {
+      iv.end
+    } else {
+      match bound_map.get(iv.chrom) {
+        Some(length) =>
+          if iv.end + pad > length {
+            length
+          } else {
+            iv.end + pad
+          }
+        None => iv.end + pad
+      }
     }
     result.push(BedInterval::{
       chrom: iv.chrom,

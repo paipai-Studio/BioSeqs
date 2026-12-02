@@ -134,3 +134,49 @@ pub fn bf_count_overlaps(
   }
   result
 }
+
+///|
+/// Overlapping B indices for each A interval (`return_index` style).
+pub fn bf_overlap_indices(
+  a : Array[BedInterval],
+  b : Array[BedInterval],
+  mode~ : String = "any",
+) -> Array[Array[Int32]] {
+  let result : Array[Array[Int32]] = Array(capacity=a.length())
+  let index = bf_interval_index(b)
+  for ai in a {
+    let hits : Array[Int32] = Array(capacity=0)
+    if bf_interval_is_valid(ai) {
+      let candidates = index.query_closed(ai.chrom, ai.start, ai.end)
+      for j in candidates {
+        if bf_overlap_mode_match(ai, b[j], mode) {
+          hits.push(j)
+        }
+      }
+    }
+    result.push(hits)
+  }
+  result
+}
+
+///|
+/// Weighted overlap counts: sum of B weights per A interval.
+/// Falls back to plain counts when `weights` does not match `b.length()`.
+pub fn bf_count_overlaps_weighted(
+  a : Array[BedInterval],
+  b : Array[BedInterval],
+  weights~ : Array[Double] = [],
+  mode~ : String = "any",
+) -> Array[Double] {
+  let indices = bf_overlap_indices(a, b, mode~)
+  let out : Array[Double] = Array(capacity=indices.length())
+  let use_weights = weights.length() == b.length()
+  for i = 0; i < indices.length(); i = i + 1 {
+    let mut sum = 0.0
+    for j in indices[i] {
+      sum = sum + (if use_weights { weights[j] } else { 1.0 })
+    }
+    out.push(sum)
+  }
+  out
+}

@@ -18,10 +18,16 @@ pub struct BfMergeResult {
 pub fn bf_merge(
   intervals : Array[BedInterval],
   gap~ : Int32 = 0,
+  min_dist~ : Int32 = -1,
+  how~ : String = "inner",
 ) -> Array[BfMergeResult] {
   if intervals.length() == 0 {
     return Array(capacity=0)
   }
+  // `min_dist` overrides `gap` when non-negative. `how` is reserved for
+  // source-aware merge output; both values currently produce the same rows.
+  let effective_gap = if min_dist >= 0 { min_dist } else { gap }
+  let _ = how
   // Sort by (chrom, start, end)
   let sorted = bf_merge_sort(intervals)
   let results : Array[BfMergeResult] = Array(capacity=0)
@@ -32,7 +38,7 @@ pub fn bf_merge(
   let mut n_merged = 1
   for i = 1; i < sorted.length(); i = i + 1 {
     let iv = sorted[i]
-    if iv.chrom == cur_chrom && iv.start <= cur_end + gap {
+    if iv.chrom == cur_chrom && iv.start <= cur_end + effective_gap {
       // Overlapping or within gap — extend
       if iv.end > cur_end {
         cur_end = iv.end

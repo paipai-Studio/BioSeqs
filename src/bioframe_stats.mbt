@@ -243,6 +243,54 @@ pub fn bf_coverage_per_interval_fraction(
 }
 
 ///|
+/// Weighted coverage of each A interval by B intervals.
+///
+/// Each B interval contributes `overlap_length * weight`. B intervals are
+/// not merged, so overlapping B rows are counted independently. When
+/// `weights` does not match `b.length()`, every B uses weight 1.0.
+pub fn bf_coverage_weighted(
+  a : Array[BedInterval],
+  b : Array[BedInterval],
+  weights~ : Array[Double] = [],
+) -> Array[Double] {
+  let index = bf_interval_index(b)
+  let out : Array[Double] = Array(capacity=a.length())
+  for ai in a {
+    if !bf_interval_is_valid(ai) {
+      out.push(0.0)
+      continue
+    }
+    let mut covered = 0.0
+    let candidates = index.query(ai.chrom, ai.start, ai.end)
+    for j in candidates {
+      let bi = b[j]
+      let s = if bi.start > ai.start { bi.start } else { ai.start }
+      let e = if bi.end < ai.end { bi.end } else { ai.end }
+      if e > s {
+        let w = if weights.length() == b.length() { weights[j] } else { 1.0 }
+        covered = covered + (e - s).to_double() * w
+      }
+    }
+    out.push(covered)
+  }
+  out
+}
+
+///|
+/// Coverage plus the original A interval, for `return_input` style output.
+pub fn bf_coverage_with_input(
+  a : Array[BedInterval],
+  b : Array[BedInterval],
+) -> Array[(BedInterval, Int32)] {
+  let cov = bf_coverage_per_interval(a, b)
+  let out : Array[(BedInterval, Int32)] = Array(capacity=a.length())
+  for i = 0; i < a.length(); i = i + 1 {
+    out.push((a[i], cov[i]))
+  }
+  out
+}
+
+///|
 /// Merge helper for coverage — simplified, no min_dist, same-chrom only.
 fn bf_coverage_merge(intervals : Array[BedInterval]) -> Array[BedInterval] {
   if intervals.length() == 0 {
