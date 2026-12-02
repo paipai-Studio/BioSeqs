@@ -7,11 +7,12 @@
 //   "coords" (n, 3) float32, "atom_name", "res_name", "chain_id", "res_id",
 //   "element", "b_factor", "occupancy", "altloc" and an optional "box".
 //
+// Supported: ZIP64 archives up to 2 GB, Fortran-ordered NPY (reordered to C),
+// full 64-bit i8/u8 values, and hetero / ins_code / atom_id annotations.
 // Documented limitations:
-//   - ZIP64, encrypted and multi-disk archives are not supported.
+//   - Encrypted and multi-disk archives are not supported.
 //   - Written archives always use STORED entries (no compression).
-//   - Fortran-ordered NPY arrays are read as if they were C-ordered.
-//   - "hetero", "ins_code" and "atom_id" annotations are not round-tripped.
+//   - Integer values above 2^53 lose precision when read as doubles.
 // ============================================================================
 
 ///|
@@ -268,6 +269,75 @@ fn npz_parse_int(s : String) -> Int32 {
 }
 
 ///|
+fn npy_element_count(shape : Array[Int32]) -> Int32 {
+  let mut count = 1
+  for dim in shape {
+    count = count * dim
+  }
+  count
+}
+
+///|
+fn npy_itemsize(descr : String) -> Int32 {
+  if descr.contains("f8") || descr.contains("i8") || descr.contains("u8") {
+    8
+  } else if descr.contains("f4") || descr.contains("i4") || descr.contains("u4") {
+    4
+  } else if descr.contains("i2") || descr.contains("u2") {
+    2
+  } else if descr.contains("i1") || descr.contains("u1") || descr.contains("b1") {
+    1
+  } else if descr.contains("U") {
+    npz_parse_int(descr[npz_index_of(descr, "U") + 1:].to_owned()) * 4
+  } else if descr.contains("S") {
+    npz_parse_int(descr[npz_index_of(descr, "S") + 1:].to_owned())
+  } else {
+    0
+  }
+}
+
+///|
+/// Reorder a Fortran-ordered payload into C order (last dimension fastest).
+fn npy_fortran_to_c(
+  payload : String,
+  shape : Array[Int32],
+  itemsize : Int32,
+) -> String {
+  let count = npy_element_count(shape)
+  if count <= 1 || shape.length() <= 1 || itemsize <= 0 {
+    return payload
+  }
+  let strides : Array[Int32] = Array(capacity=shape.length())
+  let mut stride = 1
+  for j = 0; j < shape.length(); j = j + 1 {
+    strides.push(stride)
+    stride = stride * shape[j]
+  }
+  let indices : Array[Int32] = Array::make(shape.length(), 0)
+  let out = StringBuilder()
+  for _c = 0; _c < count; _c = _c + 1 {
+    let mut offset = 0
+    for j = 0; j < shape.length(); j = j + 1 {
+      offset = offset + indices[j] * strides[j]
+    }
+    let base = offset * itemsize
+    for b = 0; b < itemsize; b = b + 1 {
+      out.write_char(payload.unsafe_get(base + b).unsafe_to_char())
+    }
+    let mut j = shape.length() - 1
+    while j >= 0 {
+      indices[j] = indices[j] + 1
+      if indices[j] < shape[j] {
+        break
+      }
+      indices[j] = 0
+      j = j - 1
+    }
+  }
+  out.to_string()
+}
+
+///|
 /// Parse a `.npy` byte buffer into an `NpyArray`.
 pub fn npy_parse(content : String) -> NpyArray raise NpzError {
   let n = content.length()
@@ -296,13 +366,16 @@ pub fn npy_parse(content : String) -> NpyArray raise NpzError {
     raise NpzError("NPY header has no 'descr' field")
   }
   let fortran = npz_index_of(header, "'fortran_order': True") >= 0
-  let payload = content[header_start + header_len:n].to_owned()
-  NpyArray::{
-    descr,
-    shape: npy_parse_shape(header),
-    fortran_order: fortran,
-    data: payload,
+  let shape = npy_parse_shape(header)
+  let mut payload = content[header_start + header_len:n].to_owned()
+  if fortran && shape.length() > 1 {
+    let itemsize = npy_itemsize(descr)
+    let count = npy_element_count(shape)
+    if itemsize > 0 && payload.length() >= count * itemsize {
+      payload = npy_fortran_to_c(payload, shape, itemsize)
+    }
   }
+  NpyArray::{ descr, shape, fortran_order: fortran, data: payload, }
 }
 
 ///|
@@ -454,7 +527,10 @@ pub fn NpyArray::to_doubles(self : NpyArray) -> Array[Double] raise NpzError {
       raise NpzError("NPY 8-byte integer payload is too short")
     }
     for i = 0; i < count; i = i + 1 {
-      out.push(npz_u32(payload, i * 8).to_double())
+      let low = npz_u32(payload, i * 8)
+      let high = npz_u32(payload, i * 8 + 4)
+      let value = (high.to_int64() << 32) | (low.to_int64() & 4294967295L)
+      out.push(value.to_double())
     }
   } else if descr.contains("i4") || descr.contains("u4") {
     if payload.length() < count * 4 {
@@ -817,6 +893,50 @@ fn npz_double_annotation(
 }
 
 ///|
+fn npz_annotation_ints(
+  array : AtomArray,
+  name : String,
+  n : Int32,
+) -> Array[Int32]? {
+  match array.annotations.get(name) {
+    Some(values) => {
+      let out : Array[Int32] = Array::make(n, 0)
+      for i = 0; i < n && i < values.length(); i = i + 1 {
+        match values[i] {
+          AnnotationBool(v) => out[i] = if v { 1 } else { 0 }
+          AnnotationInt(v) => out[i] = v
+          _ => ()
+        }
+      }
+      Some(out)
+    }
+    None => None
+  }
+}
+
+///|
+fn npz_annotation_chars(
+  array : AtomArray,
+  name : String,
+  n : Int32,
+) -> Array[String]? {
+  match array.annotations.get(name) {
+    Some(values) => {
+      let out : Array[String] = Array::make(n, " ")
+      for i = 0; i < n && i < values.length(); i = i + 1 {
+        match values[i] {
+          AnnotationChar(c) => out[i] = c.to_string()
+          AnnotationString(s) => out[i] = s
+          _ => ()
+        }
+      }
+      Some(out)
+    }
+    None => None
+  }
+}
+
+///|
 fn npz_first_char(s : String) -> Char {
   if s.length() == 0 {
     ' '
@@ -874,6 +994,42 @@ pub fn npz_load_atom_array(content : String) -> AtomArray raise NpzError {
     )
   }
   let array = AtomArray::from_atoms(atoms)
+  match archive.get("hetero") {
+    Some(arr) => {
+      let raw = arr.to_ints()
+      let values : Array[AtomAnnotationValue] = Array(capacity=n)
+      for i = 0; i < n; i = i + 1 {
+        let flag = i < raw.length() && raw[i] != 0
+        values.push(AnnotationBool(flag))
+      }
+      array.annotations["hetero"] = values
+    }
+    None => ()
+  }
+  match archive.get("atom_id") {
+    Some(arr) => {
+      let raw = arr.to_ints()
+      let values : Array[AtomAnnotationValue] = Array(capacity=n)
+      for i = 0; i < n; i = i + 1 {
+        let value = if i < raw.length() { raw[i] } else { i + 1 }
+        values.push(AnnotationInt(value))
+      }
+      array.annotations["atom_id"] = values
+    }
+    None => ()
+  }
+  match archive.get("ins_code") {
+    Some(arr) => {
+      let raw = arr.to_strings()
+      let values : Array[AtomAnnotationValue] = Array(capacity=n)
+      for i = 0; i < n; i = i + 1 {
+        let code = if i < raw.length() { npz_first_char(raw[i]) } else { ' ' }
+        values.push(AnnotationChar(code))
+      }
+      array.annotations["ins_code"] = values
+    }
+    None => ()
+  }
   match archive.get("box") {
     Some(box_arr) => {
       let vectors = box_arr.to_doubles()
@@ -921,6 +1077,18 @@ pub fn npz_save_atom_array(array : AtomArray) -> String {
     ("occupancy", npy_build_float32([n], array.occupancies)),
     ("altloc", npy_build_unicode([n], altitude)),
   ]
+  match npz_annotation_ints(array, "hetero", n) {
+    Some(values) => entries.push(("hetero", npy_build_int32([n], values)))
+    None => ()
+  }
+  match npz_annotation_ints(array, "atom_id", n) {
+    Some(values) => entries.push(("atom_id", npy_build_int32([n], values)))
+    None => ()
+  }
+  match npz_annotation_chars(array, "ins_code", n) {
+    Some(values) => entries.push(("ins_code", npy_build_unicode([n], values)))
+    None => ()
+  }
   let result = entries
   match array.box {
     Some(box) => {
