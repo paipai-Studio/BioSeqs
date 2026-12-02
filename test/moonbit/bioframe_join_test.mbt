@@ -149,3 +149,19 @@ test "bf_overlap_join_rows: unmatched left row gets empty B fields" {
   assert_eq(rows[0][3], "")
   assert_eq(rows[0][5], "")
 }
+
+///|
+test "bf_overlap_join_rows: short input rows are padded" {
+  let a_header = ["chrom", "start", "end", "name"]
+  let a_rows = [["chr1", "0", "10"]]
+  let b_header = ["chrom", "start", "end"]
+  let b_rows = [["chr1", "5", "15"]]
+  let (header, rows) = @src.bf_overlap_join_rows(
+    a_header, a_rows, b_header, b_rows,
+  )
+  assert_eq(header.length(), 7)
+  assert_eq(rows.length(), 1)
+  assert_eq(rows[0].length(), 7)
+  assert_eq(rows[0][3], "")
+  assert_eq(rows[0][4], "chr1")
+}

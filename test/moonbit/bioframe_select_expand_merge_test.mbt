@@ -68,4 +68,10 @@ test "bf_merge: min_dist overrides gap and supports how" {
   assert_eq(overridden.length(), 3)
   let outer = @src.bf_merge(intervals, min_dist=2, how="outer")
   assert_eq(outer.length(), 2)
+  assert_eq(outer[0].sources.length(), 2)
+  assert_eq(outer[0].sources[0], 0)
+  assert_eq(outer[0].sources[1], 1)
+  assert_eq(outer[1].sources[0], 2)
+  let inner_sources = @src.bf_merge(intervals, min_dist=2)
+  assert_eq(inner_sources[0].sources.length(), 0)
 }

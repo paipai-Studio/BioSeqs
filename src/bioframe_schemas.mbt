@@ -317,15 +317,20 @@ pub fn bf_read_table(
             }
             rows.push(BfTableRow::{ fields: cols, })
           }
-          None => {
-            let looks_like_header = !bf_all_numeric(cols)
-            if looks_like_header {
+          None =>
+            if bf_looks_like_table_header(cols) {
               header = cols
             } else {
-              header = bf_default_header(cols.length())
+              header = match bf_schema_for_width(cols.length()) {
+                Some(name) =>
+                  match bf_schema_cols(name) {
+                    Some(h) => h
+                    None => bf_default_header(cols.length())
+                  }
+                None => bf_default_header(cols.length())
+              }
               rows.push(BfTableRow::{ fields: cols, })
             }
-          }
         }
         is_first_line = false
       } else {
@@ -450,39 +455,59 @@ fn bf_sch_split_tab(line : String) -> Array[String] {
 }
 
 ///|
-/// Heuristic: true when every element looks like a number
-/// (digits, optional dot/scientific, optional +/-).
-fn bf_all_numeric(cols : Array[String]) -> Bool {
+/// Header detection: the first column is a known column name. This avoids
+/// misclassifying BED data (`chr1 0 10`) as a header row.
+fn bf_looks_like_table_header(cols : Array[String]) -> Bool {
   if cols.length() == 0 {
     return false
   }
-  for c in cols {
-    if c.length() == 0 {
-      return false
-    }
-    let mut i : Int32 = 0
-    let first = c.unsafe_get(0).to_int()
-    if first == '-'.to_int() || first == '+'.to_int() {
-      i = 1
-    }
-    let mut saw_digit = false
-    let mut saw_dot = false
-    while i < c.length() {
-      let ch = c.unsafe_get(i).to_int()
-      if ch >= '0'.to_int() && ch <= '9'.to_int() {
-        saw_digit = true
-      } else if ch == '.'.to_int() && !saw_dot {
-        saw_dot = true
-      } else {
-        return false
-      }
-      i = i + 1
-    }
-    if !saw_digit {
-      return false
+  let names = [
+    "chrom", "chr", "seqnames", "start", "end", "chromstart", "chromend", "name",
+    "score", "strand", "seqid", "source", "type", "phase", "attributes", "bin", "read_id",
+    "chrom1", "chrom2", "pos1", "pos2",
+  ]
+  let first = cols[0].to_lower()
+  for n in names {
+    if n == first {
+      return true
     }
   }
-  true
+  false
+}
+
+///|
+/// Pick a schema by column count for headerless data. Uses the canonical BED
+/// widths (3–6, 8, 9, 12) plus common peak/gapped/refseq/repeat/methyl tables.
+fn bf_schema_for_width(n : Int32) -> String? {
+  if n == 3 {
+    Some("bed3")
+  } else if n == 4 {
+    Some("bed4")
+  } else if n == 5 {
+    Some("bed5")
+  } else if n == 6 {
+    Some("bed6")
+  } else if n == 7 {
+    Some("pairs_px")
+  } else if n == 8 {
+    Some("bed7")
+  } else if n == 9 {
+    Some("bed8")
+  } else if n == 10 {
+    Some("narrowpeak")
+  } else if n == 11 {
+    Some("bedmethyl")
+  } else if n == 12 {
+    Some("bed12")
+  } else if n == 15 {
+    Some("gappedpeak")
+  } else if n == 16 {
+    Some("refseq")
+  } else if n == 17 {
+    Some("simplerepeat")
+  } else {
+    None
+  }
 }
 
 ///|

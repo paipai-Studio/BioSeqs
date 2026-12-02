@@ -189,3 +189,210 @@ fn bf_parse_centromeres_tsv(body : String) -> Array[(String, Int32, Int32)] {
   }
   out
 }
+
+///|
+/// Construct the UCSC gap track URL (`database/gap.txt.gz`).
+pub fn bf_ucsc_gaps_url(assembly : String) -> String {
+  BF_UCSC_GOLDENPATH_BASE + "/" + assembly + "/database/gap.txt.gz"
+}
+
+///|
+/// Fetch gap regions from UCSC.
+///
+/// The complete UCSC gap table is not bundled. When the remote fetch is
+/// unavailable and `fallback_to_centromeres=true`, the built-in centromere
+/// coordinates are returned as an approximate gap set (centromeres are a
+/// subset of assembly gaps). Set the flag to false for strict remote-only
+/// behaviour.
+/// Returns Array[(chrom, start, end)].
+pub fn bf_fetch_gaps_from_ucsc(
+  assembly : String,
+  fetch_url~ : FetchUrlFn? = None,
+  fallback_to_centromeres~ : Bool = true,
+) -> Array[(String, Int32, Int32)] {
+  let remote = match fetch_url {
+    Some(fetcher) =>
+      match fetcher(bf_ucsc_gaps_url(assembly)) {
+        Some(body) => bf_parse_gaps_tsv(body)
+        None => Array(capacity=0)
+      }
+    None => Array(capacity=0)
+  }
+  if remote.length() > 0 {
+    return remote
+  }
+  if fallback_to_centromeres {
+    bf_assembly_centromeres(assembly)
+  } else {
+    Array(capacity=0)
+  }
+}
+
+///|
+/// Parse UCSC gap table rows (bin, chrom, start, end, ...).
+fn bf_parse_gaps_tsv(body : String) -> Array[(String, Int32, Int32)] {
+  let out : Array[(String, Int32, Int32)] = Array(capacity=0)
+  for line in bf_split_lines(body) {
+    if line.length() == 0 {
+      continue
+    }
+    let cols = bf_split_tab(line)
+    if cols.length() >= 4 && cols[0] != "bin" && cols[0] != "#bin" {
+      out.push((cols[1], parse_int(cols[2]), parse_int(cols[3])))
+    }
+  }
+  out
+}
+
+///|
+/// NCBI Datasets sequence_reports URL. The response is JSON; use
+/// bf_fetch_chromsizes_with_parser with an NCBI-specific parser.
+pub fn bf_ncbi_chromsizes_url(accession : String) -> String {
+  "https://api.ncbi.nlm.nih.gov/datasets/v2/genome/accession/" +
+  accession +
+  "/sequence_reports"
+}
+
+///|
+/// Ensembl REST assembly-info URL. The response is JSON; use
+/// bf_fetch_chromsizes_with_parser with an Ensembl-specific parser.
+pub fn bf_ensembl_chromsizes_url(species : String) -> String {
+  "https://rest.ensembl.org/info/assembly/" +
+  species +
+  "?content-type=application/json"
+}
+
+///|
+/// Fetch two-column chrom.sizes TSV from an arbitrary provider URL.
+pub fn bf_fetch_chromsizes_from_url(
+  url : String,
+  fetch_url~ : FetchUrlFn? = None,
+) -> Array[(String, Int32)] {
+  match fetch_url {
+    Some(fetcher) =>
+      match fetcher(url) {
+        Some(body) => bf_parse_chromsizes_tsv(body)
+        None => Array(capacity=0)
+      }
+    None => Array(capacity=0)
+  }
+}
+
+///|
+/// Fetch chromsizes with a provider-specific response parser (e.g. NCBI or
+/// Ensembl JSON). The parser receives the raw response body.
+pub fn bf_fetch_chromsizes_with_parser(
+  url : String,
+  fetcher : FetchUrlFn,
+  parser : (String) -> Array[(String, Int32)],
+) -> Array[(String, Int32)] {
+  match fetcher(url) {
+    Some(body) => parser(body)
+    None => Array(capacity=0)
+  }
+}
+
+///|
+/// Parse NCBI Datasets `sequence_reports` JSON into (accession, length).
+pub fn bf_ncbi_sequence_reports_chromsizes(
+  json : String,
+) -> Array[(String, Int32)] {
+  let out : Array[(String, Int32)] = Array(capacity=0)
+  match parse_json(json) {
+    Some(JsonValue::JsonObj(obj)) =>
+      match obj.get("reports") {
+        Some(JsonValue::JsonArr(reports)) =>
+          for r in reports {
+            match r {
+              JsonValue::JsonObj(ro) => {
+                let name = match ro.get("accession") {
+                  Some(JsonValue::JsonStr(s)) => s
+                  _ => ""
+                }
+                let length = match ro.get("seq_length") {
+                  Some(JsonValue::JsonNum(n)) => n.to_int()
+                  _ => 0
+                }
+                if name.length() > 0 && length > 0 {
+                  out.push((name, length))
+                }
+              }
+              _ => ()
+            }
+          }
+        _ => ()
+      }
+    _ => ()
+  }
+  out
+}
+
+///|
+/// Parse Ensembl `/info/assembly` JSON (`top_level_region`) into
+/// (seq_region_name, length), keeping chromosome-level entries.
+pub fn bf_ensembl_assembly_chromsizes(json : String) -> Array[(String, Int32)] {
+  let out : Array[(String, Int32)] = Array(capacity=0)
+  match parse_json(json) {
+    Some(JsonValue::JsonObj(obj)) =>
+      match obj.get("top_level_region") {
+        Some(JsonValue::JsonArr(regions)) =>
+          for r in regions {
+            match r {
+              JsonValue::JsonObj(ro) => {
+                let name = match ro.get("name") {
+                  Some(JsonValue::JsonStr(s)) => s
+                  _ => ""
+                }
+                let length = match ro.get("length") {
+                  Some(JsonValue::JsonNum(n)) => n.to_int()
+                  _ => 0
+                }
+                let coord = match ro.get("coord_system") {
+                  Some(JsonValue::JsonStr(s)) => s
+                  _ => "chromosome"
+                }
+                if name.length() > 0 && length > 0 && coord == "chromosome" {
+                  out.push((name, length))
+                }
+              }
+              _ => ()
+            }
+          }
+        _ => ()
+      }
+    _ => ()
+  }
+  out
+}
+
+///|
+/// Fetch chromsizes from NCBI Datasets by accession.
+pub fn bf_fetch_chromsizes_from_ncbi(
+  accession : String,
+  fetch_url~ : FetchUrlFn? = None,
+) -> Array[(String, Int32)] {
+  match fetch_url {
+    Some(fetcher) =>
+      match fetcher(bf_ncbi_chromsizes_url(accession)) {
+        Some(body) => bf_ncbi_sequence_reports_chromsizes(body)
+        None => Array(capacity=0)
+      }
+    None => Array(capacity=0)
+  }
+}
+
+///|
+/// Fetch chromsizes from Ensembl REST by species (e.g. "homo_sapiens").
+pub fn bf_fetch_chromsizes_from_ensembl(
+  species : String,
+  fetch_url~ : FetchUrlFn? = None,
+) -> Array[(String, Int32)] {
+  match fetch_url {
+    Some(fetcher) =>
+      match fetcher(bf_ensembl_chromsizes_url(species)) {
+        Some(body) => bf_ensembl_assembly_chromsizes(body)
+        None => Array(capacity=0)
+      }
+    None => Array(capacity=0)
+  }
+}

@@ -245,33 +245,53 @@ pub fn bf_coverage_per_interval_fraction(
 ///|
 /// Weighted coverage of each A interval by B intervals.
 ///
-/// Each B interval contributes `overlap_length * weight`. B intervals are
-/// not merged, so overlapping B rows are counted independently. When
-/// `weights` does not match `b.length()`, every B uses weight 1.0.
+/// B intervals with the same weight are merged first, so overlapping B rows
+/// do not double count. Different weights remain independent because there is
+/// no meaningful merged weight. When `weights` does not match `b.length()`,
+/// every B uses weight 1.0 (equivalent to merged unweighted coverage).
 pub fn bf_coverage_weighted(
   a : Array[BedInterval],
   b : Array[BedInterval],
   weights~ : Array[Double] = [],
 ) -> Array[Double] {
-  let index = bf_interval_index(b)
-  let out : Array[Double] = Array(capacity=a.length())
-  for ai in a {
-    if !bf_interval_is_valid(ai) {
-      out.push(0.0)
-      continue
-    }
-    let mut covered = 0.0
-    let candidates = index.query(ai.chrom, ai.start, ai.end)
-    for j in candidates {
-      let bi = b[j]
-      let s = if bi.start > ai.start { bi.start } else { ai.start }
-      let e = if bi.end < ai.end { bi.end } else { ai.end }
-      if e > s {
-        let w = if weights.length() == b.length() { weights[j] } else { 1.0 }
-        covered = covered + (e - s).to_double() * w
+  let out : Array[Double] = Array::make(a.length(), 0.0)
+  let use_weights = weights.length() == b.length()
+  let weight_values : Array[Double] = Array(capacity=0)
+  let groups : Array[Array[BedInterval]] = Array(capacity=0)
+  for j = 0; j < b.length(); j = j + 1 {
+    let w = if use_weights { weights[j] } else { 1.0 }
+    let mut gi = -1
+    for k = 0; k < weight_values.length(); k = k + 1 {
+      if weight_values[k] == w {
+        gi = k
+        break
       }
     }
-    out.push(covered)
+    if gi < 0 {
+      gi = weight_values.length()
+      weight_values.push(w)
+      groups.push(Array(capacity=0))
+    }
+    groups[gi].push(b[j])
+  }
+  for gi = 0; gi < groups.length(); gi = gi + 1 {
+    let merged = bf_coverage_merge(groups[gi])
+    let index = bf_interval_index(merged)
+    for i = 0; i < a.length(); i = i + 1 {
+      let ai = a[i]
+      if !bf_interval_is_valid(ai) {
+        continue
+      }
+      let candidates = index.query(ai.chrom, ai.start, ai.end)
+      for j in candidates {
+        let bi = merged[j]
+        let s = if bi.start > ai.start { bi.start } else { ai.start }
+        let e = if bi.end < ai.end { bi.end } else { ai.end }
+        if e > s {
+          out[i] = out[i] + (e - s).to_double() * weight_values[gi]
+        }
+      }
+    }
   }
   out
 }

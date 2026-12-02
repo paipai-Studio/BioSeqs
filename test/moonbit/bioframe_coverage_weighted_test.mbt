@@ -29,10 +29,12 @@ test "bf_coverage_weighted: overlap length times weight" {
   let weighted = @src.bf_coverage_weighted(a, b, weights=[2.0, 3.0])
   assert_eq(weighted.length(), 1)
   assert_true((weighted[0] - 15.0).abs() < 0.000001)
+  let same_weight = @src.bf_coverage_weighted(a, b, weights=[2.0, 2.0])
+  assert_true((same_weight[0] - 10.0).abs() < 0.000001)
   let plain = @src.bf_coverage_weighted(a, b)
-  assert_true((plain[0] - 6.0).abs() < 0.000001)
+  assert_true((plain[0] - 5.0).abs() < 0.000001)
   let mismatch = @src.bf_coverage_weighted(a, b, weights=[2.0])
-  assert_true((mismatch[0] - 6.0).abs() < 0.000001)
+  assert_true((mismatch[0] - 5.0).abs() < 0.000001)
 }
 
 ///|

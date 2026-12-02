@@ -9,12 +9,16 @@ pub struct BfMergeResult {
   end : Int32
   cluster_id : Int32
   n_merged : Int32 // how many source intervals were merged into this one
+  sources : Array[Int32] // input indices; populated when how="outer"
 }
 
 ///|
 /// Merge overlapping or book-ended intervals.
 /// Returns merged intervals with cluster IDs.
 /// If gap > 0, intervals within `gap` bp are also merged (like bedtools merge -d).
+/// `min_dist` overrides `gap` when non-negative.
+/// `how="outer"` populates `sources` with the input indices of each cluster;
+/// `how="inner"` leaves `sources` empty for a lighter result.
 pub fn bf_merge(
   intervals : Array[BedInterval],
   gap~ : Int32 = 0,
@@ -24,49 +28,84 @@ pub fn bf_merge(
   if intervals.length() == 0 {
     return Array(capacity=0)
   }
-  // `min_dist` overrides `gap` when non-negative. `how` is reserved for
-  // source-aware merge output; both values currently produce the same rows.
   let effective_gap = if min_dist >= 0 { min_dist } else { gap }
-  let _ = how
-  // Sort by (chrom, start, end)
-  let sorted = bf_merge_sort(intervals)
+  let keep_sources = how == "outer"
+  let indexed : Array[(BedInterval, Int32)] = Array(capacity=intervals.length())
+  for i = 0; i < intervals.length(); i = i + 1 {
+    indexed.push((intervals[i], i))
+  }
+  indexed.sort_by(fn(x, y) {
+    let a = x.0
+    let b = y.0
+    if a.chrom < b.chrom {
+      -1
+    } else if a.chrom > b.chrom {
+      1
+    } else if a.start < b.start {
+      -1
+    } else if a.start > b.start {
+      1
+    } else if a.end < b.end {
+      -1
+    } else if a.end > b.end {
+      1
+    } else if x.1 < y.1 {
+      -1
+    } else if x.1 > y.1 {
+      1
+    } else {
+      0
+    }
+  })
   let results : Array[BfMergeResult] = Array(capacity=0)
-  let mut cur_chrom = sorted[0].chrom
-  let mut cur_start = sorted[0].start
-  let mut cur_end = sorted[0].end
+  let mut cur_chrom = indexed[0].0.chrom
+  let mut cur_start = indexed[0].0.start
+  let mut cur_end = indexed[0].0.end
   let mut cluster_id = 0
   let mut n_merged = 1
-  for i = 1; i < sorted.length(); i = i + 1 {
-    let iv = sorted[i]
+  let mut sources : Array[Int32] = [indexed[0].1]
+  for i = 1; i < indexed.length(); i = i + 1 {
+    let iv = indexed[i].0
     if iv.chrom == cur_chrom && iv.start <= cur_end + effective_gap {
-      // Overlapping or within gap — extend
       if iv.end > cur_end {
         cur_end = iv.end
       }
       n_merged = n_merged + 1
+      sources.push(indexed[i].1)
     } else {
-      // Flush current
+      sources.sort()
       results.push(BfMergeResult::{
         chrom: cur_chrom,
         start: cur_start,
         end: cur_end,
         cluster_id,
         n_merged,
+        sources: if keep_sources {
+          sources.copy()
+        } else {
+          []
+        },
       })
       cluster_id = cluster_id + 1
       cur_chrom = iv.chrom
       cur_start = iv.start
       cur_end = iv.end
       n_merged = 1
+      sources = [indexed[i].1]
     }
   }
-  // Flush last
+  sources.sort()
   results.push(BfMergeResult::{
     chrom: cur_chrom,
     start: cur_start,
     end: cur_end,
     cluster_id,
     n_merged,
+    sources: if keep_sources {
+      sources.copy()
+    } else {
+      []
+    },
   })
   results
 }
@@ -81,31 +120,4 @@ pub fn bf_close(
   gap~ : Int32 = 0,
 ) -> Array[BfMergeResult] {
   bf_merge(intervals, gap~)
-}
-
-///|
-/// Internal sort by (chrom, start, end).
-fn bf_merge_sort(intervals : Array[BedInterval]) -> Array[BedInterval] {
-  let arr = Array(capacity=intervals.length())
-  for i = 0; i < intervals.length(); i = i + 1 {
-    arr.push(intervals[i])
-  }
-  arr.sort_by(fn(a, b) {
-    if a.chrom < b.chrom {
-      -1
-    } else if a.chrom > b.chrom {
-      1
-    } else if a.start < b.start {
-      -1
-    } else if a.start > b.start {
-      1
-    } else if a.end < b.end {
-      -1
-    } else if a.end > b.end {
-      1
-    } else {
-      0
-    }
-  })
-  arr
 }

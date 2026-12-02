@@ -340,8 +340,12 @@ pub fn bf_overlap_join_rows(
   for hit in hits {
     let row : Array[String] = Array(capacity=out_header.length())
     if hit.a_index >= 0 && hit.a_index < a_rows.length() {
-      for f in a_rows[hit.a_index] {
+      let fields = a_rows[hit.a_index]
+      for f in fields {
         row.push(f)
+      }
+      for k = fields.length(); k < a_header.length(); k = k + 1 {
+        row.push("")
       }
     } else {
       for f in empty_a {
@@ -349,8 +353,12 @@ pub fn bf_overlap_join_rows(
       }
     }
     if hit.b_index >= 0 && hit.b_index < b_rows.length() {
-      for f in b_rows[hit.b_index] {
+      let fields = b_rows[hit.b_index]
+      for f in fields {
         row.push(f)
+      }
+      for k = fields.length(); k < b_header.length(); k = k + 1 {
+        row.push("")
       }
     } else {
       for f in empty_b {

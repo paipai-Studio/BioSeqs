@@ -80,12 +80,14 @@ test "bf_read_table: with explicit header (auto-detected)" {
 }
 
 ///|
-test "bf_read_table: all-numeric first row → default header" {
+test "bf_read_table: all-numeric first row → schema header" {
   let text = "1\t2\t3\n10\t20\t30\n"
   let (header, rows) = @src.bf_read_table(text)
-  // first row looks numeric → default col0/col1/col2
+  // headerless 3-column data → bed3 header, both lines are rows
   assert_eq(header.length(), 3)
-  assert_true(header[0].has_prefix("col"))
+  assert_eq(header[0], "chrom")
+  assert_eq(header[1], "start")
+  assert_eq(header[2], "end")
   assert_eq(rows.length(), 2)
 }
 
