@@ -1221,6 +1221,9 @@ pub fn mmtf_to_pdb_structure(mmtf : MmtfStructure) -> Structure {
             Atom::new(
               name=mmtf_atom.name,
               coord=Vector3::new(mmtf_atom.x, mmtf_atom.y, mmtf_atom.z),
+              resname=mmtf_group.group_name,
+              chainid=chain_id,
+              resseq=mmtf_group.group_number,
               element=mmtf_atom.element,
               charge=mmtf_atom.charge,
             ),
@@ -1241,4 +1244,607 @@ pub fn mmtf_to_pdb_structure(mmtf : MmtfStructure) -> Structure {
     pdb_models.push(Model::new(id=mmtf_model.model_id, chains=pdb_chains))
   }
   Structure::new(id=mmtf.structure_id, models=pdb_models)
+}
+
+// ============================================================================
+// Binary MMTF (MessagePack) reader — P2-30
+//
+// Real `.mmtf` files are MessagePack maps. Large numeric arrays are stored as
+// three-element arrays `[codec, length, bin]` where the binary payload uses
+// big-endian integers, run-length pairs `(value, count)` and delta encoding:
+//   codec 1 - signed byte, raw
+//   codec 2 - int32, RLE + delta
+//   codec 3 - float32 coordinates, stored as int32 fixed point (x1000) with
+//             RLE + delta
+//   codec 4 - int64, RLE + delta (only the low 32 bits are kept)
+//   codec 5 - UTF-8 strings separated by NUL bytes (decoded as Latin-1)
+// Strings and mixed arrays may also appear as plain MessagePack arrays.
+// ============================================================================
+
+///|
+pub suberror MmtfError {
+  MmtfError(String)
+}
+
+///|
+priv enum MmtfEncoded {
+  MmtfEncodedEmpty
+  MmtfEncodedInts(Array[Int32])
+  MmtfEncodedFloats(Array[Double])
+  MmtfEncodedStrings(Array[String])
+}
+
+// ---------------------------------------------------------------------------
+// Array payload decoding
+// ---------------------------------------------------------------------------
+
+///|
+fn mmtf_be32(bytes : Array[Int32], pos : Int32) -> Int32 raise MmtfError {
+  if pos < 0 || pos + 4 > bytes.length() {
+    raise MmtfError("truncated MMTF integer payload")
+  }
+  (bytes[pos] << 24) |
+  (bytes[pos + 1] << 16) |
+  (bytes[pos + 2] << 8) |
+  bytes[pos + 3]
+}
+
+///|
+fn mmtf_rle_decode(
+  values : Array[Int32],
+  expected : Int32,
+) -> Array[Int32] raise MmtfError {
+  let out : Array[Int32] = Array(
+    capacity=if expected > 0 { expected } else { 0 },
+  )
+  let mut i = 0
+  while i < values.length() {
+    if i + 1 >= values.length() {
+      raise MmtfError("odd-length MMTF run-length array")
+    }
+    let value = values[i]
+    let count = values[i + 1]
+    if count < 0 || (expected > 0 && out.length() + count > expected) {
+      raise MmtfError("invalid MMTF run-length count")
+    }
+    for k = 0; k < count; k = k + 1 {
+      out.push(value)
+    }
+    i = i + 2
+  }
+  out
+}
+
+///|
+fn mmtf_delta_decode(values : Array[Int32]) -> Array[Int32] {
+  let out : Array[Int32] = Array(capacity=values.length())
+  let mut acc = 0
+  for value in values {
+    acc = acc + value
+    out.push(acc)
+  }
+  out
+}
+
+///|
+fn mmtf_decode_int_payload(
+  bytes : Array[Int32],
+  width : Int32,
+  expected : Int32,
+) -> Array[Int32] raise MmtfError {
+  if width != 4 && width != 8 {
+    raise MmtfError("unsupported MMTF integer width")
+  }
+  if bytes.length() % width != 0 {
+    raise MmtfError("MMTF integer payload has an invalid length")
+  }
+  let raw : Array[Int32] = Array(capacity=bytes.length() / width)
+  let mut pos = 0
+  while pos + width <= bytes.length() {
+    if width == 4 {
+      raw.push(mmtf_be32(bytes, pos))
+    } else {
+      raw.push(mmtf_be32(bytes, pos + 4))
+    }
+    pos = pos + width
+  }
+  let runs = mmtf_rle_decode(raw, expected)
+  mmtf_delta_decode(runs)
+}
+
+///|
+fn mmtf_decode_float_payload(
+  bytes : Array[Int32],
+  expected : Int32,
+) -> Array[Double] raise MmtfError {
+  let ints = mmtf_decode_int_payload(bytes, 4, expected)
+  let out : Array[Double] = Array(capacity=ints.length())
+  for value in ints {
+    out.push(value.to_double() / 1000.0)
+  }
+  out
+}
+
+///|
+fn mmtf_decode_byte_payload(bytes : Array[Int32]) -> Array[Int32] {
+  let out : Array[Int32] = Array(capacity=bytes.length())
+  for byte in bytes {
+    if byte >= 128 {
+      out.push(byte - 256)
+    } else {
+      out.push(byte)
+    }
+  }
+  out
+}
+
+///|
+fn mmtf_bytes_slice(
+  bytes : Array[Int32],
+  start : Int32,
+  stop : Int32,
+) -> String {
+  let part : Array[Int32] = Array::make(stop - start, 0)
+  for k = 0; k < stop - start; k = k + 1 {
+    part[k] = bytes[start + k]
+  }
+  biotite_structure_bytes_to_string(part)
+}
+
+///|
+fn mmtf_decode_string_payload(bytes : Array[Int32]) -> Array[String] {
+  let out : Array[String] = Array(capacity=4)
+  let mut start = 0
+  let mut i = 0
+  while i <= bytes.length() {
+    let at_end = i == bytes.length()
+    if at_end || bytes[i] == 0 {
+      if at_end {
+        if i > start {
+          out.push(mmtf_bytes_slice(bytes, start, i))
+        }
+      } else {
+        out.push(mmtf_bytes_slice(bytes, start, i))
+        start = i + 1
+      }
+    }
+    i = i + 1
+  }
+  out
+}
+
+///|
+fn mmtf_decode_codec(
+  codec : Int32,
+  length : Int32,
+  bytes : Array[Int32],
+) -> MmtfEncoded raise MmtfError {
+  match codec {
+    1 => MmtfEncodedInts(mmtf_decode_byte_payload(bytes))
+    2 => MmtfEncodedInts(mmtf_decode_int_payload(bytes, 4, length))
+    3 => MmtfEncodedFloats(mmtf_decode_float_payload(bytes, length))
+    4 => MmtfEncodedInts(mmtf_decode_int_payload(bytes, 8, length))
+    5 => MmtfEncodedStrings(mmtf_decode_string_payload(bytes))
+    _ => raise MmtfError("unsupported MMTF codec " + codec.to_string())
+  }
+}
+
+///|
+fn mmtf_plain_array(items : Array[BcifMessage]) -> MmtfEncoded raise MmtfError {
+  if items.length() == 0 {
+    return MmtfEncodedEmpty
+  }
+  match items[0] {
+    BcifTextValue(_) => {
+      let out : Array[String] = Array(capacity=items.length())
+      for item in items {
+        match item {
+          BcifTextValue(value) => out.push(value)
+          _ => raise MmtfError("mixed types in MMTF string array")
+        }
+      }
+      MmtfEncodedStrings(out)
+    }
+    BcifIntegerValue(_) => {
+      let out : Array[Int32] = Array(capacity=items.length())
+      for item in items {
+        match item {
+          BcifIntegerValue(value) => out.push(value)
+          _ => raise MmtfError("mixed types in MMTF integer array")
+        }
+      }
+      MmtfEncodedInts(out)
+    }
+    BcifFloatValue(_) => {
+      let out : Array[Double] = Array(capacity=items.length())
+      for item in items {
+        match item {
+          BcifIntegerValue(value) => out.push(value.to_double())
+          BcifFloatValue(value) => out.push(value)
+          _ => raise MmtfError("mixed types in MMTF float array")
+        }
+      }
+      MmtfEncodedFloats(out)
+    }
+    _ => raise MmtfError("unsupported MMTF array element type")
+  }
+}
+
+///|
+fn mmtf_decode_encoded(msg : BcifMessage) -> MmtfEncoded raise MmtfError {
+  match msg {
+    BcifArrayValue(items) =>
+      if items.length() == 3 {
+        match (items[0], items[1], items[2]) {
+          (
+            BcifIntegerValue(codec),
+            BcifIntegerValue(length),
+            BcifBinaryValue(bytes),
+          ) => mmtf_decode_codec(codec, length, bytes)
+          _ => mmtf_plain_array(items)
+        }
+      } else {
+        mmtf_plain_array(items)
+      }
+    _ => raise MmtfError("MMTF field is not an array")
+  }
+}
+
+///|
+fn mmtf_encoded_ints(msg : BcifMessage) -> Array[Int32] raise MmtfError {
+  match mmtf_decode_encoded(msg) {
+    MmtfEncodedInts(values) => values
+    MmtfEncodedEmpty => []
+    MmtfEncodedFloats(values) => {
+      let out : Array[Int32] = Array(capacity=values.length())
+      for value in values {
+        out.push(value.to_int())
+      }
+      out
+    }
+    MmtfEncodedStrings(_) => raise MmtfError("MMTF field must be numeric")
+  }
+}
+
+///|
+fn mmtf_encoded_doubles(msg : BcifMessage) -> Array[Double] raise MmtfError {
+  match mmtf_decode_encoded(msg) {
+    MmtfEncodedFloats(values) => values
+    MmtfEncodedEmpty => []
+    MmtfEncodedInts(values) => {
+      let out : Array[Double] = Array(capacity=values.length())
+      for value in values {
+        out.push(value.to_double())
+      }
+      out
+    }
+    MmtfEncodedStrings(_) => raise MmtfError("MMTF field must be numeric")
+  }
+}
+
+///|
+fn mmtf_encoded_strings(msg : BcifMessage) -> Array[String] raise MmtfError {
+  match mmtf_decode_encoded(msg) {
+    MmtfEncodedStrings(values) => values
+    MmtfEncodedEmpty => []
+    _ => raise MmtfError("MMTF field must be an array of strings")
+  }
+}
+
+// ---------------------------------------------------------------------------
+// MessagePack map helpers
+// ---------------------------------------------------------------------------
+
+///|
+fn mmtf_message_map(
+  msg : BcifMessage,
+  context : String,
+) -> Map[String, BcifMessage] raise MmtfError {
+  match msg {
+    BcifMapValue(map) => map
+    _ => raise MmtfError(context + " must be a MessagePack map")
+  }
+}
+
+///|
+fn mmtf_required_field(
+  map : Map[String, BcifMessage],
+  key : String,
+) -> BcifMessage raise MmtfError {
+  match map.get(key) {
+    Some(value) => value
+    None => raise MmtfError("MMTF is missing required field '" + key + "'")
+  }
+}
+
+///|
+fn mmtf_int_or(
+  map : Map[String, BcifMessage],
+  key : String,
+  fallback : Int32,
+) -> Int32 raise MmtfError {
+  match map.get(key) {
+    Some(BcifIntegerValue(value)) => value
+    Some(BcifFloatValue(value)) => value.to_int()
+    Some(_) => raise MmtfError("MMTF field '" + key + "' must be an integer")
+    None => fallback
+  }
+}
+
+///|
+fn mmtf_double_or(
+  map : Map[String, BcifMessage],
+  key : String,
+  fallback : Double,
+) -> Double raise MmtfError {
+  match map.get(key) {
+    Some(BcifIntegerValue(value)) => value.to_double()
+    Some(BcifFloatValue(value)) => value
+    Some(_) => raise MmtfError("MMTF field '" + key + "' must be numeric")
+    None => fallback
+  }
+}
+
+///|
+fn mmtf_string_or(
+  map : Map[String, BcifMessage],
+  key : String,
+  fallback : String,
+) -> String raise MmtfError {
+  match map.get(key) {
+    Some(BcifTextValue(value)) => value
+    Some(_) => raise MmtfError("MMTF field '" + key + "' must be a string")
+    None => fallback
+  }
+}
+
+///|
+fn mmtf_int_array_field(
+  map : Map[String, BcifMessage],
+  key : String,
+) -> Array[Int32] raise MmtfError {
+  match map.get(key) {
+    Some(value) => mmtf_encoded_ints(value)
+    None => []
+  }
+}
+
+///|
+fn mmtf_double_array_field(
+  map : Map[String, BcifMessage],
+  key : String,
+) -> Array[Double] raise MmtfError {
+  match map.get(key) {
+    Some(value) => mmtf_encoded_doubles(value)
+    None => []
+  }
+}
+
+///|
+fn mmtf_string_array_field(
+  map : Map[String, BcifMessage],
+  key : String,
+) -> Array[String] raise MmtfError {
+  match map.get(key) {
+    Some(value) => mmtf_encoded_strings(value)
+    None => []
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Structure builder
+// ---------------------------------------------------------------------------
+
+///|
+fn mmtf_build_group_type(msg : BcifMessage) -> MmtfGroupType raise MmtfError {
+  let map = mmtf_message_map(msg, "MMTF groupList entry")
+  MmtfGroupType::{
+    group_name: mmtf_string_or(map, "groupName", "UNK"),
+    chem_comp_type: mmtf_string_or(map, "chemCompType", ""),
+    single_letter_code: mmtf_string_or(map, "singleLetterCode", ""),
+    atom_name_list: mmtf_string_array_field(map, "atomNameList"),
+    element_list: mmtf_string_array_field(map, "elementList"),
+    bond_atom_list: mmtf_int_array_field(map, "bondAtomList"),
+    bond_order_list: mmtf_int_array_field(map, "bondOrderList"),
+    formal_charge_list: mmtf_int_array_field(map, "formalChargeList"),
+  }
+}
+
+///|
+fn mmtf_bond_type(order : Int32) -> BondType {
+  match order {
+    2 => BondType::Double
+    3 => BondType::Triple
+    4 => BondType::Aromatic
+    _ => BondType::Single
+  }
+}
+
+///|
+/// Parse a real binary MMTF (MessagePack) file into an `MmtfStructure`.
+pub fn mmtf_read_binary(data : String) -> MmtfStructure raise MmtfError {
+  if data.length() == 0 {
+    raise MmtfError("empty MMTF input")
+  }
+  let reader = BcifReader::{ data: string_to_bytes(data), position: 0, }
+  let message = bcif_parse_message(reader, 0) catch {
+    BinaryCifError(msg) =>
+      raise MmtfError("MMTF MessagePack decode failed: " + msg)
+  }
+  let root = mmtf_message_map(message, "MMTF root")
+
+  let structure = MmtfStructure::new()
+  structure.structure_id = mmtf_string_or(root, "structureId", "")
+  structure.header.title = mmtf_string_or(root, "title", "")
+  structure.header.deposition_date = mmtf_string_or(root, "depositionDate", "")
+  structure.header.release_date = mmtf_string_or(root, "releaseDate", "")
+  structure.header.resolution = mmtf_double_or(root, "resolution", 0.0)
+  structure.header.r_free = mmtf_double_or(root, "rFree", 0.0)
+  structure.header.r_work = mmtf_double_or(root, "rWork", 0.0)
+  structure.header.experimental_methods = mmtf_string_array_field(
+    root, "experimentalMethods",
+  )
+  structure.xtal_info.space_group = mmtf_string_or(root, "spaceGroup", "")
+  let unit_cell = mmtf_double_array_field(root, "unitCell")
+  if unit_cell.length() >= 6 {
+    structure.xtal_info.unit_cell = [
+      unit_cell[0],
+      unit_cell[1],
+      unit_cell[2],
+      unit_cell[3],
+      unit_cell[4],
+      unit_cell[5],
+    ]
+  }
+
+  let group_list_msg = mmtf_required_field(root, "groupList")
+  let group_list_items = match group_list_msg {
+    BcifArrayValue(items) => items
+    _ => raise MmtfError("MMTF 'groupList' must be an array")
+  }
+  for item in group_list_items {
+    structure.group_list.push(mmtf_build_group_type(item))
+  }
+
+  let chains_per_model = mmtf_int_array_field(root, "chainsPerModel")
+  let groups_per_chain = mmtf_int_array_field(root, "groupsPerChain")
+  let group_type_list = mmtf_int_array_field(root, "groupTypeList")
+  let chain_ids = mmtf_string_array_field(root, "chainIdList")
+  let sec_structs = mmtf_int_array_field(root, "secStructList")
+  let ins_codes = mmtf_string_array_field(root, "insCodeList")
+  let xs = mmtf_double_array_field(root, "xCoords")
+  let ys = mmtf_double_array_field(root, "yCoords")
+  let zs = mmtf_double_array_field(root, "zCoords")
+  let bond_atoms = mmtf_int_array_field(root, "bondAtomList")
+  let bond_orders = mmtf_int_array_field(root, "bondOrderList")
+
+  let num_models = if chains_per_model.length() > 0 {
+    chains_per_model.length()
+  } else {
+    mmtf_int_or(root, "numModels", 1)
+  }
+  let mut atom_index = 0
+  let mut group_index = 0
+  let mut chain_index = 0
+  for model_i = 0; model_i < num_models; model_i = model_i + 1 {
+    let model = MmtfModel::new(model_id=model_i)
+    let model_chains = if model_i < chains_per_model.length() {
+      chains_per_model[model_i]
+    } else {
+      0
+    }
+    for c = 0; c < model_chains; c = c + 1 {
+      let chain_id = if chain_index < chain_ids.length() {
+        chain_ids[chain_index]
+      } else {
+        ""
+      }
+      let chain = MmtfChain::new(chain_id~, chain_name=chain_id)
+      let chain_groups = if chain_index < groups_per_chain.length() {
+        groups_per_chain[chain_index]
+      } else {
+        0
+      }
+      for g = 0; g < chain_groups; g = g + 1 {
+        let type_index = if group_index < group_type_list.length() {
+          group_type_list[group_index]
+        } else {
+          -1
+        }
+        if type_index < 0 || type_index >= structure.group_list.length() {
+          raise MmtfError("MMTF group type index is out of range")
+        }
+        let group_type = structure.group_list[type_index]
+        let sec_struct = if group_index < sec_structs.length() {
+          MmtfSecStruct::from_int(sec_structs[group_index])
+        } else {
+          MmtfSecUndefined
+        }
+        let insertion_code = if group_index < ins_codes.length() {
+          ins_codes[group_index]
+        } else {
+          ""
+        }
+        let group = MmtfGroup::new(
+          group_name=group_type.group_name,
+          group_number=g + 1,
+          insertion_code~,
+          group_type=group_type.chem_comp_type,
+          single_letter_code=group_type.single_letter_code,
+          sec_struct~,
+        )
+        let atom_names = group_type.atom_name_list
+        for a = 0; a < atom_names.length(); a = a + 1 {
+          let element = if a < group_type.element_list.length() {
+            group_type.element_list[a]
+          } else {
+            ""
+          }
+          let charge = if a < group_type.formal_charge_list.length() {
+            group_type.formal_charge_list[a]
+          } else {
+            0
+          }
+          let x = if atom_index < xs.length() { xs[atom_index] } else { 0.0 }
+          let y = if atom_index < ys.length() { ys[atom_index] } else { 0.0 }
+          let z = if atom_index < zs.length() { zs[atom_index] } else { 0.0 }
+          group.add_atom(
+            MmtfAtom::new(
+              name=atom_names[a],
+              serial=atom_index + 1,
+              x~,
+              y~,
+              z~,
+              element~,
+              charge~,
+            ),
+          )
+          atom_index = atom_index + 1
+        }
+        chain.add_group(group)
+        group_index = group_index + 1
+      }
+      model.add_chain(chain)
+      chain_index = chain_index + 1
+    }
+    structure.add_model(model)
+  }
+
+  let mut b = 0
+  while b + 1 < bond_atoms.length() {
+    let order = if b / 2 < bond_orders.length() {
+      bond_orders[b / 2]
+    } else {
+      1
+    }
+    structure.bonds.push(
+      MmtfBond::new(
+        atom_index1=bond_atoms[b],
+        atom_index2=bond_atoms[b + 1],
+        bond_order=order,
+      ),
+    )
+    b = b + 2
+  }
+
+  structure.total_num_models = num_models
+  structure.total_num_chains = chain_index
+  structure.total_num_groups = group_index
+  structure.total_num_atoms = atom_index
+  structure.total_num_bonds = structure.bonds.length()
+  structure
+}
+
+///|
+/// Read a binary MMTF file and convert it to a `BondList`.
+pub fn mmtf_read_binary_bonds(structure : MmtfStructure) -> BondList {
+  let mut bonds = BondList::new(n_atoms=structure.total_num_atoms)
+  for bond in structure.bonds {
+    bonds = bonds.add(
+      bond.atom_index1,
+      bond.atom_index2,
+      bond_type=mmtf_bond_type(bond.bond_order),
+    )
+  }
+  bonds
 }

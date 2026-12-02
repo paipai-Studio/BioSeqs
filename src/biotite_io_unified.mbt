@@ -261,6 +261,22 @@ pub fn load_structure(
       }
       array
     }
+    "mmtf" => {
+      let structure = mmtf_read_binary(content) catch {
+        MmtfError(msg) => raise StructureIOError(msg)
+      }
+      let pdb = mmtf_to_pdb_structure(structure)
+      let mut bonds = BondList::new(n_atoms=pdb.get_atoms().length())
+      for bond in structure.bonds {
+        bonds = bonds.add(
+          bond.atom_index1,
+          bond.atom_index2,
+          bond_type=mmtf_bond_type(bond.bond_order),
+        )
+      }
+      let bonded = pdb.set_bonds(bonds)
+      AtomArray::from_structure(bonded)
+    }
     _ => raise StructureIOError("Unsupported structure format: \{format}")
   }
 }
