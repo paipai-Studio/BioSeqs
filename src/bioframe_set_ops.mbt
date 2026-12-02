@@ -63,7 +63,7 @@ pub fn bf_subtract(
   }
   let index = bf_interval_index(right)
   for av in left {
-    if av.end <= av.start {
+    if !bf_interval_is_valid(av) || av.end <= av.start {
       continue
     }
     let candidates = index.query_closed(av.chrom, av.start, av.end)

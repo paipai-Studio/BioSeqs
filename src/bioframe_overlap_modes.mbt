@@ -64,6 +64,9 @@ pub fn bf_overlap_pairs(
   }
   let index = bf_interval_index(b)
   for i = 0; i < a.length(); i = i + 1 {
+    if !bf_interval_is_valid(a[i]) {
+      continue
+    }
     let candidates = index.query_closed(a[i].chrom, a[i].start, a[i].end)
     for j in candidates {
       if bf_overlap_mode_match(a[i], b[j], mode) {
@@ -87,6 +90,9 @@ pub fn bf_overlap_filter(
   }
   let index = bf_interval_index(b)
   for ai in a {
+    if !bf_interval_is_valid(ai) {
+      continue
+    }
     let candidates = index.query_closed(ai.chrom, ai.start, ai.end)
     let mut found = false
     let mut k = 0
@@ -113,6 +119,10 @@ pub fn bf_count_overlaps(
   let result : Array[Int32] = Array(capacity=a.length())
   let index = bf_interval_index(b)
   for ai in a {
+    if !bf_interval_is_valid(ai) {
+      result.push(0)
+      continue
+    }
     let mut count : Int32 = 0
     let candidates = index.query_closed(ai.chrom, ai.start, ai.end)
     for j in candidates {

@@ -138,7 +138,7 @@ pub fn bf_union(
     capacity=(a.length() + b.length()) * 2,
   )
   for iv in a {
-    if iv.end > iv.start {
+    if bf_interval_is_valid(iv) && iv.end > iv.start {
       events.push(BfUnionEvent::{
         chrom: iv.chrom,
         pos: iv.start,
@@ -156,7 +156,7 @@ pub fn bf_union(
     }
   }
   for iv in b {
-    if iv.end > iv.start {
+    if bf_interval_is_valid(iv) && iv.end > iv.start {
       events.push(BfUnionEvent::{
         chrom: iv.chrom,
         pos: iv.start,
@@ -239,6 +239,9 @@ pub fn bf_overlap_nonreciprocal(
     let index = bf_interval_index(b)
     for i = 0; i < a.length(); i = i + 1 {
       let av = a[i]
+      if !bf_interval_is_valid(av) {
+        continue
+      }
       let candidates = index.query_closed(av.chrom, av.start, av.end)
       let mut k = 0
       let mut best = -1
@@ -257,6 +260,9 @@ pub fn bf_overlap_nonreciprocal(
     let index = bf_interval_index(a)
     for j = 0; j < b.length(); j = j + 1 {
       let bv = b[j]
+      if !bf_interval_is_valid(bv) {
+        continue
+      }
       let candidates = index.query_closed(bv.chrom, bv.start, bv.end)
       let mut k = 0
       let mut best = -1
@@ -289,6 +295,9 @@ pub fn bf_overlap_nonreciprocal(
     let best_b = Array::make(a.length(), -1)
     for i = 0; i < a.length(); i = i + 1 {
       let av = a[i]
+      if !bf_interval_is_valid(av) {
+        continue
+      }
       let candidates = b_index.query_closed(av.chrom, av.start, av.end)
       let mut k = 0
       while k < candidates.length() && best_b[i] < 0 {
@@ -303,6 +312,9 @@ pub fn bf_overlap_nonreciprocal(
     let best_a = Array::make(b.length(), -1)
     for j = 0; j < b.length(); j = j + 1 {
       let bv = b[j]
+      if !bf_interval_is_valid(bv) {
+        continue
+      }
       let candidates = a_index.query_closed(bv.chrom, bv.start, bv.end)
       let mut k = 0
       while k < candidates.length() && best_a[j] < 0 {

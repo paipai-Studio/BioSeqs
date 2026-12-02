@@ -77,6 +77,37 @@ fn gen_fastq(n_records : Int32, seq_len : Int32) -> String {
 }
 
 ///|
+/// Generate `n` deterministic chr1 intervals for index benchmarks.
+fn gen_bf_intervals(n : Int32, span : Int32) -> Array[@lib.BedInterval] {
+  let out : Array[@lib.BedInterval] = Array(capacity=n)
+  let mut state = 987654321
+  for i = 0; i < n; i = i + 1 {
+    state = (state * 1103515245 + 12345) & 0x7fffffff
+    let start = state % span
+    state = (state * 1103515245 + 12345) & 0x7fffffff
+    let len = 50 + state % 450
+    out.push(@lib.BedInterval::new("chr1", start, start + len))
+  }
+  out
+}
+
+///|
+fn naive_overlap_count(
+  queries : Array[@lib.BedInterval],
+  subjects : Array[@lib.BedInterval],
+) -> Int32 {
+  let mut total = 0
+  for q in queries {
+    for s in subjects {
+      if q.chrom == s.chrom && q.start < s.end && s.start < q.end {
+        total = total + 1
+      }
+    }
+  }
+  total
+}
+
+///|
 fn main {
   let dna = gen_dna(100_000)
   let rna = gen_dna(100_000).replace_all(old="T", new="U")
@@ -846,6 +877,45 @@ fn main {
       ignore(@lib.is_cram_magic("BAMtest"))
     }),
   )
+
+  // ---------------------------------------------------------------------------
+  // Bioframe interval index benchmarks
+  // ---------------------------------------------------------------------------
+  println("")
+  println("=== Bioframe interval index benchmark ===")
+  println("")
+
+  let bf_small = gen_bf_intervals(2_000, 1_000_000)
+  let bf_queries = gen_bf_intervals(50, 1_000_000)
+  let naive_us = bench("bf naive overlap count (2k x 50 queries)", 1, fn() {
+    ignore(naive_overlap_count(bf_queries, bf_small))
+  })
+  let small_index = @lib.bf_interval_index(bf_small)
+  let indexed_us = bench("bf indexed overlap query (2k x 50 queries)", 1, fn() {
+    for q in bf_queries {
+      ignore(small_index.query_closed(q.chrom, q.start, q.end))
+    }
+  })
+  if indexed_us > 0.0 {
+    println("bf query speedup: \{naive_us / indexed_us}x")
+  }
+
+  let bf_large = gen_bf_intervals(100_000, 10_000_000)
+  let build_us = bench("bf_interval_index build (100k)", 1, fn() {
+    ignore(@lib.bf_interval_index(bf_large))
+  })
+  let large_index = @lib.bf_interval_index(bf_large)
+  let large_queries = gen_bf_intervals(100, 10_000_000)
+  ignore(
+    bench("bf indexed overlap query (100k x 100 queries)", 1, fn() {
+      for q in large_queries {
+        ignore(large_index.query_closed(q.chrom, q.start, q.end))
+      }
+    }),
+  )
+  if build_us > 0.0 {
+    println("bf index build rate: \{100_000.0 / build_us} intervals/us")
+  }
 
   println("")
   println("done.")

@@ -203,6 +203,10 @@ pub fn bf_coverage_per_interval(
   let index = bf_interval_index(merged_b)
   let out : Array[Int32] = Array(capacity=a.length())
   for ai in a {
+    if !bf_interval_is_valid(ai) {
+      out.push(0)
+      continue
+    }
     let mut covered : Int32 = 0
     let candidates = index.query(ai.chrom, ai.start, ai.end)
     for j in candidates {

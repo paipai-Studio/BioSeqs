@@ -6,6 +6,73 @@
 /// These predicates check whether a set of genomic intervals satisfies
 /// specific structural properties, useful for debugging and as preconditions
 /// for algorithms that assume sorted/disjoint input.
+///
+/// `bf_check_intervals` adds coordinate-level validation (empty chromosome,
+/// negative coordinates, inverted intervals, out-of-bounds endpoints). The
+/// shared interval index skips intervals that fail these checks, so operations
+/// built on it never silently consume malformed rows.
+
+///|
+/// A single interval is structurally usable: non-empty chromosome, non-negative
+/// coordinates, and `end >= start`. Zero-length intervals are allowed because
+/// BED represents insertions/points that way.
+pub fn bf_interval_is_valid(iv : BedInterval) -> Bool {
+  iv.chrom.length() > 0 && iv.start >= 0 && iv.end >= iv.start
+}
+
+///|
+/// Collect human-readable coordinate errors. `bounds` is optional; when it is
+/// provided, unknown chromosomes and endpoints past the chromosome length are
+/// also reported.
+pub fn bf_check_intervals(
+  intervals : Array[BedInterval],
+  bounds~ : Array[(String, Int32)] = [],
+) -> Array[String] {
+  let errors : Array[String] = Array(capacity=0)
+  let bound_map : Map[String, Int32] = Map([], capacity=bounds.length())
+  for b in bounds {
+    bound_map[b.0] = b.1
+  }
+  for i = 0; i < intervals.length(); i = i + 1 {
+    let iv = intervals[i]
+    let tag = "interval[" + i.to_string() + "]: "
+    if iv.chrom.length() == 0 {
+      errors.push(tag + "empty chromosome")
+    }
+    if iv.start < 0 {
+      errors.push(tag + "start < 0 (start=" + iv.start.to_string() + ")")
+    }
+    if iv.end < 0 {
+      errors.push(tag + "end < 0 (end=" + iv.end.to_string() + ")")
+    }
+    if iv.end < iv.start {
+      errors.push(
+        tag +
+        "end < start (start=" +
+        iv.start.to_string() +
+        ", end=" +
+        iv.end.to_string() +
+        ")",
+      )
+    }
+    if bounds.length() > 0 && iv.chrom.length() > 0 {
+      match bound_map.get(iv.chrom) {
+        None => errors.push(tag + "unknown chromosome '" + iv.chrom + "'")
+        Some(length) =>
+          if iv.end > length {
+            errors.push(
+              tag +
+              "end " +
+              iv.end.to_string() +
+              " exceeds chromosome length " +
+              length.to_string(),
+            )
+          }
+      }
+    }
+  }
+  errors
+}
 
 ///|
 /// Check if intervals are sorted by (chrom, start, end).
@@ -109,6 +176,8 @@ pub struct BfValidationReport {
   is_overlapping : Bool
   is_tight : Bool
   is_disjoint : Bool
+  is_valid : Bool
+  errors : Array[String]
 }
 
 ///|
@@ -137,10 +206,21 @@ pub fn BfValidationReport::is_disjoint(self : BfValidationReport) -> Bool {
 }
 
 ///|
+pub fn BfValidationReport::is_valid(self : BfValidationReport) -> Bool {
+  self.is_valid
+}
+
+///|
+pub fn BfValidationReport::errors(self : BfValidationReport) -> Array[String] {
+  self.errors
+}
+
+///|
 pub fn bf_validate(
   intervals : Array[BedInterval],
   bounds~ : Array[(String, Int32)] = [],
 ) -> BfValidationReport {
+  let errors = bf_check_intervals(intervals, bounds~)
   {
     is_sorted: bf_is_sorted(intervals),
     is_contained: if bounds.length() > 0 {
@@ -151,5 +231,7 @@ pub fn bf_validate(
     is_overlapping: bf_is_overlapping(intervals),
     is_tight: bf_is_tight(intervals),
     is_disjoint: bf_is_disjoint(intervals),
+    is_valid: errors.length() == 0,
+    errors,
   }
 }

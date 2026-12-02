@@ -179,6 +179,9 @@ pub fn bf_overlap_join(
     let index = bf_interval_index(a)
     for j = 0; j < b.length(); j = j + 1 {
       let bv = b[j]
+      if !bf_interval_is_valid(bv) {
+        continue
+      }
       let candidates = index.query_closed(bv.chrom, bv.start, bv.end)
       let mut matched = false
       for i in candidates {
@@ -201,6 +204,9 @@ pub fn bf_overlap_join(
     let b_matched = Array::make(b.length(), false)
     for i = 0; i < a.length(); i = i + 1 {
       let av = a[i]
+      if !bf_interval_is_valid(av) {
+        continue
+      }
       let candidates = index.query_closed(av.chrom, av.start, av.end)
       let mut matched = false
       for j in candidates {
@@ -221,7 +227,7 @@ pub fn bf_overlap_join(
     }
     if mode == "outer" {
       for j = 0; j < b.length(); j = j + 1 {
-        if !b_matched[j] {
+        if !b_matched[j] && bf_interval_is_valid(b[j]) {
           hits.push(
             bf_join_hit(-1, j, b[j], None, "a", return_index, return_overlap),
           )

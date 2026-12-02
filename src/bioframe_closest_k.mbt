@@ -50,6 +50,9 @@ fn bf_closest_indexed(
   if k <= 0 {
     return result
   }
+  if !bf_interval_is_valid(qi) {
+    return result
+  }
   match index.lookup.get(qi.chrom) {
     None => return result
     Some(pos) => {

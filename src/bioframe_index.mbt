@@ -64,6 +64,9 @@ pub fn bf_interval_index(intervals : Array[BedInterval]) -> BfIntervalIndex {
   let lookup : Map[String, Int32] = Map([], capacity=intervals.length())
   for i = 0; i < intervals.length(); i = i + 1 {
     let iv = intervals[i]
+    if !bf_interval_is_valid(iv) {
+      continue
+    }
     let pos = match lookup.get(iv.chrom) {
       Some(p) => p
       None => {

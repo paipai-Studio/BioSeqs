@@ -1,0 +1,98 @@
+///|
+/// Tests for the coordinate validation layer and index filtering.
+
+///|
+test "bf_check_intervals: empty input has no errors" {
+  let errors = @src.bf_check_intervals([])
+  assert_eq(errors.length(), 0)
+}
+
+///|
+test "bf_check_intervals: reports structural coordinate errors" {
+  let intervals = [
+    @src.BedInterval::new("", 0, 10),
+    @src.BedInterval::new("chr1", -1, 5),
+    @src.BedInterval::new("chr1", 10, 5),
+    @src.BedInterval::new("chr1", 20, -2),
+    @src.BedInterval::new("chr1", 0, 5),
+  ]
+  let errors = @src.bf_check_intervals(intervals)
+  assert_eq(errors.length(), 5)
+  assert_true(errors[0].contains("empty chromosome"))
+  assert_true(errors[1].contains("start < 0"))
+  assert_true(errors[2].contains("end < start"))
+  assert_true(errors[3].contains("end < 0"))
+  assert_true(errors[4].contains("end < start"))
+}
+
+///|
+test "bf_check_intervals: bounds catches unknown chrom and overflow" {
+  let intervals = [
+    @src.BedInterval::new("chr1", 0, 120),
+    @src.BedInterval::new("chrX", 0, 5),
+  ]
+  let errors = @src.bf_check_intervals(intervals, bounds=[("chr1", 100)])
+  assert_eq(errors.length(), 2)
+  assert_true(errors[0].contains("exceeds chromosome length"))
+  assert_true(errors[1].contains("unknown chromosome"))
+}
+
+///|
+test "bf_validate: is_valid and errors are consistent" {
+  let ok = @src.bf_validate([
+    @src.BedInterval::new("chr1", 0, 10),
+    @src.BedInterval::new("chr1", 20, 30),
+  ])
+  assert_true(ok.is_valid())
+  assert_eq(ok.errors().length(), 0)
+  let bad = @src.bf_validate([@src.BedInterval::new("chr1", 10, 5)])
+  assert_true(!bad.is_valid())
+  assert_eq(bad.errors().length(), 1)
+}
+
+///|
+test "bf_interval_is_valid: zero length allowed, malformed rejected" {
+  assert_true(@src.bf_interval_is_valid(@src.BedInterval::new("chr1", 5, 5)))
+  assert_true(!@src.bf_interval_is_valid(@src.BedInterval::new("", 0, 5)))
+  assert_true(!@src.bf_interval_is_valid(@src.BedInterval::new("chr1", -1, 5)))
+  assert_true(!@src.bf_interval_is_valid(@src.BedInterval::new("chr1", 10, 5)))
+}
+
+///|
+test "bf_interval_index: skips malformed intervals" {
+  let intervals = [
+    @src.BedInterval::new("chr1", 0, 10),
+    @src.BedInterval::new("chr1", 20, 10),
+    @src.BedInterval::new("", 0, 5),
+    @src.BedInterval::new("chr1", -5, 5),
+  ]
+  let index = @src.bf_interval_index(intervals)
+  let hits = index.query("chr1", 0, 10)
+  assert_eq(hits.length(), 1)
+  assert_eq(hits[0], 0)
+  assert_eq(index.query_closed("", 0, 5).length(), 0)
+}
+
+///|
+test "indexed ops ignore malformed A rows" {
+  let a = [
+    @src.BedInterval::new("chr1", 0, 10),
+    @src.BedInterval::new("chr1", 20, 10),
+    @src.BedInterval::new("chr1", -1, 5),
+  ]
+  let b = [@src.BedInterval::new("chr1", 0, 10)]
+  let pairs = @src.bf_overlap_pairs(a, b)
+  assert_eq(pairs.length(), 1)
+  assert_eq(pairs[0].0, 0)
+  assert_eq(pairs[0].1, 0)
+  let counts = @src.bf_count_overlaps(a, b)
+  assert_eq(counts.length(), 3)
+  assert_eq(counts[0], 1)
+  assert_eq(counts[1], 0)
+  assert_eq(counts[2], 0)
+  let coverage = @src.bf_coverage_per_interval(a, b)
+  assert_eq(coverage.length(), 3)
+  assert_eq(coverage[0], 10)
+  assert_eq(coverage[1], 0)
+  assert_eq(coverage[2], 0)
+}
