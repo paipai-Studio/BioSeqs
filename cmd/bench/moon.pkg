@@ -1,6 +1,7 @@
 import {
   "IvanAXu/BioSeqs/src" @lib,
   "moonbitlang/core/bench" @mb,
+  "moonbitlang/core/env",
 }
 
 pkgtype(kind: "executable")

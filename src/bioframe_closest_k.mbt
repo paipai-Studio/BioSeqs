@@ -209,15 +209,25 @@ pub fn bf_closest_k(
   direction~ : String = "both",
   ignore_upstream~ : Bool = false,
   ignore_downstream~ : Bool = false,
+  strands~ : Array[String] = [],
+  use_strand~ : Bool = false,
 ) -> Array[BfClosestKResult] {
   let results : Array[BfClosestKResult] = Array(capacity=query.length())
   let index = bf_interval_index(subject)
   let (allow_overlap, allow_up, allow_down) = bf_closest_direction(
     direction, ignore_upstream, ignore_downstream,
   )
-  for qi in query {
+  for i = 0; i < query.length(); i = i + 1 {
+    let qi = query[i]
+    let mut up = allow_up
+    let mut down = allow_down
+    if use_strand && i < strands.length() && strands[i] == "-" {
+      let tmp = up
+      up = down
+      down = tmp
+    }
     let sorted = bf_closest_indexed(
-      index, subject, qi, k, allow_overlap, allow_up, allow_down,
+      index, subject, qi, k, allow_overlap, up, down,
     )
     results.push({ query: qi, hits: sorted, })
   }
@@ -233,6 +243,8 @@ pub fn bf_closest_k_distances(
   direction~ : String = "both",
   ignore_upstream~ : Bool = false,
   ignore_downstream~ : Bool = false,
+  strands~ : Array[String] = [],
+  use_strand~ : Bool = false,
 ) -> Array[Array[Int32]] {
   let closest = bf_closest_k(
     query,
@@ -241,6 +253,8 @@ pub fn bf_closest_k_distances(
     direction~,
     ignore_upstream~,
     ignore_downstream~,
+    strands~,
+    use_strand~,
   )
   let result : Array[Array[Int32]] = Array(capacity=0)
   for r in closest {

@@ -32,6 +32,26 @@ jobs:
       - name: Moon check
         run: moon check
 
+  # Bioframe 性能阈值：FAIL 时 bench 以非零码退出，阻止回归
+  bench-gate:
+    name: Bioframe bench gate (native)
+    needs: check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup MoonBit
+        run: |
+          curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash
+          echo "$HOME/.moon/bin" >> $GITHUB_PATH
+
+      - name: Check MoonBit version
+        run: moon version --all
+
+      - name: Run Bioframe bench gate
+        run: moon run cmd/bench --target native -- --gate
+
   # 多目标后端矩阵：构建全部后端，测试全部后端
   build-test:
     name: Build & Test (${{ matrix.target }})

@@ -2,12 +2,15 @@
 /// Items 7, 8, 9, 10: bf_tile, bf_bisect, bf_stack, bf_flatten
 
 ///|
-/// Tile a genome (or a subset of chromsizes) into fixed-size non-overlapping windows.
+/// Tile a genome (or a subset of chromsizes) into fixed-size windows.
 /// Returns windows of size `tile_size`, with optional step offset.
+/// `full_shift=true` shifts the final partial tile backwards so every tile
+/// except short chromosomes has full `tile_size` (may overlap the previous).
 pub fn bf_tile(
   chromsizes : Array[BfChromSize],
   tile_size~ : Int32 = 1000,
   step~ : Int32 = 0, // 0 means step == tile_size (non-overlapping)
+  full_shift~ : Bool = false,
 ) -> Array[BedInterval] {
   let results : Array[BedInterval] = Array(capacity=0)
   let effective_step = if step <= 0 { tile_size } else { step }
@@ -16,42 +19,16 @@ pub fn bf_tile(
     let len = cs.length
     let mut pos = 0
     while pos < len {
+      if full_shift && pos + tile_size > len && len >= tile_size && pos > 0 {
+        pos = len - tile_size
+      }
       let end = if pos + tile_size > len { len } else { pos + tile_size }
       results.push(BedInterval::new(cs.name, pos, end))
+      if full_shift && end == len {
+        break
+      }
       pos = pos + effective_step
     }
-  }
-  results
-}
-
-///|
-/// Bisect intervals at specified breakpoint positions.
-/// Each interval that spans a breakpoint is split into two at that position.
-/// Breakpoints are specified as (chrom, position) pairs.
-pub fn bf_bisect(
-  intervals : Array[BedInterval],
-  breakpoints : Array[(String, Int32)],
-) -> Array[BedInterval] {
-  let results : Array[BedInterval] = Array(capacity=0)
-  for i = 0; i < intervals.length(); i = i + 1 {
-    let iv = intervals[i]
-    // Find breakpoints within this interval
-    let bps : Array[Int32] = Array(capacity=0)
-    for j = 0; j < breakpoints.length(); j = j + 1 {
-      let (bp_chrom, bp_pos) = breakpoints[j]
-      if bp_chrom == iv.chrom && bp_pos > iv.start && bp_pos < iv.end {
-        bps.push(bp_pos)
-      }
-    }
-    // Sort breakpoints
-    bps.sort_by(fn(a, b) { if a < b { -1 } else if a > b { 1 } else { 0 } })
-    // Split interval at each breakpoint
-    let mut prev = iv.start
-    for j = 0; j < bps.length(); j = j + 1 {
-      results.push(BedInterval::new(iv.chrom, prev, bps[j]))
-      prev = bps[j]
-    }
-    results.push(BedInterval::new(iv.chrom, prev, iv.end))
   }
   results
 }

@@ -109,6 +109,13 @@ fn naive_overlap_count(
 
 ///|
 fn main {
+  let mut gate_mode = false
+  for arg in @env.args() {
+    if arg == "--gate" {
+      gate_mode = true
+    }
+  }
+  let mut gate_failed = false
   let dna = gen_dna(100_000)
   let rna = gen_dna(100_000).replace_all(old="T", new="U")
   let s = @lib.Seq::new(dna)
@@ -897,7 +904,14 @@ fn main {
     }
   })
   if indexed_us > 0.0 {
-    println("bf query speedup: \{naive_us / indexed_us}x")
+    let speedup = naive_us / indexed_us
+    println("bf query speedup: \{speedup}x")
+    if speedup >= 2.0 {
+      println("bf bench speedup: PASS")
+    } else {
+      println("bf bench speedup: FAIL")
+      gate_failed = true
+    }
   }
 
   let bf_large = gen_bf_intervals(100_000, 10_000_000)
@@ -914,9 +928,19 @@ fn main {
     }),
   )
   if build_us > 0.0 {
-    println("bf index build rate: \{100_000.0 / build_us} intervals/us")
+    let rate = 100_000.0 / build_us
+    println("bf index build rate: \{rate} intervals/us")
+    if rate >= 1.0 {
+      println("bf bench build: PASS")
+    } else {
+      println("bf bench build: FAIL")
+      gate_failed = true
+    }
   }
 
   println("")
   println("done.")
+  if gate_mode && gate_failed {
+    @env.exit(1)
+  }
 }

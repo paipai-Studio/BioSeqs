@@ -60,7 +60,7 @@ fn bf_index_upper_bound_lt(starts : Array[Int32], value : Int32) -> Int32 {
 /// indices, so query results can be returned in input order.
 pub fn bf_interval_index(intervals : Array[BedInterval]) -> BfIntervalIndex {
   let chrom_order : Array[String] = Array(capacity=0)
-  let groups : Array[Array[(Int32, Int32, Int32)]] = Array(capacity=0)
+  let groups : Array[Array[Int32]] = Array(capacity=0)
   let lookup : Map[String, Int32] = Map([], capacity=intervals.length())
   for i = 0; i < intervals.length(); i = i + 1 {
     let iv = intervals[i]
@@ -77,22 +77,24 @@ pub fn bf_interval_index(intervals : Array[BedInterval]) -> BfIntervalIndex {
         p
       }
     }
-    groups[pos].push((iv.start, iv.end, i))
+    groups[pos].push(i)
   }
   let buckets : Array[BfIndexBucket] = Array(capacity=groups.length())
   for g in groups {
-    g.sort_by(fn(a, b) {
-      if a.0 < b.0 {
+    g.sort_by(fn(ia, ib) {
+      let a = intervals[ia]
+      let b = intervals[ib]
+      if a.start < b.start {
         -1
-      } else if a.0 > b.0 {
+      } else if a.start > b.start {
         1
-      } else if a.1 < b.1 {
+      } else if a.end < b.end {
         -1
-      } else if a.1 > b.1 {
+      } else if a.end > b.end {
         1
-      } else if a.2 < b.2 {
+      } else if ia < ib {
         -1
-      } else if a.2 > b.2 {
+      } else if ia > ib {
         1
       } else {
         0
@@ -103,9 +105,10 @@ pub fn bf_interval_index(intervals : Array[BedInterval]) -> BfIntervalIndex {
     let ends = Array::make(n, 0)
     let orig = Array::make(n, 0)
     for k = 0; k < n; k = k + 1 {
-      starts[k] = g[k].0
-      ends[k] = g[k].1
-      orig[k] = g[k].2
+      let iv = intervals[g[k]]
+      starts[k] = iv.start
+      ends[k] = iv.end
+      orig[k] = g[k]
     }
     let prefix_max_end = Array::make(n, 0)
     if n > 0 {

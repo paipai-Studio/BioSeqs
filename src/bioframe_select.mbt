@@ -43,10 +43,11 @@ pub fn bf_select_range(
 pub fn bf_select_region(
   intervals : Array[BedInterval],
   region : String,
+  coords~ : String = "1-based",
 ) -> Array[BedInterval] {
   let (chrom, start_opt, end_opt) = bf_parse_region_string(region)
   let start = match start_opt {
-    Some(s) => s
+    Some(s) => if coords == "0-based" { s + 1 } else { s }
     None => 0
   }
   let end = match end_opt {
@@ -128,15 +129,23 @@ pub fn bf_expand(
   pad : Int32,
   chromsizes~ : Array[(String, Int32)] = [],
   side~ : String = "both",
+  strands~ : Array[String] = [],
+  use_strand~ : Bool = false,
 ) -> Array[BedInterval] {
   let bound_map : Map[String, Int32] = Map([])
   for cs in chromsizes {
     bound_map[cs.0] = cs.1
   }
   let result : Array[BedInterval] = Array(capacity=0)
-  for iv in intervals {
-    let expand_left = side != "right"
-    let expand_right = side != "left"
+  for i = 0; i < intervals.length(); i = i + 1 {
+    let iv = intervals[i]
+    let mut expand_left = side != "right"
+    let mut expand_right = side != "left"
+    if use_strand && i < strands.length() && strands[i] == "-" {
+      let tmp = expand_left
+      expand_left = expand_right
+      expand_right = tmp
+    }
     let new_start = if !expand_left {
       iv.start
     } else if iv.start - pad < 0 {

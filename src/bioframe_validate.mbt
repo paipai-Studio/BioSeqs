@@ -235,3 +235,22 @@ pub fn bf_validate(
     errors,
   }
 }
+
+///|
+/// Error raised by `bf_validate_or_raise` on the first coordinate problem.
+pub suberror BfValidationError {
+  BfValidationError(String)
+}
+
+///|
+/// Validate and raise `BfValidationError` on the first malformed interval.
+/// Callers that prefer a report should use `bf_validate`.
+pub fn bf_validate_or_raise(
+  intervals : Array[BedInterval],
+  bounds~ : Array[(String, Int32)] = [],
+) -> Unit raise BfValidationError {
+  let errors = bf_check_intervals(intervals, bounds~)
+  if errors.length() > 0 {
+    raise BfValidationError(errors[0])
+  }
+}

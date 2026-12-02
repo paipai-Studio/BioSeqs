@@ -101,22 +101,19 @@ fn bf_cols_bed6() -> Array[String] {
 
 ///|
 fn bf_cols_bed7() -> Array[String] {
-  ["chrom", "start", "end", "name", "score", "strand", "thickStart", "thickEnd"]
+  ["chrom", "start", "end", "name", "score", "strand", "thickStart"]
 }
 
 ///|
 fn bf_cols_bed8() -> Array[String] {
-  [
-    "chrom", "start", "end", "name", "score", "strand", "thickStart", "thickEnd",
-    "itemRgb",
-  ]
+  ["chrom", "start", "end", "name", "score", "strand", "thickStart", "thickEnd"]
 }
 
 ///|
 fn bf_cols_bed9() -> Array[String] {
   [
     "chrom", "start", "end", "name", "score", "strand", "thickStart", "thickEnd",
-    "itemRgb", "blockCount", "blockSizes", "blockStarts",
+    "itemRgb",
   ]
 }
 
@@ -283,9 +280,14 @@ pub fn BfTableRow::field(self : BfTableRow, idx : Int32) -> String? {
 ///   first data line is NOT treated as a header.  Otherwise: first
 ///   non-comment line is used as header when it looks like text, or
 ///   default column names are invented if it looks numeric.
+/// - `schema_hint`: when the first line looks numeric, use this schema
+///   instead of the width-based default.  Several widths are ambiguous
+///   (e.g. 4 columns = BED4 / pairs / TAD); call
+///   `bf_schema_candidates_for_width` to inspect the alternatives.
 pub fn bf_read_table(
   text : String,
   schema~ : String? = None,
+  schema_hint~ : String = "",
 ) -> (Array[String], Array[BfTableRow]) {
   let mut header : Array[String] = []
   let rows : Array[BfTableRow] = Array(capacity=0)
@@ -321,7 +323,12 @@ pub fn bf_read_table(
             if bf_looks_like_table_header(cols) {
               header = cols
             } else {
-              header = match bf_schema_for_width(cols.length()) {
+              let chosen = if schema_hint.length() > 0 {
+                Some(schema_hint)
+              } else {
+                bf_schema_for_width(cols.length())
+              }
+              header = match chosen {
                 Some(name) =>
                   match bf_schema_cols(name) {
                     Some(h) => h
@@ -477,7 +484,9 @@ fn bf_looks_like_table_header(cols : Array[String]) -> Bool {
 
 ///|
 /// Pick a schema by column count for headerless data. Uses the canonical BED
-/// widths (3–6, 8, 9, 12) plus common peak/gapped/refseq/repeat/methyl tables.
+/// widths (3–9, 12) plus common peak/gapped/refseq/repeat/methyl tables.
+/// Ambiguous widths pick the BED/composite default; use
+/// `bf_schema_candidates_for_width` to list every alternative.
 fn bf_schema_for_width(n : Int32) -> String? {
   if n == 3 {
     Some("bed3")
@@ -490,9 +499,9 @@ fn bf_schema_for_width(n : Int32) -> String? {
   } else if n == 7 {
     Some("pairs_px")
   } else if n == 8 {
-    Some("bed7")
-  } else if n == 9 {
     Some("bed8")
+  } else if n == 9 {
+    Some("bed9")
   } else if n == 10 {
     Some("narrowpeak")
   } else if n == 11 {
@@ -508,6 +517,28 @@ fn bf_schema_for_width(n : Int32) -> String? {
   } else {
     None
   }
+}
+
+///|
+/// All known schemas whose canonical column count equals `width`, in
+/// `bf_schemas_available` order. More than one entry means headerless data
+/// of that width is ambiguous; pass one name as `schema_hint` to
+/// `bf_read_table`.
+pub fn bf_schema_candidates_for_width(width : Int32) -> Array[String] {
+  let out : Array[String] = Array(capacity=0)
+  for name in bf_schemas_available() {
+    match bf_schema_cols(name) {
+      Some(cols) => if cols.length() == width { out.push(name) }
+      None => ()
+    }
+  }
+  out
+}
+
+///|
+/// True when more than one known schema matches `width`.
+pub fn bf_schema_width_ambiguous(width : Int32) -> Bool {
+  bf_schema_candidates_for_width(width).length() > 1
 }
 
 ///|

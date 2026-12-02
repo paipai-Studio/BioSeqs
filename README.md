@@ -877,7 +877,7 @@ MD 轨迹分析另提供与 MDAnalysis 的 Python 对拍基准：`test/python/md
 ```
 IvanAXu/BioSeqs/
 ├── moon.mod                          # 模块配置 (name="IvanAXu/BioSeqs", version=0.1.16)
-├── src/                              # 源代码（1338 个 .mbt 模块）
+├── src/                              # 源代码（1342 个 .mbt 模块）
 │   ├── seq.mbt                       # Bio.Seq 序列对象
 │   ├── seqio.mbt / fasta_io.mbt / ... # 序列 I/O（30+ 种格式）
 │   ├── alignment.mbt / align_*.mbt   # 比对算法 + 20+ 种比对格式严格 API
@@ -963,7 +963,7 @@ IvanAXu/BioSeqs/
 │   ├── hla_typing_demo/ / sv_caller_demo/ # 第十阶段 K 系列（HLA 分型：参考序列库→读取比对→GL String 闭环；SV 检测：CIGAR/SA tag→DEL/INS/DUP/INV/BND→深度置信度闭环）
 │   └── ... （更多 examples/*_demo/）
 ├── test/
-│   ├── moonbit/                      # MoonBit 单元测试（958 个测试文件，18246 用例）
+│   ├── moonbit/                      # MoonBit 单元测试（962 个测试文件，18268 用例）
 │   │   ├── bio_seq_test.mbt / seqio_wb_test.mbt / ...
 │   │   ├── alignment_test.mbt / pdb_test.mbt / phylo_test.mbt / ...
 │   │   ├── deseq2_test.mbt / rankprod_test.mbt / seurat_test.mbt / scran_test.mbt / ...
@@ -1000,7 +1000,7 @@ IvanAXu/BioSeqs/
 
 ```bash
 moon build                                              # ✅ 成功
-moon test                                               # ✅ 18246 个测试全部通过（test/moonbit 包）
+moon test                                               # ✅ 18268 个测试全部通过（test/moonbit 包）
 ```
 
 ---
@@ -1035,7 +1035,7 @@ moon test                                               # ✅ 18246 个测试全
 ```bash
 moon build                              # 构建项目（默认 wasm-gc）
 moon build --target native              # 指定后端构建
-moon test                               # 运行全部测试 (18246 个测试用例，test/moonbit 包)
+moon test                               # 运行全部测试 (18268 个测试用例，test/moonbit 包)
 moon test --target native               # 指定后端运行测试
 ```
 
@@ -1100,3 +1100,15 @@ GitHub Actions 的 `ubuntu-latest` runner 默认栈空间充足，仍建议在�
 | sequence.db RefSeq/Ensembl/GenBank | 部分 | 离线内存索引 + accession 规范化 + 官方 fetch URL 构造；无真实 HTTP |
 | application mafft/muscle/blast/phyml | 部分 | 内部替代算法或参数构造，不执行外部进程 |
 | application pymol/chimerax/tcoffee | 缺失 | 平台/进程限制 |
+
+## Bioframe 区间 API
+
+BioSeqs 的 `bf_*` 区间层主要入口：
+
+- 核心算子：`bf_interval_index`、`bf_overlap_join`、`bf_merge`、`bf_complement`、`bf_subtract`、`bf_union`
+- 序列/覆盖：`bf_base_composition`、`bf_frac_gc`、`bf_coverage_bedgraph`、`bf_bam_to_bedgraph`、`bf_bam_to_bigwig`
+- IO/格式：`bf_read_table`（`schema_hint` 消歧）、`bf_bed12_expand`、`bf_bed12_fold`、`bf_plot_intervals`、`bf_plot_genes`
+- 互操作：`bf_intervals_to_granges`、`bf_granges_to_intervals`、`bf_intervals_to_tidified`、`bf_bedgraph_to_intervals`
+- 校验：`bf_validate`、`bf_check_intervals`、`bf_validate_or_raise`
+- 歧义提示：`bf_schema_candidates_for_width`、`bf_schema_width_ambiguous`
+- 性能门槛：`moon run cmd/bench --target native -- --gate`（Bioframe 阈值 FAIL 时非零退出，CI 已接入）
