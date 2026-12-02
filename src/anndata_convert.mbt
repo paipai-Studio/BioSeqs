@@ -281,7 +281,7 @@ pub fn summarized_to_anndata(se : SummarizedExperiment) -> AnnData? {
   for m in se.col_data {
     for k in m.keys().collect() {
       if not(seen.contains(k)) {
-        seen.add(k)
+        seen.insert(k)
         keys.push(k)
       }
     }

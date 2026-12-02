@@ -97,7 +97,7 @@ pub fn vcf_query_compile(template : String) -> Array[QueryTemplateToken] {
           break
         }
       }
-      let ident : String = join_chars(ident_chars)
+      let _ident : String = join_chars(ident_chars)
 
       // 处理 {i} 下标 — 手动扫描
       let mut idx : Int32? = None
@@ -132,15 +132,15 @@ pub fn vcf_query_compile(template : String) -> Array[QueryTemplateToken] {
       // 分类：找第一个 /
       let slash_idx = str_index_of(clean_ident, '/')
       if slash_idx >= 0 {
-        let prefix = clean_ident.substring(start=0, end=slash_idx)
-        let rest = clean_ident.substring(start=slash_idx + 1)
+        let prefix = clean_ident[0:slash_idx].to_owned()
+        let rest = clean_ident[slash_idx + 1:].to_owned()
         if prefix == "INFO" {
           tokens.push(QueryTemplateToken::InfoKey(rest, idx))
         } else if prefix == "FORMAT" {
           let slash2 = str_index_of(rest, '/')
           if slash2 >= 0 {
-            let key = rest.substring(start=0, end=slash2)
-            let sample = rest.substring(start=slash2 + 1)
+            let key = rest[0:slash2].to_owned()
+            let sample = rest[slash2 + 1:].to_owned()
             tokens.push(QueryTemplateToken::FormatKey(key, Some(sample)))
           } else {
             tokens.push(QueryTemplateToken::FormatKey(rest, None))
@@ -473,13 +473,13 @@ pub fn vcf_query_fields(
           let info_prefix = "INFO/"
           let fmt_prefix = "FORMAT/"
           if has_prefix(name, info_prefix) {
-            let key = name.substring(start=info_prefix.length())
+            let key = name[info_prefix.length():].to_owned()
             match rec.info_get(key) {
               Some(v) => v
               None => "."
             }
           } else if has_prefix(name, fmt_prefix) {
-            let key = name.substring(start=fmt_prefix.length())
+            let key = name[fmt_prefix.length():].to_owned()
             match rec.format {
               Some(fmt) => {
                 let mut key_idx : Int32 = -1

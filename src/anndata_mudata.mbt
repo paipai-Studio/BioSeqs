@@ -30,7 +30,7 @@ pub fn mudata_new(
     let m = mods[k]
     for n in m.obs_names {
       if not(seen.contains(n)) {
-        seen.add(n)
+        seen.insert(n)
         outer.push(n)
       }
     }
@@ -43,7 +43,7 @@ pub fn mudata_new(
     for k in keys {
       let s : Set[String] = Set([])
       for n in mods[k].obs_names {
-        s.add(n)
+        s.insert(n)
       }
       sets.push(s)
     }

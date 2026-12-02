@@ -667,7 +667,7 @@ pub fn AlignNexusAlignment::column(
   if column < 0 || column >= self.alignment_length() {
     return None
   }
-  let output = StringBuilder(size_hint=self.sequences.length())
+  let output = StringBuilder(capacity=self.sequences.length())
   for sequence in self.sequences {
     output.write_char(
       sequence.aligned_sequence.unsafe_get(column).unsafe_to_char(),
@@ -891,7 +891,7 @@ pub fn AlignNexusAlignment::consensus(
       "NEXUS consensus minimum fraction must be between 0 and 1",
     )
   }
-  let output = StringBuilder(size_hint=self.alignment_length())
+  let output = StringBuilder(capacity=self.alignment_length())
   for column = 0; column < self.alignment_length(); column = column + 1 {
     let counts = Array::make(128, 0)
     let mut residues = 0
@@ -1696,7 +1696,7 @@ fn align_nexus_resolve_and_normalize_rows(
 ) -> Array[String] raise AlignNexusError {
   let resolved : Array[String] = []
   for row_index = 0; row_index < rows.length(); row_index = row_index + 1 {
-    let output = StringBuilder(size_hint=rows[row_index].length())
+    let output = StringBuilder(capacity=rows[row_index].length())
     for column = 0; column < rows[row_index].length(); column = column + 1 {
       let mut code = rows[row_index].unsafe_get(column).to_int()
       match format.match_character {
@@ -1736,7 +1736,7 @@ fn align_nexus_normalize_row(
   symbols : String,
   respect_case : Bool,
 ) -> String raise AlignNexusError {
-  let output = StringBuilder(size_hint=row.length())
+  let output = StringBuilder(capacity=row.length())
   let missing_code = missing_character.unsafe_get(0).to_int()
   let gap_code = gap_character.unsafe_get(0).to_int()
   for index = 0; index < row.length(); index = index + 1 {
@@ -1892,7 +1892,7 @@ fn align_nexus_remove_all_gap_columns(
   }
   let result : Array[String] = []
   for row in rows {
-    let output = StringBuilder(size_hint=width - removed)
+    let output = StringBuilder(capacity=width - removed)
     for column = 0; column < width; column = column + 1 {
       if keep[column] {
         output.write_char(row.unsafe_get(column).unsafe_to_char())
@@ -1930,8 +1930,8 @@ fn align_nexus_labels_equivalent(first : String, second : String) -> Bool {
   if first == second {
     return true
   }
-  let left = StringBuilder(size_hint=first.length())
-  let right = StringBuilder(size_hint=second.length())
+  let left = StringBuilder(capacity=first.length())
+  let right = StringBuilder(capacity=second.length())
   for index = 0; index < first.length(); index = index + 1 {
     let code = first.unsafe_get(index).to_int()
     left.write_char(
@@ -1965,7 +1965,7 @@ fn align_nexus_safe_name(id : String) -> String {
   if !quote {
     return id
   }
-  let output = StringBuilder(size_hint=id.length() + 2)
+  let output = StringBuilder(capacity=id.length() + 2)
   output.write_char('\'')
   for index = 0; index < id.length(); index = index + 1 {
     let code = id.unsafe_get(index).to_int()
@@ -1985,7 +1985,7 @@ fn align_nexus_output_fragment(
   end : Int32,
   gap_character : String,
 ) -> String {
-  let output = StringBuilder(size_hint=end - start)
+  let output = StringBuilder(capacity=end - start)
   let gap_code = gap_character.unsafe_get(0).to_int()
   for index = start; index < end; index = index + 1 {
     let code = row.unsafe_get(index).to_int()
@@ -1998,7 +1998,7 @@ fn align_nexus_output_fragment(
 
 ///|
 fn align_nexus_escape_double_quotes(value : String) -> String {
-  let output = StringBuilder(size_hint=value.length())
+  let output = StringBuilder(capacity=value.length())
   for index = 0; index < value.length(); index = index + 1 {
     let code = value.unsafe_get(index).to_int()
     output.write_char(code.unsafe_to_char())
@@ -2011,7 +2011,7 @@ fn align_nexus_escape_double_quotes(value : String) -> String {
 
 ///|
 fn align_nexus_remove_gaps(sequence : String) -> String {
-  let output = StringBuilder(size_hint=sequence.length())
+  let output = StringBuilder(capacity=sequence.length())
   for index = 0; index < sequence.length(); index = index + 1 {
     let code = sequence.unsafe_get(index).to_int()
     if code != '-'.to_int() {
@@ -2023,7 +2023,7 @@ fn align_nexus_remove_gaps(sequence : String) -> String {
 
 ///|
 fn align_nexus_remove_whitespace(value : String) -> String {
-  let output = StringBuilder(size_hint=value.length())
+  let output = StringBuilder(capacity=value.length())
   for index = 0; index < value.length(); index = index + 1 {
     let code = value.unsafe_get(index).to_int()
     if !align_nexus_is_whitespace(code) {
@@ -2130,7 +2130,7 @@ fn align_nexus_pad_right(value : String, width : Int32) -> String {
   if value.length() >= width {
     return value
   }
-  let output = StringBuilder(size_hint=width)
+  let output = StringBuilder(capacity=width)
   output.write_string(value)
   for _index = value.length(); _index < width; _index = _index + 1 {
     output.write_char(' ')

@@ -35,22 +35,6 @@ fn bench(label : String, iters : Int32, f : () -> Unit) -> Double {
 }
 
 ///|
-/// Measure how long `f` takes when called `iters` times; returns total us.
-/// Supports functions that may raise errors.
-fn bench_err(label : String, iters : Int32, f : () -> Unit) -> Double {
-  let ts = @mb.monotonic_clock_start()
-  for i = 0; i < iters; i = i + 1 {
-    f()
-  }
-  let elapsed_us = @mb.monotonic_clock_end(ts)
-  let per_iter = elapsed_us / iters.to_double()
-  println(
-    "\{label}: \{elapsed_us} us total, \{per_iter} us/iter (\{iters} iters)",
-  )
-  elapsed_us
-}
-
-///|
 
 ///|
 /// Generate a FASTA string with `n_records` records, each of length `seq_len`.
@@ -739,9 +723,7 @@ fn main {
   let bench_amp_bed = "chr1\t0\t500\tamp1\n"
   ignore(
     bench("samtools ampliconstats", 3, fn() {
-      ignore(@lib.samtools_ampliconstats(bam_file, bench_amp_bed)) catch {
-        _ => ()
-      }
+      ignore(@lib.samtools_ampliconstats(bam_file, bench_amp_bed))
     }),
   )
   let csq_ref = ">chr1\nATGAAACCCGGGTTTAAATAA\n"

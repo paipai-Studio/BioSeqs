@@ -19,11 +19,11 @@ fn cli_sub(argv : Array[String]) -> (String, Array[String]) {
   }
   if argv[0] == "samtools" || argv[0] == "bcftools" {
     if argv.length() >= 2 {
-      return (argv[1], argv[2:].to_array())
+      return (argv[1], argv[2:].to_owned())
     }
     return ("", [])
   }
-  (argv[0], argv[1:].to_array())
+  (argv[0], argv[1:].to_owned())
 }
 
 ///|

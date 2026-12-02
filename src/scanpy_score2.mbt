@@ -19,7 +19,7 @@ pub fn scanpy_score_genes_with_control(
   // Find indices of gene_list
   let gene_set = Set([])
   for g in gene_list {
-    gene_set.add(g)
+    gene_set.insert(g)
   }
   let target_indices = Array(capacity=0)
   for g in 0..<n_genes {
@@ -129,11 +129,11 @@ pub fn scanpy_score_cell_cycle_advanced(
   let n_cells = x.length()
   let gene_set_s = Set([])
   for g in s_genes {
-    gene_set_s.add(g)
+    gene_set_s.insert(g)
   }
   let gene_set_g2m = Set([])
   for g in g2m_genes {
-    gene_set_g2m.add(g)
+    gene_set_g2m.insert(g)
   }
   let result = Array(capacity=n_cells)
   for i in 0..<n_cells {

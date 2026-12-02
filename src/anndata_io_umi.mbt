@@ -30,12 +30,12 @@ pub fn anndata_read_umi_tools(
       let gene = fields[1].to_owned()
       let count = parse_double(fields[2].to_owned()).unwrap_or(0.0)
       if not(bc_set.contains(bc)) {
-        bc_set.add(bc)
+        bc_set.insert(bc)
         bc_idx[bc] = barcodes.length()
         barcodes.push(bc)
       }
       if not(gene_set.contains(gene)) {
-        gene_set.add(gene)
+        gene_set.insert(gene)
         gene_idx[gene] = genes.length()
         genes.push(gene)
       }

@@ -215,7 +215,7 @@ pub fn a2m_parse(text : String) -> A2mAlignment raise A2mError {
   if width == 0 {
     raise A2mError("A2M sequences must not be empty")
   }
-  let states_builder = StringBuilder(size_hint=width)
+  let states_builder = StringBuilder(capacity=width)
   for column = 0; column < width; column = column + 1 {
     let code = encoded_rows[0].unsafe_get(column).to_int()
     if a2m_is_upper(code) || code == '-'.to_int() {
@@ -243,7 +243,7 @@ pub fn a2m_parse(text : String) -> A2mAlignment raise A2mError {
         width.to_string(),
       )
     }
-    let normalized = StringBuilder(size_hint=width)
+    let normalized = StringBuilder(capacity=width)
     for column = 0; column < width; column = column + 1 {
       let code = encoded.unsafe_get(column).to_int()
       let state = states.unsafe_get(column).to_int()
@@ -378,7 +378,7 @@ pub fn A2mAlignment::column(self : A2mAlignment, column : Int32) -> String? {
   if column < 0 || column >= self.states.length() {
     return None
   }
-  let result = StringBuilder(size_hint=self.sequences.length())
+  let result = StringBuilder(capacity=self.sequences.length())
   for sequence in self.sequences {
     result.write_char(
       sequence.aligned_sequence.unsafe_get(column).unsafe_to_char(),
@@ -408,7 +408,7 @@ pub fn A2mAlignment::encoded_sequence(
     return None
   }
   let aligned = self.sequences[row].aligned_sequence
-  let result = StringBuilder(size_hint=self.states.length())
+  let result = StringBuilder(capacity=self.states.length())
   for column = 0; column < self.states.length(); column = column + 1 {
     let code = aligned.unsafe_get(column).to_int()
     if self.states.unsafe_get(column).to_int() == 'D'.to_int() {
@@ -703,7 +703,7 @@ pub fn A2mAlignment::match_projection(
   if match_count == 0 {
     raise A2mError("A2M alignment has no match columns to project")
   }
-  let states = StringBuilder(size_hint=match_count)
+  let states = StringBuilder(capacity=match_count)
   let mut emitted = 0
   while emitted < match_count {
     states.write_char('D')
@@ -711,7 +711,7 @@ pub fn A2mAlignment::match_projection(
   }
   let sequences : Array[A2mSequence] = []
   for sequence in self.sequences {
-    let row = StringBuilder(size_hint=match_count)
+    let row = StringBuilder(capacity=match_count)
     for column = 0; column < self.states.length(); column = column + 1 {
       if self.states.unsafe_get(column).to_int() == 'D'.to_int() {
         row.write_char(
@@ -883,7 +883,7 @@ fn a2m_validate_encoded_fragment(fragment : String) -> Unit raise A2mError {
 
 ///|
 fn a2m_normalize_aligned_sequence(sequence : String) -> String raise A2mError {
-  let result = StringBuilder(size_hint=sequence.length())
+  let result = StringBuilder(capacity=sequence.length())
   for index = 0; index < sequence.length(); index = index + 1 {
     let code = sequence.unsafe_get(index).to_int()
     if code == '-'.to_int() {
@@ -904,7 +904,7 @@ fn a2m_normalize_aligned_sequence(sequence : String) -> String raise A2mError {
 
 ///|
 fn a2m_remove_gaps(sequence : String) -> String {
-  let result = StringBuilder(size_hint=sequence.length())
+  let result = StringBuilder(capacity=sequence.length())
   for index = 0; index < sequence.length(); index = index + 1 {
     let code = sequence.unsafe_get(index).to_int()
     if code != '-'.to_int() {

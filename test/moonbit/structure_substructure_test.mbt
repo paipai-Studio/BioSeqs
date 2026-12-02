@@ -65,7 +65,7 @@ test "p2_34_materialise_copy_and_filter" {
   assert_eq(copy.len(), 3)
   copy.coords[0] = @src.Vector3::new(5.0, 5.0, 5.0)
   assert_eq(array.coords[0].x, 0.0)
-  let filtered = view.filter([true, false, true]) catch { _ => abort("filter") }
+  let filtered = view.filter([true, false, true])
   assert_eq(filtered.len(), 2)
   assert_eq(filtered.get_indices(), [0, 2])
   assert_eq(filtered.to_atom_array().len(), 2)

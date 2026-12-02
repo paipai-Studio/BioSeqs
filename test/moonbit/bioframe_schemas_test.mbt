@@ -94,7 +94,7 @@ test "bf_read_table: all-numeric first row → default header" {
 ///|
 test "bf_row_get: retrieve by column name" {
   let text = "chrom\tstart\tend\nchr1\t0\t100\n"
-  let (header, rows) = @src.bf_read_table(text)
+  let (_, rows) = @src.bf_read_table(text)
   match rows[0].field(0) {
     Some(v) => assert_eq(v, "chr1")
     None => assert_true(false)

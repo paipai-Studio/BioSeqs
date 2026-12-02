@@ -179,7 +179,7 @@ pub fn AtomGroup::trajectory_cluster_by_cutoff(
 ///|
 /// 从已聚类的轨迹中取第 k 个簇的"代表性帧"（RMSD 到簇质心最小的帧索引）。
 pub fn AtomGroup::trajectory_representative_frame(
-  self : AtomGroup,
+  _self : AtomGroup,
   cluster_result : MdaTrajCluster,
   k : Int32,
 ) -> Int32 {

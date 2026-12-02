@@ -537,10 +537,10 @@ pub fn omm_system_from_pdb_fast(pdb_text : String) -> OmmSystem {
   while i < lines_sv.length() {
     let ln = lines_sv[i].to_owned()
     if ln.length() >= 54 {
-      let rec = ln.substring(start=0, end=4)
-      if rec == "ATOM" || ln.substring(start=0, end=6) == "HETATM" {
-        let name = ln.substring(start=12, end=16).trim().to_owned()
-        let resname = ln.substring(start=17, end=20).trim().to_owned()
+      let rec = ln[0:4].to_owned()
+      if rec == "ATOM" || ln[0:6].to_owned() == "HETATM" {
+        let name = ln[12:16].to_owned().trim().to_owned()
+        let resname = ln[17:20].to_owned().trim().to_owned()
         let mut elem_upper = "C"
         let nc = name.length()
         let mut j = 0
@@ -673,17 +673,17 @@ pub fn omm_system_from_pdb_ff(
   let mut i : Int32 = 0
   while i < lines_sv.length() {
     let ln = lines_sv[i].to_owned()
-    let rec = if ln.length() >= 6 { ln.substring(start=0, end=6) } else { "" }
+    let rec = if ln.length() >= 6 { ln[0:6].to_owned() } else { "" }
     if rec == "ATOM  " ||
       rec == "HETATM" ||
-      (ln.length() >= 4 && ln.substring(start=0, end=4) == "ATOM") {
+      (ln.length() >= 4 && ln[0:4].to_owned() == "ATOM") {
       let name = if ln.length() >= 16 {
-        ln.substring(start=12, end=16).trim().to_owned()
+        ln[12:16].to_owned().trim().to_owned()
       } else {
         "X"
       }
       let resname = if ln.length() >= 20 {
-        ln.substring(start=17, end=20).trim().to_owned()
+        ln[17:20].to_owned().trim().to_owned()
       } else {
         "UNK"
       }

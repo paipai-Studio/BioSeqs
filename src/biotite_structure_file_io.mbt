@@ -68,7 +68,7 @@ pub fn biotite_detect_structure_format(content : String) -> String {
     }
     if tokens.length() >= 10 {
       let last = tokens[tokens.length() - 1]
-      if parse_double(last).is_some() {
+      if parse_double(last) is Some(_) {
         return "pqr"
       }
     }

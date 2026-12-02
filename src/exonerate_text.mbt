@@ -1890,8 +1890,8 @@ fn exonerate_text_flip_codons(
   if codon.length() != target.length() {
     raise ExonerateTextError("Exonerate codon rows have unequal widths")
   }
-  let first = StringBuilder(size_hint=codon.length())
-  let second = StringBuilder(size_hint=codon.length())
+  let first = StringBuilder(capacity=codon.length())
+  let second = StringBuilder(capacity=codon.length())
   for index = 0; index < codon.length(); index = index + 1 {
     let c = codon.unsafe_get(index).to_int()
     let t = target.unsafe_get(index).to_int()
@@ -2101,7 +2101,7 @@ fn exonerate_text_find_dot_run(text : String, from : Int32) -> (Int32, Int32) {
 
 ///|
 fn exonerate_text_remove_braces(text : String) -> String {
-  let output = StringBuilder(size_hint=text.length())
+  let output = StringBuilder(capacity=text.length())
   for index = 0; index < text.length(); index = index + 1 {
     let code = text.unsafe_get(index).to_int()
     if code != '{'.to_int() && code != '}'.to_int() {

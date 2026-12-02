@@ -92,7 +92,7 @@ pub fn MultipleSeqAlignment::column(
   if col < 0 || col >= self.get_alignment_length() {
     return None
   }
-  let buf = StringBuilder(size_hint=self.records.length())
+  let buf = StringBuilder(capacity=self.records.length())
   for rec in self.records {
     match rec.seq.get_char(col) {
       Some(c) => buf.write_char(c)

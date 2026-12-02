@@ -29,7 +29,7 @@ pub fn scanpy_scib_correct(
   let n = embedding.length()
   let batches = Set([])
   for b in batch {
-    batches.add(b)
+    batches.insert(b)
   }
   let n_batches = batches.length()
   match method_ {
@@ -228,7 +228,7 @@ fn scib_knn_mixing(
   let (knn_idx, _d) = scanpy_knn_distances(embedding, kk)
   let group_ids = Set([])
   for g in group {
-    group_ids.add(g)
+    group_ids.insert(g)
   }
   let global_counts : Map[Int32, Int32] = Map([], capacity=group_ids.length())
   for g in group {
@@ -323,7 +323,7 @@ pub fn scanpy_scib_pca_entropy(
   }
   let batch_ids = Set([])
   for b in batch {
-    batch_ids.add(b)
+    batch_ids.insert(b)
   }
   let n_batches = batch_ids.length()
   if n_batches <= 1 {
@@ -433,7 +433,7 @@ pub fn scanpy_scib_silhouette(
   }
   let groups = Set([])
   for g in group {
-    groups.add(g)
+    groups.insert(g)
   }
   let n_groups = groups.length()
   if n_groups < 2 {

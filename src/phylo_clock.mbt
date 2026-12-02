@@ -355,7 +355,7 @@ pub fn phylo_clock_ancestral(
   let outside : Array[Double] = Array::make(n_nodes * 4, 0.0)
   let site_chars : Array[StringBuilder] = Array(capacity=n_nodes)
   for id = 0; id < n_nodes; id = id + 1 {
-    site_chars.push(StringBuilder(size_hint=seq_len))
+    site_chars.push(StringBuilder(capacity=seq_len))
   }
 
   let mut log_likelihood = 0.0

@@ -136,7 +136,7 @@ test "vcf_merge_three_files" {
 
 ///|
 test "vcf_merge_sort_records_only_preserves_header" {
-  let a = @src.parse_vcf(merge_vcf_a)
+  let _a = @src.parse_vcf(merge_vcf_a)
   // 乱序 records
   let b_text : String = "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=1000>\n" +
     "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n" +

@@ -57,7 +57,7 @@ pub fn scanpy_highly_variable_genes_pearson_residuals(
     filtered.length()
   }
   for i in 0..<k {
-    hvg_set.add(filtered[i].0)
+    hvg_set.insert(filtered[i].0)
   }
   // Build result: (gene_index, is_hvg, variance)
   let result = Array(capacity=n_genes)

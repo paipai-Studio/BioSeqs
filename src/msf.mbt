@@ -577,7 +577,7 @@ pub fn MsfAlignment::column(self : MsfAlignment, column : Int32) -> String? {
   if column < 0 || column >= self.alignment_length() {
     return None
   }
-  let result = StringBuilder(size_hint=self.sequences.length())
+  let result = StringBuilder(capacity=self.sequences.length())
   for sequence in self.sequences {
     result.write_char(
       sequence.aligned_sequence.unsafe_get(column).unsafe_to_char(),
@@ -808,7 +808,7 @@ pub fn MsfAlignment::consensus(
     minimum_fraction > 1.0 {
     raise MsfError("MSF consensus minimum fraction must be between 0 and 1")
   }
-  let output = StringBuilder(size_hint=self.alignment_length())
+  let output = StringBuilder(capacity=self.alignment_length())
   for column = 0; column < self.alignment_length(); column = column + 1 {
     let counts = Array::make(128, 0)
     let mut residues = 0
@@ -1194,7 +1194,7 @@ fn msf_normalize_aligned_sequence(
   sequence : String,
   sequence_type : MsfSequenceType,
 ) -> String raise MsfError {
-  let output = StringBuilder(size_hint=sequence.length())
+  let output = StringBuilder(capacity=sequence.length())
   for index = 0; index < sequence.length(); index = index + 1 {
     let original = sequence.unsafe_get(index).to_int()
     let code = msf_upper_code(original)
@@ -1238,7 +1238,7 @@ fn msf_upper_code(code : Int32) -> Int32 {
 
 ///|
 fn msf_remove_gaps(sequence : String) -> String {
-  let output = StringBuilder(size_hint=sequence.length())
+  let output = StringBuilder(capacity=sequence.length())
   for index = 0; index < sequence.length(); index = index + 1 {
     let code = sequence.unsafe_get(index).to_int()
     if code != '-'.to_int() {
@@ -1395,7 +1395,7 @@ fn msf_pad_right(value : String, width : Int32, character : Char) -> String {
   if value.length() >= width {
     return value
   }
-  let output = StringBuilder(size_hint=width)
+  let output = StringBuilder(capacity=width)
   output.write_string(value)
   for _index = value.length(); _index < width; _index = _index + 1 {
     output.write_char(character)

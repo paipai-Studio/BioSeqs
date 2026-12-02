@@ -26,15 +26,6 @@ fn rmdup_key(rec : BamRecord) -> String {
 }
 
 ///|
-/// Return true when two BamRecords are considered identical duplicates
-/// (same ref + pos + qname).  samtools rmdup also checks CIGAR but we keep
-/// the coordinate-only check here — callers who need CIGAR-aware detection
-/// should use the SAM-text `pysam_rmdup` helper that already exists.
-fn rmdup_same_group(a : BamRecord, b : BamRecord) -> Bool {
-  a.qname == b.qname && a.ref_id == b.ref_id && a.pos == b.pos
-}
-
-///|
 /// Identify duplicate groups and keep the record with the highest MAPQ in
 /// each group.  Ties go to the record appearing first.
 ///
@@ -195,15 +186,15 @@ pub fn bam_rmdup_paired(bam : BamFile) -> BamFile {
     let arr = idx_by_qname[qname]
     if arr.length() == 2 {
       // Paired: keep both members
-      keep.add(arr[0])
-      keep.add(arr[1])
+      keep.insert(arr[0])
+      keep.insert(arr[1])
     } else {
       // Unpaired or multi-hit group: apply single-end rule
       let sub : Array[BamRecord] = arr.map(fn(idx) { bam.records[idx] })
       let sub_file = BamFile::{ header: bam.header, records: sub, }
       let keep_local = rmdup_keep_indices(sub_file)
       for li in keep_local {
-        keep.add(arr[li])
+        keep.insert(arr[li])
       }
     }
   }

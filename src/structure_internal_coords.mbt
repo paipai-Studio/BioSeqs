@@ -134,22 +134,6 @@ fn build_frame(
 }
 
 ///|
-/// Express global point p in local frame (origin, e1, e2, e3).
-fn to_local(
-  p : Vector3,
-  origin : Vector3,
-  e1 : Vector3,
-  e2 : Vector3,
-  e3 : Vector3,
-) -> Vector3 {
-  let d = p.sub(origin)
-  let x = d.dot(e1)
-  let y = d.dot(e2)
-  let z = d.dot(e3)
-  Vector3::new(x, y, z)
-}
-
-///|
 /// Map a local frame point back to global coordinates.
 fn to_global(
   lcl : Vector3,
@@ -729,7 +713,7 @@ fn place_cb(n : Vector3, ca : Vector3, c : Vector3) -> Vector3 {
   let v_cac = c.sub(ca).normalize()
   // 平分 N-CA 和 C-CA 的方向，取反向 = CB 方向
   let mid = v_can.add(v_cac).normalize()
-  let cb_dir = mid.scale(-1.0) // 反方向 = N-CA-C 的另一边
+  let _cb_dir = mid.scale(-1.0) // 反方向 = N-CA-C 的另一边
   // 但我们还需要精确的 N-CA-CB 键角 110°，以及 C-CA-CB 110°
   // 在平面内旋转 mid 方向以得到精确 110°
   // 简化：直接用 bond angle 在平面内旋转
@@ -752,7 +736,7 @@ fn place_cb(n : Vector3, ca : Vector3, c : Vector3) -> Vector3 {
 ///|
 /// Internal accumulator: tracks placed backbone + sidechain atoms
 /// as (name, res_idx, coord) tuples so we can chain geometric references.
-struct AtomPool {
+priv struct AtomPool {
   names : Array[String]
   res_idxs : Array[Int32]
   coords : Array[Vector3]
@@ -773,19 +757,6 @@ fn AtomPool::add(
   self.names.push(name)
   self.res_idxs.push(res_idx)
   self.coords.push(coord)
-}
-
-///|
-/// Find the coordinate of atom `name` within a specific residue.
-fn AtomPool::get(self : AtomPool, res_idx : Int32, name : String) -> Vector3? {
-  let mut i = 0
-  while i < self.names.length() {
-    if self.res_idxs[i] == res_idx && self.names[i] == name {
-      return Some(self.coords[i])
-    }
-    i = i + 1
-  }
-  None
 }
 
 ///|

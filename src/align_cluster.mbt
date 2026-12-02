@@ -984,7 +984,7 @@ pub fn get_aligned_sequences(
 ///|
 /// Create a string of repeated characters.
 fn repeat_char(c : Char, n : Int32) -> String {
-  let buf = StringBuilder(size_hint=n)
+  let buf = StringBuilder(capacity=n)
   for i = 0; i < n; i = i + 1 {
     buf.write_char(c)
   }

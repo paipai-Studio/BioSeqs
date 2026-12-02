@@ -245,7 +245,7 @@ pub fn AtomArray::distance_matrix(self : AtomArray) -> Array[Array[Double]] {
     while j < n {
       let d = self.coords[i].distance(self.coords[j])
       row[j] = d
-      let prev_row = result[j]
+      let _prev_row = result[j]
       // We can't easily write result[j][i] here since we only have capacity Array
       j = j + 1
     }
@@ -321,7 +321,7 @@ pub fn AtomArray::residue_contact_map(
 ) -> Array[Array[Bool]] {
   let starts = self.get_residue_starts()
   let n_res = starts.length()
-  let heavy = self.filter_heavy()
+  let _heavy = self.filter_heavy()
   let heavy_map = self.get_heavy_atom_indices()
   // We need per-residue heavy atom ranges
   let res_heavy_ranges : Array[(Int32, Int32)] = [] // (start_in_heavy, end_in_heavy)

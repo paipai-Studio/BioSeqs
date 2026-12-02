@@ -509,17 +509,17 @@ pub fn NpzArchive::names(self : NpzArchive) -> Array[String] {
 ///|
 fn npz_entry_payload(
   raw : String,
-  method : Int32,
+  comp_method : Int32,
   uncompressed_size : Int32,
 ) -> String raise NpzError {
-  if method == 0 {
+  if comp_method == 0 {
     raw
-  } else if method == 8 {
+  } else if comp_method == 8 {
     deflate_decode(raw, uncompressed_size) catch {
       _ => raise NpzError("NPZ entry failed DEFLATE decoding")
     }
   } else {
-    raise NpzError("Unsupported NPZ compression method: \{method}")
+    raise NpzError("Unsupported NPZ compression method: \{comp_method}")
   }
 }
 
@@ -551,7 +551,7 @@ pub fn npz_parse(content : String) -> NpzArchive raise NpzError {
     if q + 46 > n || npz_u32(content, q) != 0x02014B50 {
       raise NpzError("Malformed NPZ central directory")
     }
-    let method = npz_u16(content, q + 10)
+    let comp_method = npz_u16(content, q + 10)
     let comp_size = npz_u32(content, q + 20)
     let uncomp_size = npz_u32(content, q + 24)
     let name_len = npz_u16(content, q + 28)
@@ -561,11 +561,11 @@ pub fn npz_parse(content : String) -> NpzArchive raise NpzError {
     if q + 46 + name_len > n {
       raise NpzError("NPZ central directory name is truncated")
     }
-    let member = content[q + 46:q + 46 + name_len].to_owned()
-    let name = if npz_ends_with(member, ".npy") {
-      member[:member.length() - 4].to_owned()
+    let member_name = content[q + 46:q + 46 + name_len].to_owned()
+    let name = if npz_ends_with(member_name, ".npy") {
+      member_name[:member_name.length() - 4].to_owned()
     } else {
-      member
+      member_name
     }
     if local_offset + 30 > n || npz_u32(content, local_offset) != 0x04034B50 {
       raise NpzError("Malformed NPZ local file header")
@@ -577,7 +577,7 @@ pub fn npz_parse(content : String) -> NpzArchive raise NpzError {
       raise NpzError("NPZ entry data is truncated")
     }
     let raw = content[data_start:data_start + comp_size].to_owned()
-    let payload = npz_entry_payload(raw, method, uncomp_size)
+    let payload = npz_entry_payload(raw, comp_method, uncomp_size)
     let is_dir = name.length() > 0 && name.unsafe_get(name.length() - 1) == '/'
     if !is_dir {
       entries.push((name, npy_parse(payload)))
@@ -758,7 +758,7 @@ pub fn npz_load_atom_array(content : String) -> AtomArray raise NpzError {
   let elements = npz_string_annotation(archive, "element", n, "")
   let occupancies = npz_double_annotation(archive, "occupancy", n, 1.0)
   let b_factors = npz_double_annotation(archive, "b_factor", n, 0.0)
-  let altlocs = npz_string_annotation(archive, "altloc", n, " ")
+  let _altlocs = npz_string_annotation(archive, "altloc", n, " ")
   let atoms : Array[Atom] = Array(capacity=n)
   for i = 0; i < n; i = i + 1 {
     atoms.push(
@@ -800,7 +800,7 @@ pub fn npz_load_atom_array(content : String) -> AtomArray raise NpzError {
 
 ///|
 /// Save an `AtomArray` as NPZ content.
-pub fn npz_save_atom_array(array : AtomArray) -> String raise NpzError {
+pub fn npz_save_atom_array(array : AtomArray) -> String {
   let n = array.len()
   let coords : Array[Double] = Array(capacity=n * 3)
   for coord in array.coords {

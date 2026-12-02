@@ -100,13 +100,13 @@ test "arrops_complement: multiple intervals → gaps" {
 
 ///|
 test "arrops_complement: intervals cover entire range → empty" {
-  let (s, e) = @src.bf_arrops_complement_intervals([0, 500], [500, 1000], 1000)
+  let (s, _) = @src.bf_arrops_complement_intervals([0, 500], [500, 1000], 1000)
   assert_eq(s.length(), 0)
 }
 
 ///|
 test "arrops_complement: clips to chrom_end" {
-  let (s, e) = @src.bf_arrops_complement_intervals([0], [600], 500)
+  let (s, _) = @src.bf_arrops_complement_intervals([0], [600], 500)
   assert_eq(s.length(), 0)
 }
 
@@ -114,13 +114,13 @@ test "arrops_complement: clips to chrom_end" {
 
 ///|
 test "arrops_overlap: empty inputs → empty" {
-  let (ia, ib) = @src.bf_arrops_overlap_intervals([], [], [], [])
+  let (ia, _) = @src.bf_arrops_overlap_intervals([], [], [], [])
   assert_eq(ia.length(), 0)
 }
 
 ///|
 test "arrops_overlap: no overlap → empty" {
-  let (ia, ib) = @src.bf_arrops_overlap_intervals(
+  let (ia, _) = @src.bf_arrops_overlap_intervals(
     [0, 100],
     [50, 150],
     [200, 300],
@@ -132,7 +132,7 @@ test "arrops_overlap: no overlap → empty" {
 ///|
 test "arrops_overlap: half-open boundary does NOT count" {
   // A=[10,15), B=[15,25): 15 is exclusive → no overlap
-  let (ia, ib) = @src.bf_arrops_overlap_intervals([10], [15], [15], [25])
+  let (ia, _) = @src.bf_arrops_overlap_intervals([10], [15], [15], [25])
   assert_eq(ia.length(), 0)
 }
 
@@ -184,7 +184,7 @@ test "arrops_closest: ties → earlier wins" {
 
 ///|
 test "arrops_closest: overlapping still computes midpoint dist" {
-  let (idx, dist) = @src.bf_arrops_closest_intervals([0], [100], [25], [75])
+  let (_, dist) = @src.bf_arrops_closest_intervals([0], [100], [25], [75])
   assert_eq(dist[0], 0)
 }
 

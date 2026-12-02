@@ -133,7 +133,7 @@ fn parse_label(s : String, p : Int32) -> (String, Int32) {
   let first = char_u(s, q)
   if first == '"' || first == '\'' {
     let quote = first
-    let buf = StringBuilder(size_hint=8)
+    let buf = StringBuilder(capacity=8)
     let mut pos = q + 1
     while pos < n {
       let c = char_u(s, pos)
@@ -146,7 +146,7 @@ fn parse_label(s : String, p : Int32) -> (String, Int32) {
     return (buf.to_string(), pos)
   }
   // Unquoted label.
-  let buf = StringBuilder(size_hint=8)
+  let buf = StringBuilder(capacity=8)
   let mut pos = q
   while pos < n {
     let c = char_u(s, pos)

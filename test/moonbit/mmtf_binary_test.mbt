@@ -91,7 +91,7 @@ test "p2_30_load_structure_mmtf" {
 test "p2_30_text_reader_still_works" {
   let structure = @src.mmtf_sample()
   let text = @src.mmtf_write_text(structure)
-  let back = @src.mmtf_read_text(text) catch { _ => abort("mmtf_read_text") }
+  let back = @src.mmtf_read_text(text)
   assert_eq(back.total_num_models, structure.total_num_models)
   assert_eq(back.get_num_models(), structure.get_num_models())
 }

@@ -67,7 +67,7 @@ test "p2_32_npz_stored_roundtrip" {
       _ => abort("to_ints")
     }
   assert_eq(ids, [7])
-  assert_true(parsed.get("missing").is_none())
+  assert_true(parsed.get("missing") is None)
 }
 
 ///|

@@ -383,10 +383,7 @@ fn extra_contig_id(bam : BamFile, name : String) -> Int32 {
 /// `samtools ampliconstats`: per-amplicon read counts, strand split, proper
 /// pairs, mean depth and covered fraction over the BED intervals (BED is
 /// 0-based, half-open).
-pub fn samtools_ampliconstats(
-  bam : BamFile,
-  bed : String,
-) -> String raise PysamCliError {
+pub fn samtools_ampliconstats(bam : BamFile, bed : String) -> String {
   let sb = StringBuilder()
   sb.write_string("# ampliconstats\n")
   sb.write_string(

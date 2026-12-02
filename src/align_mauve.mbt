@@ -602,7 +602,7 @@ fn align_mauve_validate_aligned_sequence(
 
 ///|
 fn align_mauve_remove_gaps(sequence : String) -> String {
-  let output = StringBuilder(size_hint=sequence.length())
+  let output = StringBuilder(capacity=sequence.length())
   for index in 0..<sequence.length() {
     let base = sequence.unsafe_get(index).unsafe_to_char()
     if base != '-' {
@@ -616,7 +616,7 @@ fn align_mauve_remove_gaps(sequence : String) -> String {
 fn align_mauve_reverse_complement(
   sequence : String,
 ) -> String raise AlignMauveError {
-  let output = StringBuilder(size_hint=sequence.length())
+  let output = StringBuilder(capacity=sequence.length())
   let mut index = sequence.length() - 1
   while index >= 0 {
     output.write_char(
@@ -2087,7 +2087,7 @@ pub fn align_mauve_reconstruct_sequence(
       }
     }
   }
-  let output = StringBuilder(size_hint=length)
+  let output = StringBuilder(capacity=length)
   for base in sequence {
     output.write_char(base)
   }

@@ -95,7 +95,7 @@ pub fn scanpy_velocity_graph(
     let keep = Set([])
     for kk in 0..<k {
       if kk < indices.length() {
-        keep.add(indices[kk])
+        keep.insert(indices[kk])
       }
     }
     for j in 0..<n {

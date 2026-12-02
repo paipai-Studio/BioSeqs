@@ -288,7 +288,7 @@ pub fn scanpy_paga_groups(
   // Count groups
   let group_set = Set([])
   for l in labels {
-    group_set.add(l)
+    group_set.insert(l)
   }
   let groups = group_set.length()
   // Compute inter-group connectivity

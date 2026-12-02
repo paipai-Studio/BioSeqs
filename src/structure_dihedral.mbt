@@ -330,7 +330,7 @@ pub fn AtomArray::all_side_chain_dihedrals(
     return result
   }
   let s = starts[ri]
-  let rn = self.res_names[s]
+  let _rn = self.res_names[s]
   // Try χ¹..χ⁴ and collect those that work
   let mut ci = 1
   while ci <= 4 {

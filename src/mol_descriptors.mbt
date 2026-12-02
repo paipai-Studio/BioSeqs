@@ -1014,7 +1014,7 @@ pub fn mol_kappa2(mol : Molecule) -> Double {
 /// 基于环数和平均环大小的复杂度度量。
 pub fn mol_kappa3(mol : Molecule) -> Double {
   let rings = mol_find_rings(mol)
-  let n = mol.atoms.length()
+  let _n = mol.atoms.length()
   let heavy = mol_heavy_atom_count(mol)
   let nc = if heavy <= 0 { 1.0 } else { heavy.to_double() }
   let nr = rings.length().to_double()

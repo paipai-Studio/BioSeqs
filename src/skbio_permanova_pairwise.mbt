@@ -201,7 +201,7 @@ pub fn skbio_permanova_pairwise(
   // Get unique groups
   let group_set : Set[String] = Set([])
   for g in grouping {
-    group_set.add(g)
+    group_set.insert(g)
   }
   let groups = group_set.to_array()
   groups.sort()

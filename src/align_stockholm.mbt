@@ -756,7 +756,7 @@ pub fn AlignStockholmAlignment::column(
   if column < 0 || column >= self.alignment_length() {
     return None
   }
-  let output = StringBuilder(size_hint=self.sequences.length())
+  let output = StringBuilder(capacity=self.sequences.length())
   for sequence in self.sequences {
     output.write_char(
       sequence.aligned_sequence.unsafe_get(column).unsafe_to_char(),
@@ -1037,7 +1037,7 @@ pub fn AlignStockholmAlignment::consensus(
       "Stockholm consensus ambiguous symbol must be one character",
     )
   }
-  let output = StringBuilder(size_hint=self.alignment_length())
+  let output = StringBuilder(capacity=self.alignment_length())
   for column = 0; column < self.alignment_length(); column = column + 1 {
     let symbols : Array[Int32] = []
     let counts : Array[Int32] = []
@@ -1714,7 +1714,7 @@ fn align_stockholm_prepare_rows(
   }
   let normalized : Array[String] = []
   for row in rows {
-    let output = StringBuilder(size_hint=width)
+    let output = StringBuilder(capacity=width)
     for column = 0; column < width; column = column + 1 {
       if !all_gap[column] {
         let code = row.unsafe_get(column).to_int()
@@ -1725,7 +1725,7 @@ fn align_stockholm_prepare_rows(
     }
     normalized.push(output.to_string())
   }
-  let operation_output = StringBuilder(size_hint=width)
+  let operation_output = StringBuilder(capacity=width)
   for column = 0; column < width; column = column + 1 {
     if !all_gap[column] {
       operation_output.write_char(operations[column].unsafe_to_char())
@@ -2056,7 +2056,7 @@ fn align_stockholm_infer_operations(
   } else {
     sequences[0].aligned_sequence.length()
   }
-  let output = StringBuilder(size_hint=width)
+  let output = StringBuilder(capacity=width)
   for column = 0; column < width; column = column + 1 {
     let mut has_gap = false
     for sequence in sequences {
@@ -2072,7 +2072,7 @@ fn align_stockholm_infer_operations(
 
 ///|
 fn align_stockholm_render_row(row : String, operations : String) -> String {
-  let output = StringBuilder(size_hint=row.length())
+  let output = StringBuilder(capacity=row.length())
   for column = 0; column < row.length(); column = column + 1 {
     let code = row.unsafe_get(column).to_int()
     if code == '-'.to_int() &&
@@ -2090,7 +2090,7 @@ fn align_stockholm_render_letter_annotation(
   sequence : AlignStockholmSequence,
   value : String,
 ) -> String {
-  let output = StringBuilder(size_hint=sequence.aligned_sequence.length())
+  let output = StringBuilder(capacity=sequence.aligned_sequence.length())
   let mut residue = 0
   for column = 0
       column < sequence.aligned_sequence.length()
@@ -2124,7 +2124,7 @@ fn align_stockholm_remove_columns(
   value : String,
   removed : Array[Bool],
 ) -> String {
-  let output = StringBuilder(size_hint=value.length())
+  let output = StringBuilder(capacity=value.length())
   for index = 0; index < value.length(); index = index + 1 {
     if !removed[index] {
       output.write_char(value.unsafe_get(index).unsafe_to_char())
@@ -2146,7 +2146,7 @@ fn align_stockholm_count_true(values : Array[Bool]) -> Int32 {
 
 ///|
 fn align_stockholm_remove_gaps(sequence : String) -> String {
-  let output = StringBuilder(size_hint=sequence.length())
+  let output = StringBuilder(capacity=sequence.length())
   for index = 0; index < sequence.length(); index = index + 1 {
     let code = sequence.unsafe_get(index).to_int()
     if code != '-'.to_int() && code != '.'.to_int() {
@@ -2158,7 +2158,7 @@ fn align_stockholm_remove_gaps(sequence : String) -> String {
 
 ///|
 fn align_stockholm_remove_character(value : String, target : Int32) -> String {
-  let output = StringBuilder(size_hint=value.length())
+  let output = StringBuilder(capacity=value.length())
   for index = 0; index < value.length(); index = index + 1 {
     let code = value.unsafe_get(index).to_int()
     if code != target {
@@ -2173,7 +2173,7 @@ fn align_stockholm_normalize_row(
   row : String,
 ) -> String raise AlignStockholmError {
   align_stockholm_validate_printed_row(row)
-  let output = StringBuilder(size_hint=row.length())
+  let output = StringBuilder(capacity=row.length())
   for index = 0; index < row.length(); index = index + 1 {
     let code = row.unsafe_get(index).to_int()
     output.write_char(
@@ -2454,7 +2454,7 @@ fn align_stockholm_pad_right(value : String, width : Int32) -> String {
   if value.length() >= width {
     return value
   }
-  let output = StringBuilder(size_hint=width)
+  let output = StringBuilder(capacity=width)
   output.write_string(value)
   for _index = value.length(); _index < width; _index = _index + 1 {
     output.write_char(' ')

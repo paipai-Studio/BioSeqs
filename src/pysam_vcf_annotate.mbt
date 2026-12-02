@@ -42,10 +42,10 @@ pub fn annot_match_mode_overlap() -> AnnotMatchMode {
 /// 注意：bedtools.mbt 也定义了 BedInterval，我们这里用 AnnotBedInterval
 /// 避免重复声明错误。
 pub struct AnnotBedInterval {
-  pub chrom : String
-  pub start : Int32
-  pub end : Int32
-  pub value : String
+  chrom : String
+  start : Int32
+  end : Int32
+  value : String
 }
 
 ///|

@@ -100,7 +100,7 @@ fn skbp_coords_to_dm(coords : Array[Array[Double]]) -> Array[Array[Double]] {
 // ---------------------------------------------------------------------------
 
 ///|
-struct PilotEst {
+priv struct PilotEst {
   group_means : Array[Array[Double]]
   sigma2 : Double
   k : Int32

@@ -203,7 +203,7 @@ pub fn OmmTrajectorySample::total_energy(
 ///|
 /// 能量统计：(mean, stddev, min, max)。
 pub fn OmmTrajectorySample::energy_stats(
-  self : OmmTrajectorySample,
+  _self : OmmTrajectorySample,
   e : Array[Double],
 ) -> (Double, Double, Double, Double) {
   let n = e.length()

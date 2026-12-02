@@ -39,21 +39,6 @@ fn mda_rama_classify(phi : Double, psi : Double) -> Int32 {
 }
 
 ///|
-fn mda_rama_region_name(r : Int32) -> String {
-  if r == 1 {
-    "alpha"
-  } else if r == 2 {
-    "beta"
-  } else if r == 3 {
-    "ppII"
-  } else if r < 0 {
-    "disallowed"
-  } else {
-    "coil"
-  }
-}
-
-///|
 /// AtomGroup 全轨迹 Ramachandran 分析。
 /// 自动按残基边界计算每残基每帧的 φ/ψ 二面角。
 pub fn AtomGroup::ramachandran_trajectory(

@@ -36,31 +36,6 @@ pub struct SkbioDpcoaResult {
 // ---------------------------------------------------------------------------
 
 ///|
-/// 对每个节点返回累计 depth（从 root 到该节点的累计分支长度），以及所有
-/// tip 的 depth + root path。这是一个 O(N) 的 preorder 遍历。
-fn skbd_dpcoa_compute_depths(
-  node : SkbioNode,
-  parent_depth : Double,
-  tip_names : Array[String],
-  tip_depths : Array[Double],
-) -> Unit {
-  let my_depth = parent_depth + node.length
-  if node.is_tip() {
-    match node.name {
-      Some(n) => {
-        tip_names.push(n)
-        tip_depths.push(my_depth)
-      }
-      None => ()
-    }
-  } else {
-    for child in node.children {
-      skbd_dpcoa_compute_depths(child, my_depth, tip_names, tip_depths)
-    }
-  }
-}
-
-///|
 /// 在 tree 中收集每个 tip 到 LCA 的 depth。做法：preorder 遍历，对每个 tip
 /// 记录从 root 到它的路径上所有祖先的 name → depth 映射。然后对任意两个
 /// tip 做路径交集取最深公共节点。
@@ -72,7 +47,7 @@ fn skbd_dpcoa_compute_depths(
 /// - 遇到 tip 时保存它的 ancestor_depths 快照
 ///
 /// 最后对每对 tip 从快照交集里找最深的公共祖先。
-struct AncestorSnapshot {
+priv struct AncestorSnapshot {
   names : Array[String]
   depths : Array[Double]
 }
@@ -139,7 +114,7 @@ fn skbd_dpcoa_lca_depth(a : AncestorSnapshot, b : AncestorSnapshot) -> Double {
   let mut best = 0.0
   for i = 0; i < a.names.length(); i = i + 1 {
     let na = a.names[i]
-    let da = a.depths[i]
+    let _da = a.depths[i]
     // 在 b 里找
     for j = 0; j < b.names.length(); j = j + 1 {
       if b.names[j] == na && b.depths[j] > best {

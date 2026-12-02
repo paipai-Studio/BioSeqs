@@ -24,7 +24,7 @@ pub fn infer_element(atom_name : String) -> String {
   while stripped.length() > 0 {
     let last = stripped[stripped.length() - 1]
     if last >= '0' && last <= '9' {
-      stripped = stripped[:stripped.length() - 1].to_string()
+      stripped = stripped[:stripped.length() - 1].to_owned()
     } else {
       break
     }

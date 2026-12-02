@@ -514,7 +514,7 @@ pub fn base_pairs_edge(
 fn AtomArray::biotite_glycosidic_orientation(
   self : AtomArray,
   first : Int32,
-  second : Int32,
+  _second : Int32,
 ) -> GlycosidicBond {
   let starts = self.get_residue_starts()
   let ends = self.get_residue_ends()

@@ -149,7 +149,7 @@ pub fn Substructure::get_element(
 pub fn Substructure::filter(
   self : Substructure,
   mask : Array[Bool],
-) -> Substructure raise SubstructureError {
+) -> Substructure {
   let selected : Array[Int32] = Array(capacity=self.indices.length())
   for i = 0; i < self.indices.length(); i = i + 1 {
     if i < mask.length() && mask[i] {

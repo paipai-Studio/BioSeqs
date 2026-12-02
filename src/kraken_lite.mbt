@@ -127,7 +127,7 @@ fn kraken_extract_kmers(sequence : String, k : Int32) -> Array[String] {
     return out
   }
   for start = 0; start < n - k + 1; start = start + 1 {
-    let sb = StringBuilder(size_hint=k)
+    let sb = StringBuilder(capacity=k)
     let mut valid = true
     for offset = 0; offset < k; offset = offset + 1 {
       let base = kraken_normalize_base(
@@ -161,7 +161,7 @@ fn kraken_complement_base(c : Char) -> Char {
 ///|
 /// 反向互补(非 A/C/G/T 视为 N).
 fn kraken_revcomp(seq : String) -> String {
-  let sb = StringBuilder(size_hint=seq.length())
+  let sb = StringBuilder(capacity=seq.length())
   let mut i = seq.length() - 1
   while i >= 0 {
     let c = seq.unsafe_get(i).unsafe_to_char()

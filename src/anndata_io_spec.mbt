@@ -324,7 +324,7 @@ fn anndata_obs_var_unique_values(values : Array[String]) -> Array[String] {
   let out : Array[String] = Array(capacity=0)
   for v in values {
     if not(seen.contains(v)) {
-      seen.add(v)
+      seen.insert(v)
       out.push(v)
     }
   }

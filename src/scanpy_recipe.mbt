@@ -86,7 +86,7 @@ pub fn scanpy_recipe_seurat(
   let n_select = if n_top_genes < n_genes { n_top_genes } else { n_genes }
   let hvg_set : Set[Int32] = Set([], capacity=n_select)
   for i in 0..<n_select {
-    hvg_set.add(dispersions[i].1)
+    hvg_set.insert(dispersions[i].1)
   }
   // Step 4: Scale to unit variance, keep only HVGs
   let result = Array(capacity=n_cells)

@@ -283,7 +283,7 @@ pub fn labels_with_unlabeled_get_unique_labels(
   for i in 0..<field.labels.length() {
     if field.is_labeled[i] {
       if not(seen.contains(field.labels[i])) {
-        seen.add(field.labels[i])
+        seen.insert(field.labels[i])
         result.push(field.labels[i])
       }
     }

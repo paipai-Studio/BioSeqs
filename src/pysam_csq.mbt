@@ -14,7 +14,7 @@
 // ============================================================================
 
 ///|
-struct CsqModel {
+priv struct CsqModel {
   gene : String
   id : String
   chrom : String

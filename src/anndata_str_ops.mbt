@@ -172,7 +172,7 @@ pub fn anndata_obs_unique(adata : AnnData, key : String) -> Array[String] {
   let result : Array[String] = Array(capacity=vals.length())
   for v in vals {
     if not(seen.contains(v)) {
-      seen.add(v)
+      seen.insert(v)
       result.push(v)
     }
   }
@@ -190,7 +190,7 @@ pub fn anndata_var_unique(adata : AnnData, key : String) -> Array[String] {
   let result : Array[String] = Array(capacity=vals.length())
   for v in vals {
     if not(seen.contains(v)) {
-      seen.add(v)
+      seen.insert(v)
       result.push(v)
     }
   }

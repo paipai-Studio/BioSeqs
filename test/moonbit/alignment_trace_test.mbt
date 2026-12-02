@@ -55,9 +55,9 @@ test "p1_23_gapped_pair_roundtrip" {
 ///|
 test "p1_23_attach_and_read_trace" {
   let traced = @src.alignment_with_trace(trace_alignment)
-  assert_true(traced.trace().is_some())
+  assert_true(traced.trace() is Some(_))
   assert_eq(traced.trace().unwrap().depth(), 2)
-  assert_true(trace_alignment.trace().is_none())
+  assert_true(trace_alignment.trace() is None)
   let retraced = trace_alignment.set_trace(
     @src.alignment_build_trace(trace_alignment),
   )

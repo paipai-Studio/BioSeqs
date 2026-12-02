@@ -369,7 +369,7 @@ pub fn vcf_merge_stats(
   let contigs : Set[String] = Set(Array(capacity=merged.records.length()))
   let mut ri = 0
   while ri < merged.records.length() {
-    let _ = contigs.add(merged.records[ri].chrom)
+    let _ = contigs.insert(merged.records[ri].chrom)
     ri = ri + 1
   }
   (total_input_records, merged.records.length(), contigs.length())

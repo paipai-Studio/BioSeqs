@@ -9,7 +9,7 @@
 
 ///|
 /// One run-length encoded code-length token for the dynamic block header.
-struct BgzfClToken {
+priv struct BgzfClToken {
   sym : Int32
   extra_bits : Int32
   extra_val : Int32

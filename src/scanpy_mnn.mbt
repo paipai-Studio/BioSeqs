@@ -45,7 +45,7 @@ fn scanpy_mnn_nearest(d2 : Array[Double], kk : Int32) -> Set[Int32] {
   let s : Set[Int32] = Set([], capacity=0)
   let t_max = if kk < order.length() { kk } else { order.length() }
   for t = 0; t < t_max; t = t + 1 {
-    s.add(order[t])
+    s.insert(order[t])
   }
   s
 }

@@ -43,7 +43,7 @@ pub fn anndata_concat_advanced(
   for a in adatas {
     let s : Set[String] = Set([])
     for n in a.var_names {
-      s.add(n)
+      s.insert(n)
     }
     var_sets.push(s)
   }
@@ -71,7 +71,7 @@ pub fn anndata_concat_advanced(
     for a in adatas {
       for n in a.var_names {
         if not(seen.contains(n)) {
-          seen.add(n)
+          seen.insert(n)
           result.push(n)
         }
       }

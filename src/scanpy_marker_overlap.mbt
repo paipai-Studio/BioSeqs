@@ -33,7 +33,7 @@ pub fn scanpy_marker_gene_overlap(
     }
     let computed_set : Set[String] = Set([], capacity=n_take)
     for j in 0..<n_take {
-      computed_set.add(computed_markers[g][j])
+      computed_set.insert(computed_markers[g][j])
     }
     let group_name = "group_" + g.to_string()
     let overlaps : Map[String, Double] = Map([], capacity=0)
@@ -91,7 +91,7 @@ pub fn scanpy_marker_overlap_coefficient(
     }
     let computed_set : Set[String] = Set([], capacity=n_take)
     for j in 0..<n_take {
-      computed_set.add(computed_markers[g][j])
+      computed_set.insert(computed_markers[g][j])
     }
     let group_name = "group_" + g.to_string()
     let overlaps : Map[String, Double] = Map([], capacity=0)

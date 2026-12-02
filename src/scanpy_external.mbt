@@ -25,7 +25,7 @@ pub fn scanpy_harmonize(
   // Count batches
   let batch_set = Set([])
   for i in 0..<n_cells {
-    batch_set.add(batch_labels[i])
+    batch_set.insert(batch_labels[i])
   }
   let n_batches = batch_set.length()
   // Work on a copy
@@ -104,7 +104,7 @@ pub fn scanpy_bbknn(
   let n = embedding.length()
   let batch_set = Set([])
   for i in 0..<n {
-    batch_set.add(batch_labels[i])
+    batch_set.insert(batch_labels[i])
   }
   let n_batches = batch_set.length()
   let n_total_neighbors = n_neighbors_per_batch * n_batches

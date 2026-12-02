@@ -28,7 +28,7 @@ fn bstr_ones(n : Int32) -> BStr {
 ///|
 /// Serialize to a Biopython-style ``"01101"`` key.
 fn bstr_key(bs : BStr) -> String {
-  let sb = StringBuilder(size_hint=bs.bits.length())
+  let sb = StringBuilder(capacity=bs.bits.length())
   for b in bs.bits {
     sb.write_char(if b { '1' } else { '0' })
   }
@@ -922,7 +922,7 @@ fn validate_alignment(
 
 ///|
 fn resample_sequence(seq : String, columns : Array[Int32]) -> String {
-  let sb = StringBuilder(size_hint=columns.length())
+  let sb = StringBuilder(capacity=columns.length())
   for j in columns {
     sb.write_char(seq.unsafe_get(j).to_int().unsafe_to_char())
   }

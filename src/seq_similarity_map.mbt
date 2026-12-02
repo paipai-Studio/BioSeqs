@@ -29,7 +29,7 @@ pub fn seq_similarity_map(
   if rn >= k {
     let mut i = 0
     while i <= rn - k {
-      let _ = ref_set.add(r[i:i + k].to_owned())
+      let _ = ref_set.insert(r[i:i + k].to_owned())
       i = i + 1
     }
   }
@@ -40,7 +40,7 @@ pub fn seq_similarity_map(
     if window >= k {
       let mut j = 0
       while j <= window - k {
-        let _ = win.add(q[i + j:i + j + k].to_owned())
+        let _ = win.insert(q[i + j:i + j + k].to_owned())
         j = j + 1
       }
     }

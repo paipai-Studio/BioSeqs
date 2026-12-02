@@ -7,7 +7,7 @@
 // ============================================================================
 
 ///|
-struct BgzfBitWriter {
+priv struct BgzfBitWriter {
   buf : StringBuilder
   mut acc : Int32
   mut nbits : Int32
@@ -111,7 +111,7 @@ fn bgzf_fixed_dist_symbol(d : Int32) -> (Int32, Int32, Int32) {
 /// length/distance pair. Length and distance symbols are already resolved to
 /// their DEFLATE symbol numbers plus extra-bit payloads, so both the fixed and
 /// the dynamic Huffman encoders can replay the same token stream.
-struct BgzfToken {
+priv struct BgzfToken {
   lit : Int32
   len_sym : Int32
   len_extra_bits : Int32
@@ -281,12 +281,6 @@ fn bgzf_fixed_emit(tokens : Array[BgzfToken]) -> String {
   }
   bw.put(lit_codes[256], lit_lens[256])
   bw.finish()
-}
-
-///|
-/// Compress `payload` into a single fixed-Huffman DEFLATE stream (BFINAL=1).
-fn bgzf_fixed_compress(payload : String) -> String {
-  bgzf_fixed_emit(bgzf_lz77_tokens(payload))
 }
 
 ///|

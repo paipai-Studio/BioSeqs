@@ -11,8 +11,6 @@
 ///|
 /// Genotype call mode, matching bcftools call -c / -m flags.
 pub enum BcfCallMode {
-  /// `-c` : consensus calling — one REF/ALT pair per site
-  Consensus
   /// `-m` : multiallelic calling — up to 3 alleles per site
   Multiallelic
 }
@@ -54,7 +52,7 @@ pub fn call_genotype_pl(
   if total == 0 {
     return (0, 0.0, ["99", "99", "99"])
   }
-  let alt_f = alt_count.to_double() / total.to_double()
+  let _alt_f = alt_count.to_double() / total.to_double()
   // Diploid prior: 0.25 / 0.5 / 0.25
   let prior_rr : Double = 0.25
   let prior_ra : Double = 0.5

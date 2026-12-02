@@ -291,7 +291,7 @@ pub fn TabixFile::fetch(
     return []
   }
   // Run Tabix query to get candidate chunks (binning filter)
-  let result = tabix_query(self.index, ref_id, beg, end)
+  let _result = tabix_query(self.index, ref_id, beg, end)
   // For our in-memory model, chunks are synthetic so we just scan lines
   // within the header-skip zone and apply the per-line column filter.
   let out : Array[String] = Array(capacity=0)

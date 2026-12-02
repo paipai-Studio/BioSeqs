@@ -922,12 +922,12 @@ pub fn AtomArray::filter_intersection(
 ) -> AtomArray {
   let n_other = other.len()
   let keys_other : Array[String] = Array(capacity=n_other)
-  for idx in 0..<n_other {
+  for _idx in 0..<n_other {
     let key = "${other.chain_ids[idx]}-${other.res_ids[idx]}-${other.res_names[idx]}-${other.names[idx]}"
     keys_other.push(key)
   }
   let mask : Array[Bool] = []
-  for idx2 in 0..<self.len() {
+  for _idx2 in 0..<self.len() {
     let key = "${self.chain_ids[idx2]}-${self.res_ids[idx2]}-${self.res_names[idx2]}-${self.names[idx2]}"
     let mut found = false
     for k in keys_other {
@@ -1216,7 +1216,7 @@ pub fn AtomArray::annotate_sse(self : AtomArray) -> PseaResult {
   let mut seq_num : Int32 = 0
   let mut k = 0
   while k < cas.length() {
-    let (res_i, atom_i) = cas[k]
+    let (_res_i, atom_i) = cas[k]
     let chain = self.chain_ids[atom_i]
     if chain != prev_chain {
       seq_num = 0 // restart chain-local numbering
@@ -1498,9 +1498,9 @@ fn pad_right_pdb(s : String, width : Int32, c : Char) -> String {
 fn format_fixed_pdb(v : Double, width : Int32, decimals : Int32) -> String {
   let neg = v < 0.0
   let av = if neg { -v } else { v }
-  let mult = 10.0.pow(decimals.to_double())
+  let mult = @math.pow(10.0, decimals.to_double())
   let total = (av * mult + 0.5).to_int()
-  let div = 10.0.pow(decimals.to_double()).to_int()
+  let div = @math.pow(10.0, decimals.to_double()).to_int()
   let int_part = total / div
   let frac_part = total - int_part * div
   let int_s = int_part.to_string()

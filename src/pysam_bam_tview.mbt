@@ -107,7 +107,7 @@ pub fn bam_tview(
 fn render_tview_read(
   sb : StringBuilder,
   rec : BamRecord,
-  header : BamHeader,
+  _header : BamHeader,
   w_beg : Int32,
   w_end : Int32,
 ) -> Unit {

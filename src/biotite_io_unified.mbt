@@ -350,10 +350,7 @@ pub fn save_structure(
       }
       pqr_write(PqrStructure::new(atoms))
     }
-    "npz" =>
-      npz_save_atom_array(array) catch {
-        NpzError(msg) => raise StructureIOError(msg)
-      }
+    "npz" => npz_save_atom_array(array)
     _ => raise StructureIOError("Unsupported structure format: \{format}")
   }
 }

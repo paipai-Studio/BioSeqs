@@ -325,7 +325,7 @@ pub fn AlignExonerateAlignment::num_operations(
 pub fn AlignExonerateAlignment::operation_codes(
   self : AlignExonerateAlignment,
 ) -> String {
-  let output = StringBuilder(size_hint=self.operations.length())
+  let output = StringBuilder(capacity=self.operations.length())
   for operation in self.operations {
     output.write_string(operation.code)
   }

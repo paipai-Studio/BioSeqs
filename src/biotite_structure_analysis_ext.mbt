@@ -36,18 +36,6 @@ pub fn AtomArrayStack::average(self : AtomArrayStack) -> AtomArray {
 }
 
 ///|
-fn AtomArray::biotite_atom_coordinates(
-  self : AtomArray,
-) -> Array[AtomCoordinate] {
-  let result : Array[AtomCoordinate] = Array(capacity=self.len())
-  for i = 0; i < self.len(); i = i + 1 {
-    let coord = self.coords[i]
-    result.push(AtomCoordinate::{ x: coord.x, y: coord.y, z: coord.z, })
-  }
-  result
-}
-
-///|
 fn AtomArray::biotite_atoms_for_analysis(self : AtomArray) -> Array[Atom] {
   let result : Array[Atom] = Array(capacity=self.len())
   for i = 0; i < self.len(); i = i + 1 {

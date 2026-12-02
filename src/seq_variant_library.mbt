@@ -329,7 +329,7 @@ pub fn seq_reverse_translate_degenerate(
           let bases : Set[Char] = Set([])
           for cd in codons {
             if cd.length() == 3 {
-              let _ = bases.add(cd.unsafe_get(offset).unsafe_to_char())
+              let _ = bases.insert(cd.unsafe_get(offset).unsafe_to_char())
             }
           }
           let _ = sb.write_char(seq_var_iupac_from_set(bases))

@@ -256,7 +256,7 @@ pub fn rdkit_recap_decompose(mol : Molecule) -> Array[RdkitRecapFragment] {
       let (sub, _) = pair
       let smi = mol_to_smiles(mol_perceive_aromaticity(sub))
       if smi.length() > 0 && !seen.contains(smi) {
-        seen.add(smi)
+        seen.insert(smi)
         out.push(RdkitRecapFragment::{ smiles: smi, rule, })
       }
     }

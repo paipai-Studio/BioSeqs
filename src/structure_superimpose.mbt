@@ -101,7 +101,7 @@ pub fn AtomArray::per_residue_rmsd(
   let mut i = 0
   while i < n_res {
     let s = starts[i]
-    let e = if i + 1 < n_res { starts[i + 1] } else { self.len() }
+    let _e = if i + 1 < n_res { starts[i + 1] } else { self.len() }
     let chain = self.chain_ids[s]
     let rid = self.res_ids[s]
     // Find matching in self_cas/other_cas

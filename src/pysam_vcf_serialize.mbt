@@ -8,45 +8,6 @@
 // ============================================================================
 
 ///|
-fn tags_to_string(tags : Map[String, String]) -> String {
-  // Map 没有固定顺序，我们按键名排序后输出以保证确定性
-  let keys = tags.keys()
-  // 简单插入排序
-  let ks : Array[String] = Array(capacity=0)
-  for k in keys {
-    ks.push(k)
-  }
-  let n = ks.length()
-  let mut p = 0
-  while p < n {
-    let mut q = p + 1
-    while q < n {
-      if ks[p] > ks[q] {
-        let tmp = ks[p]
-        ks[p] = ks[q]
-        ks[q] = tmp
-      }
-      q = q + 1
-    }
-    p = p + 1
-  }
-  let mut out = ""
-  let mut i = 0
-  while i < ks.length() {
-    if i > 0 {
-      out = out + ","
-    }
-    let v = tags.get(ks[i])
-    match v {
-      Some(val) => out = out + ks[i] + "=" + val
-      None => out = out + ks[i]
-    }
-    i = i + 1
-  }
-  out
-}
-
-///|
 fn _join_str(arr : Array[String], sep : String) -> String {
   let mut out = ""
   let mut i = 0
@@ -102,7 +63,7 @@ fn qual_to_string(q : Double?) -> String {
 
 ///|
 fn info_to_string(info : Map[String, String]) -> String {
-  if info.size() == 0 {
+  if info.length() == 0 {
     return "."
   }
   // Map entries key=value; 按键排序

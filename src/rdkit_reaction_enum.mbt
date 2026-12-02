@@ -211,7 +211,7 @@ fn rdkit_enum_backtrack(
 pub fn rdkit_count_unique_products(products : Array[String]) -> Int32 {
   let seen : Set[String] = Set([])
   for i = 0; i < products.length(); i = i + 1 {
-    seen.add(products[i])
+    seen.insert(products[i])
   }
   seen.length()
 }
@@ -228,7 +228,7 @@ pub fn rdkit_enumerate_library_unique(
   let unique : Array[String] = Array(capacity=0)
   for i = 0; i < raw.length(); i = i + 1 {
     if !seen.contains(raw[i]) {
-      seen.add(raw[i])
+      seen.insert(raw[i])
       unique.push(raw[i])
     }
   }

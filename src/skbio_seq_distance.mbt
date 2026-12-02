@@ -111,7 +111,7 @@ pub fn skbio_kmer_jaccard_distance(
   let mut union = 0
   let all_keys : Set[String] = Set::from_array(kmers1)
   for s in kmers2 {
-    all_keys.add(s)
+    all_keys.insert(s)
   }
   union = all_keys.length()
   for s in set1.to_array() {

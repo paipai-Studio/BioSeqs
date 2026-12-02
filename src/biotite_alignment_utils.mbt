@@ -48,7 +48,7 @@ pub fn alignment_identity_matrix(
 ) -> Array[Array[Double]] {
   let n = aligned.length()
   let result : Array[Array[Double]] = Array(capacity=n)
-  for i in 0..<n {
+  for _i in 0..<n {
     let row : Array[Double] = Array::make(n, 0.0)
     result.push(row)
   }

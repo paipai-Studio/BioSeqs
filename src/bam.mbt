@@ -2796,32 +2796,6 @@ pub fn bam_alignment_quality(rec : BamRecord) -> Double {
 // ============================================================================
 
 ///|
-/// Total query-consuming length of a CIGAR op (M/I/S/=/X; excludes D/N/H/P).
-fn bam_cigar_op_qlen(op : BamCigarOp) -> Int32 {
-  match op {
-    BamCigarOp::Match
-    | BamCigarOp::Insert
-    | BamCigarOp::SoftClip
-    | BamCigarOp::Equal
-    | BamCigarOp::Diff => 1
-    _ => 0
-  }
-}
-
-///|
-/// Total reference-consuming length of a CIGAR op (M/D/N/=/X; excludes I/S/H/P).
-fn bam_cigar_op_rlen(op : BamCigarOp) -> Int32 {
-  match op {
-    BamCigarOp::Match
-    | BamCigarOp::Delete
-    | BamCigarOp::Skip
-    | BamCigarOp::Equal
-    | BamCigarOp::Diff => 1
-    _ => 0
-  }
-}
-
-///|
 /// Read length inferred from CIGAR including H clips (`bam_cigar2rlen`):
 /// sum of M/I/S/H/=/X lengths (Pysam `infer_read_length`).
 pub fn BamRecord::infer_read_length(self : BamRecord) -> Int32 {
@@ -3466,7 +3440,7 @@ pub fn BamFile::pileup_get_query_qualities(
 /// Query positions of all aligned reads in this column. Matches Pysam
 /// `PileupColumn.get_query_positions()`.
 pub fn BamFile::pileup_get_query_positions(
-  self : BamFile,
+  _self : BamFile,
   col : PileupColumn,
 ) -> Array[Int32] {
   let out : Array[Int32] = Array(capacity=0)
@@ -3497,7 +3471,7 @@ pub fn BamFile::pileup_get_mapping_qualities(
 /// Number of aligned (non-deletion, non-ref-skip) reads in this column.
 /// Matches Pysam `PileupColumn.get_num_aligned()`.
 pub fn BamFile::pileup_get_num_aligned(
-  self : BamFile,
+  _self : BamFile,
   col : PileupColumn,
 ) -> Int32 {
   let mut n = 0

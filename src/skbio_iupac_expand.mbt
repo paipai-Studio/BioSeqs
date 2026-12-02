@@ -163,7 +163,7 @@ pub fn skbio_iupac_merge(a : Char, b : Char) -> Char {
   let bases_b = skbio_expand_iupac(b)
   let merged : Set[Char] = Set::from_array(bases_a)
   for c in bases_b {
-    merged.add(c)
+    merged.insert(c)
   }
   skbio_iupac_code(merged.to_array())
 }

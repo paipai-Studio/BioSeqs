@@ -75,7 +75,7 @@ pub fn SequenceDatabase::organism(self : SequenceDatabase) -> String {
 
 ///|
 pub fn SequenceDatabase::len(self : SequenceDatabase) -> Int32 {
-  self.entries.size()
+  self.entries.length()
 }
 
 ///|

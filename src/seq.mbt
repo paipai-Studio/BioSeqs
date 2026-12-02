@@ -586,7 +586,7 @@ pub fn Seq::translate(
 /// Read 3 characters starting at index `i` as a String. Used only for error
 /// messages.
 fn codon_to_string(seq : String, i : Int32) -> String {
-  let buf = StringBuilder(size_hint=3)
+  let buf = StringBuilder(capacity=3)
   buf.write_char(seq.unsafe_get(i).unsafe_to_char())
   buf.write_char(seq.unsafe_get(i + 1).unsafe_to_char())
   buf.write_char(seq.unsafe_get(i + 2).unsafe_to_char())
@@ -653,7 +653,7 @@ pub fn MutableSeq::from_seq(seq : Seq) -> MutableSeq {
 ///|
 /// Return the underlying sequence as a String.
 pub fn MutableSeq::to_string(self : MutableSeq) -> String {
-  let buf = StringBuilder(size_hint=self.data.length())
+  let buf = StringBuilder(capacity=self.data.length())
   for c in self.data {
     buf.write_char(c)
   }

@@ -8,7 +8,7 @@ fn phase_lite_test_seq(len : Int32, edits : Array[(Int32, Char)]) -> String {
   for edit in edits {
     chars[edit.0] = edit.1
   }
-  let sb = StringBuilder(size_hint=len)
+  let sb = StringBuilder(capacity=len)
   for c in chars {
     sb.write_char(c)
   }

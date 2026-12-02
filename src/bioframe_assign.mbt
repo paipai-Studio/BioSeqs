@@ -81,7 +81,7 @@ pub fn bf_drop_by_label(
 pub fn bf_get_labels(annotated : Array[BfAnnotatedInterval]) -> Array[String] {
   let label_set : Set[String] = Set([])
   for ai in annotated {
-    label_set.add(ai.label)
+    label_set.insert(ai.label)
   }
   label_set.to_array()
 }

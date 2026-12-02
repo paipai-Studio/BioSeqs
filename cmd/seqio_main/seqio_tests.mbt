@@ -9,7 +9,7 @@
 /// Python's json.dumps string escaping for the characters that appear in
 /// our test data (backslash, double-quote, newline, tab).
 fn json_escape(s : String) -> String {
-  let buf = StringBuilder(size_hint=s.length() + 2)
+  let buf = StringBuilder(capacity=s.length() + 2)
   for c in s.iter() {
     match c {
       '\\' => buf.write_string("\\\\")

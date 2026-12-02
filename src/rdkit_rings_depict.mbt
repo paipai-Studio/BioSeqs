@@ -122,7 +122,7 @@ fn rdkit_sssr_same_ring(r1 : Array[Int32], r2 : Array[Int32]) -> Bool {
   }
   let s1 : Set[Int32] = Set([])
   for i = 0; i < r1.length(); i = i + 1 {
-    s1.add(r1[i])
+    s1.insert(r1[i])
   }
   for i = 0; i < r2.length(); i = i + 1 {
     if !s1.contains(r2[i]) {

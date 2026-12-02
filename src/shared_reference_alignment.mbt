@@ -90,7 +90,7 @@ pub extend SharedReferenceAlignment with @moonbitlang/core/debug.Debug::{
 ///|
 /// Remove gap characters from an aligned sequence.
 fn shared_reference_ungap(sequence : String) -> String {
-  let result = StringBuilder(size_hint=sequence.length())
+  let result = StringBuilder(capacity=sequence.length())
   let mut index = 0
   while index < sequence.length() {
     let residue = sequence.unsafe_get(index).unsafe_to_char()
@@ -562,7 +562,7 @@ pub fn SharedReferenceAlignment::column(
   if index < 0 || index >= self.alignment_length() {
     return None
   }
-  let result = StringBuilder(size_hint=self.num_sequences())
+  let result = StringBuilder(capacity=self.num_sequences())
   result.write_char(self.aligned_reference.unsafe_get(index).unsafe_to_char())
   for query in self.queries {
     result.write_char(query.aligned_sequence.unsafe_get(index).unsafe_to_char())

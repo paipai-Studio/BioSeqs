@@ -157,8 +157,8 @@ pub fn bf_tiled_regions(
 /// Convenience: return tiled regions as BedInterval array (no index info).
 pub fn bf_tiled_as_bed(
   chromsizes : Array[(String, Int32)],
-  tile_size~ : Int32 = 1000000,
-  stride~ : Int32 = 1000000,
+  _tile_size~ : Int32 = 1000000,
+  _stride~ : Int32 = 1000000,
 ) -> Array[BedInterval] {
   let tiles = bf_tiled_regions(chromsizes, tile_size=1000000, stride=1000000)
   let out : Array[BedInterval] = []

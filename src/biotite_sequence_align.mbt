@@ -146,7 +146,7 @@ pub fn align_ungapped(
 }
 
 ///|
-struct BiotiteStarProfile {
+priv struct BiotiteStarProfile {
   matches : Array[Char]
   insertions : Array[String]
 }
@@ -403,7 +403,7 @@ fn biotite_kmer_compress_seeds(
 
 ///|
 fn biotite_kmer_seed_chain(
-  target : String,
+  _target : String,
   query : String,
   index : Map[String, Array[Int32]],
   k : Int32,

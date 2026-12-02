@@ -167,7 +167,7 @@ pub fn skbio_column_variability(
       if col < seq.length() {
         let c = seq.unsafe_get(col).unsafe_to_char()
         if c != gap {
-          seen.add(c)
+          seen.insert(c)
         }
       }
     }

@@ -582,7 +582,7 @@ fn align_maf_parse_track(line : String) -> AlignMafTrack raise AlignMafError {
 
 ///|
 fn align_maf_normalize_text(value : String) -> String {
-  let output = StringBuilder(size_hint=value.length())
+  let output = StringBuilder(capacity=value.length())
   for index in 0..<value.length() {
     let code = value.unsafe_get(index).to_int()
     if code == '.'.to_int() || code == '='.to_int() || code == '_'.to_int() {
@@ -868,7 +868,7 @@ pub fn align_maf_parse(text : String) -> AlignMafDocument raise AlignMafError {
 ///|
 fn align_maf_quote_track(value : String) -> String {
   let mut needs_quotes = false
-  let output = StringBuilder(size_hint=value.length())
+  let output = StringBuilder(capacity=value.length())
   for index in 0..<value.length() {
     let code = value.unsafe_get(index).to_int()
     if align_maf_is_space(code) {
@@ -1253,7 +1253,7 @@ pub fn AlignMafIndex::entry_count(self : AlignMafIndex) -> Int32 {
 
 ///|
 fn align_maf_repeat(value : String, count : Int32) -> String {
-  let output = StringBuilder(size_hint=count)
+  let output = StringBuilder(capacity=count)
   for _ in 0..<count {
     output.write_string(value)
   }

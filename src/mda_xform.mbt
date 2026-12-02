@@ -4,15 +4,6 @@
 // ============================================================================
 
 ///|
-fn mda_vec3_to_arr(v : Vector3) -> Array[Double] {
-  let out : Array[Double] = Array(capacity=3)
-  out.push(v.x)
-  out.push(v.y)
-  out.push(v.z)
-  out
-}
-
-///|
 /// 对 AtomGroup 轨迹每帧做 Kabsch 对齐（质心平移到第 0 帧）。
 /// 返回新 Universe。
 pub fn AtomGroup::align_frames(self : AtomGroup) -> Universe {

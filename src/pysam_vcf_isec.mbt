@@ -91,23 +91,6 @@ fn isec_match(
   }
 }
 
-///|
-/// 从 `vcf` 中找出所有与 `target_rec` 匹配的 records。
-fn find_matches(
-  vcf : VcfFile,
-  target_rec : VcfRecord,
-  mode : IsecMatchMode,
-  tolerance~ : Int32 = 0,
-) -> Array[VcfRecord] {
-  let out : Array[VcfRecord] = Array(capacity=0)
-  for r in vcf.records {
-    if isec_match(r, target_rec, mode, tolerance~) {
-      out.push(r)
-    }
-  }
-  out
-}
-
 // ---------------------------------------------------------------------------
 // 主入口 1：两个 VCF 的集合运算
 // ---------------------------------------------------------------------------

@@ -177,7 +177,7 @@ test "bam_roundtrip_sam_to_bam_to_sam" {
   let bam1 = @src.sam_to_bam(roundtrip_sam_text)
   let sam1 = @src.bam_to_sam_text(bam1)
   let bam2 = @src.sam_to_bam(sam1)
-  let sam2 = @src.bam_to_sam_text(bam2)
+  let _sam2 = @src.bam_to_sam_text(bam2)
   // 记录数一致
   assert_eq(bam2.records.length(), 4)
   // qname 都在

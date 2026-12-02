@@ -337,7 +337,7 @@ pub fn ProteinSequence::to_string(self : ProteinSequence) -> String {
 }
 
 ///|
-pub fn ProteinSequence::get_alphabet(self : ProteinSequence) -> Alphabet {
+pub fn ProteinSequence::get_alphabet(_self : ProteinSequence) -> Alphabet {
   amino_acid_alphabet()
 }
 
