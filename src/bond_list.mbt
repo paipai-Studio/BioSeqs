@@ -74,15 +74,44 @@ pub fn Bond::new(
 
 ///|
 /// BondList — stores all bonds in a structure.
+///
+/// Bonds are kept in an edge list (`bonds`) while neighbour lookups use a
+/// lazily built CSR layout (`csr_offsets` / `csr_neighbors` / `csr_types`).
+/// `get_neighbors`, `are_bonded` and `get_bond_type` are O(degree) after the
+/// CSR index is built, instead of scanning every edge.
 pub struct BondList {
   bonds : Array[Bond]
   n_atoms : Int32
+  mut csr_offsets : Array[Int32]
+  mut csr_neighbors : Array[Int32]
+  mut csr_types : Array[BondType]
+  mut csr_ready : Bool
 }
 
 ///|
 /// Create an empty BondList for a structure with n_atoms.
 pub fn BondList::new(n_atoms~ : Int32) -> BondList {
-  BondList::{ bonds: [], n_atoms, }
+  BondList::{
+    bonds: [],
+    n_atoms,
+    csr_offsets: [],
+    csr_neighbors: [],
+    csr_types: [],
+    csr_ready: false,
+  }
+}
+
+///|
+/// Build a BondList directly from an edge list without repeated copying.
+pub fn BondList::from_bonds(n_atoms~ : Int32, bonds~ : Array[Bond]) -> BondList {
+  BondList::{
+    bonds,
+    n_atoms,
+    csr_offsets: [],
+    csr_neighbors: [],
+    csr_types: [],
+    csr_ready: false,
+  }
 }
 
 ///|
@@ -98,7 +127,60 @@ pub fn BondList::add(
     new_bonds.push(b)
   }
   new_bonds.push(Bond::new(atom1~, atom2~, bond_type~))
-  BondList::{ bonds: new_bonds, n_atoms: self.n_atoms, }
+  BondList::{
+    bonds: new_bonds,
+    n_atoms: self.n_atoms,
+    csr_offsets: [],
+    csr_neighbors: [],
+    csr_types: [],
+    csr_ready: false,
+  }
+}
+
+///|
+/// Build the CSR adjacency index if it has not been built yet.
+fn BondList::ensure_csr(self : BondList) -> Unit {
+  if self.csr_ready {
+    return
+  }
+  let n = self.n_atoms
+  let counts : Array[Int32] = Array::make(n + 1, 0)
+  for b in self.bonds {
+    if b.atom1 >= 0 && b.atom1 < n {
+      counts[b.atom1 + 1] = counts[b.atom1 + 1] + 1
+    }
+    if b.atom2 >= 0 && b.atom2 < n {
+      counts[b.atom2 + 1] = counts[b.atom2 + 1] + 1
+    }
+  }
+  for i = 0; i < n; i = i + 1 {
+    counts[i + 1] = counts[i + 1] + counts[i]
+  }
+  let total = counts[n]
+  let cursor : Array[Int32] = Array::make(n, 0)
+  for i = 0; i < n; i = i + 1 {
+    cursor[i] = counts[i]
+  }
+  let neighbors : Array[Int32] = Array::make(total, 0)
+  let types : Array[BondType] = Array::make(total, BondType::Single)
+  for b in self.bonds {
+    if b.atom1 >= 0 && b.atom1 < n {
+      let pos = cursor[b.atom1]
+      neighbors[pos] = b.atom2
+      types[pos] = b.bond_type
+      cursor[b.atom1] = pos + 1
+    }
+    if b.atom2 >= 0 && b.atom2 < n {
+      let pos = cursor[b.atom2]
+      neighbors[pos] = b.atom1
+      types[pos] = b.bond_type
+      cursor[b.atom2] = pos + 1
+    }
+  }
+  self.csr_offsets = counts
+  self.csr_neighbors = neighbors
+  self.csr_types = types
+  self.csr_ready = true
 }
 
 ///|
@@ -115,15 +197,18 @@ pub fn BondList::get_bonds(self : BondList) -> Array[Bond] {
 
 ///|
 /// Find all atoms bonded to a given atom.
+///
+/// O(degree) after the CSR index is built.
 pub fn BondList::get_neighbors(self : BondList, atom : Int32) -> Array[Int32] {
+  self.ensure_csr()
   let neighbors : Array[Int32] = []
-  for b in self.bonds {
-    if b.atom1 == atom {
-      neighbors.push(b.atom2)
-    }
-    if b.atom2 == atom {
-      neighbors.push(b.atom1)
-    }
+  if atom < 0 || atom >= self.n_atoms {
+    return neighbors
+  }
+  let start = self.csr_offsets[atom]
+  let stop = self.csr_offsets[atom + 1]
+  for i = start; i < stop; i = i + 1 {
+    neighbors.push(self.csr_neighbors[i])
   }
   neighbors
 }
@@ -135,9 +220,14 @@ pub fn BondList::are_bonded(
   atom1 : Int32,
   atom2 : Int32,
 ) -> Bool {
-  for b in self.bonds {
-    if (b.atom1 == atom1 && b.atom2 == atom2) ||
-      (b.atom1 == atom2 && b.atom2 == atom1) {
+  self.ensure_csr()
+  if atom1 < 0 || atom1 >= self.n_atoms {
+    return false
+  }
+  let start = self.csr_offsets[atom1]
+  let stop = self.csr_offsets[atom1 + 1]
+  for i = start; i < stop; i = i + 1 {
+    if self.csr_neighbors[i] == atom2 {
       return true
     }
   }
@@ -151,10 +241,15 @@ pub fn BondList::get_bond_type(
   atom1 : Int32,
   atom2 : Int32,
 ) -> BondType? {
-  for b in self.bonds {
-    if (b.atom1 == atom1 && b.atom2 == atom2) ||
-      (b.atom1 == atom2 && b.atom2 == atom1) {
-      return Some(b.bond_type)
+  self.ensure_csr()
+  if atom1 < 0 || atom1 >= self.n_atoms {
+    return None
+  }
+  let start = self.csr_offsets[atom1]
+  let stop = self.csr_offsets[atom1 + 1]
+  for i = start; i < stop; i = i + 1 {
+    if self.csr_neighbors[i] == atom2 {
+      return Some(self.csr_types[i])
     }
   }
   None
@@ -234,9 +329,9 @@ pub fn bondlist_from_coordinates(
   elements : Array[String],
 ) -> BondList {
   let n = coords.length()
-  let mut bl = BondList::new(n_atoms=n)
-  for i in 0..<n {
-    for j in (i + 1)..<n {
+  let bonds : Array[Bond] = []
+  for i = 0; i < n; i = i + 1 {
+    for j = i + 1; j < n; j = j + 1 {
       let dist = coords[i].distance(coords[j])
       // Simple distance-based cutoff
       let r1 = simple_vdw_radius(elements[i])
@@ -244,11 +339,11 @@ pub fn bondlist_from_coordinates(
       let max_dist = r1 + r2 + 0.4
       let min_dist = 0.4
       if dist >= min_dist && dist <= max_dist {
-        bl = bl.add(i, j)
+        bonds.push(Bond::new(atom1=i, atom2=j))
       }
     }
   }
-  bl
+  BondList::from_bonds(n_atoms=n, bonds~)
 }
 
 ///|
