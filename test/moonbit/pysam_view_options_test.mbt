@@ -96,12 +96,11 @@ test "samtools_view_bam_output" {
 }
 
 ///|
-test "samtools_view_cram_output_unsupported" {
-  let raised = try {
-    ignore(@src.samtools_run(["view", "-C"], cli_sam))
-    false
-  } catch {
-    _ => true
+test "samtools_view_cram_output_supported" {
+  let cram = @src.samtools_run(["view", "-C"], cli_sam) catch {
+    _ => abort("view -C")
   }
-  assert_true(raised)
+  assert_true(@src.is_cram_magic(cram))
+  let parsed = @src.parse_cram(cram) catch { _ => abort("parse cram") }
+  assert_true(parsed.records.length() >= 1)
 }

@@ -312,3 +312,58 @@ pub fn CramFile::to_sam(self : CramFile) -> String {
   }
   sb.to_string()
 }
+
+///|
+/// Convert an in-memory BAM file into a CRAM representation.
+///
+/// Reference metadata is taken from the BAM header; optional BAM tags are not
+/// carried over. The result round-trips through `CramFile::to_cram_bytes` and
+/// `parse_cram`.
+pub fn bam_to_cram(bam : BamFile) -> CramFile {
+  let refs : Array[CramReference] = Array(
+    capacity=bam.header.references.length(),
+  )
+  for i = 0; i < bam.header.references.length(); i = i + 1 {
+    let r = bam.header.references[i]
+    refs.push(CramReference::{
+      name: r.name,
+      length: r.length,
+      md5: "",
+      uri: "",
+    })
+  }
+  let records : Array[CramRecord] = Array(capacity=bam.records.length())
+  for rec in bam.records {
+    let cigar : Array[BamCigarElement] = Array(capacity=rec.cigar.length())
+    for i = 0; i < rec.cigar.length(); i = i + 1 {
+      cigar.push(rec.cigar[i])
+    }
+    let features : CramReadFeatures = {
+      read_group: 0,
+      flags: rec.flag,
+      mapping_quality: rec.mapq,
+      read_name: rec.qname,
+      cigar,
+      sequence: rec.seq,
+      quality: rec.qual,
+      tags: [],
+    }
+    records.push(CramRecord::{
+      ref_id: rec.ref_id,
+      pos: rec.pos,
+      read_features: features,
+    })
+  }
+  CramFile::{
+    header: CramHeader::{
+      version: CramVersion::{ major: 3, minor: 0, },
+      reference_count: refs.length(),
+      references: refs,
+      compression: CramCompression::None,
+      stream_count: 0,
+      stream_info: [],
+      sam_header: bam.header.text,
+    },
+    records,
+  }
+}

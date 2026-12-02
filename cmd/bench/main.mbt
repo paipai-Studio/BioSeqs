@@ -938,6 +938,34 @@ fn main {
     }
   }
 
+  let merge_us = bench("bf_merge (100k)", 1, fn() {
+    ignore(@lib.bf_merge(bf_large))
+  })
+  if merge_us > 0.0 {
+    let rate = 100_000.0 / merge_us
+    println("bf merge rate: \{rate} intervals/us")
+    if rate >= 0.5 {
+      println("bf bench merge: PASS")
+    } else {
+      println("bf bench merge: FAIL")
+      gate_failed = true
+    }
+  }
+
+  let coverage_us = bench("bf coverage (100k x 100)", 1, fn() {
+    ignore(@lib.bf_coverage_per_interval(bf_large, large_queries))
+  })
+  if coverage_us > 0.0 {
+    let rate = 100_000.0 / coverage_us
+    println("bf coverage rate: \{rate} intervals/us")
+    if rate >= 0.5 {
+      println("bf bench coverage: PASS")
+    } else {
+      println("bf bench coverage: FAIL")
+      gate_failed = true
+    }
+  }
+
   println("")
   println("done.")
   if gate_mode && gate_failed {

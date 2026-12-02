@@ -1,0 +1,50 @@
+///|
+/// Tests for bcftools norm -f left-alignment / indel normalisation.
+
+///|
+fn norm_left_align_vcf() -> String {
+  "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n" +
+  "chr1\t4\t.\tAA\tA\t60\tPASS\t.\n" +
+  "chr1\t2\t.\tA\tAA\t60\tPASS\t.\n" +
+  "chr1\t2\t.\tAA\tAT\t60\tPASS\t.\n" +
+  "chr1\t3\t.\tC\tT\t60\tPASS\t.\n" +
+  "chr2\t1\t.\tA\tT\t60\tPASS\t.\n"
+}
+
+///|
+let norm_left_align_fasta = ">chr1\nGAAAAT\n"
+
+///|
+test "P2: left-align deletion in homopolymer" {
+  let out = @src.vcf_norm_check_ref(
+    @src.parse_vcf(norm_left_align_vcf()),
+    norm_left_align_fasta,
+  )
+  // mismatch (chr1:3 C vs A) and unknown chrom (chr2) are dropped
+  assert_eq(out.records.length(), 3)
+  assert_eq(out.records[0].pos, 1)
+  assert_eq(out.records[0].ref_seq, "GA")
+  assert_eq(out.records[0].alt[0], "G")
+}
+
+///|
+test "P2: left-align insertion in homopolymer" {
+  let out = @src.vcf_norm_check_ref(
+    @src.parse_vcf(norm_left_align_vcf()),
+    norm_left_align_fasta,
+  )
+  assert_eq(out.records[1].pos, 1)
+  assert_eq(out.records[1].ref_seq, "G")
+  assert_eq(out.records[1].alt[0], "GA")
+}
+
+///|
+test "P2: trim shared prefix to SNP" {
+  let out = @src.vcf_norm_check_ref(
+    @src.parse_vcf(norm_left_align_vcf()),
+    norm_left_align_fasta,
+  )
+  assert_eq(out.records[2].pos, 3)
+  assert_eq(out.records[2].ref_seq, "A")
+  assert_eq(out.records[2].alt[0], "T")
+}

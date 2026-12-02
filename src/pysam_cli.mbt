@@ -456,7 +456,7 @@ pub fn samtools_run(
       }
     }
     if cli_has(args, "-C") {
-      raise PysamCliError("CRAM output (-C) requires an external CRAM writer")
+      return bam_to_cram(out_bam).to_cram_bytes()
     }
     if cli_has(args, "-H") {
       return bam_header_to_sam_text(out_bam)

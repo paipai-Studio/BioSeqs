@@ -1,9 +1,12 @@
 // ============================================================================
-// bcftools_norm_ref — `bcftools norm -f REF` consistency filtering.
+// bcftools_norm_ref — `bcftools norm -f REF` consistency filtering + left-align.
 //
 // Keeps records whose REF allele matches the reference FASTA
-// (case-insensitive, `N` matches any base). Left-alignment and indel
-// normalisation are not performed.
+// (case-insensitive, `N` matches any base), and left-aligns / normalises the
+// survivors against the reference sequence.
+//
+// Left-alignment itself lives in `pysam_vcf_norm.mbt`
+// (`vcf_norm_left_align` / `vcf_norm_trim_all`).
 // ============================================================================
 
 ///|
@@ -32,6 +35,8 @@ fn norm_ref_matches(seq : String, off : Int32, ref_allele : String) -> Bool {
 }
 
 ///|
+/// `bcftools norm -f REF`: drop records whose REF does not match the
+/// reference, and left-align + trim the remaining variants.
 pub fn vcf_norm_check_ref(file : VcfFile, reference : String) -> VcfFile {
   let refs : Map[String, String] = Map([])
   for r in parse_fasta(reference) {
@@ -39,12 +44,12 @@ pub fn vcf_norm_check_ref(file : VcfFile, reference : String) -> VcfFile {
   }
   let records : Array[VcfRecord] = Array(capacity=file.records.length())
   for rec in file.records {
-    let matched = match refs.get(rec.chrom) {
-      Some(seq) => norm_ref_matches(seq, rec.pos - 1, rec.ref_seq)
-      None => false
-    }
-    if matched {
-      records.push(rec)
+    match refs.get(rec.chrom) {
+      Some(seq) =>
+        if norm_ref_matches(seq, rec.pos - 1, rec.ref_seq) {
+          records.push(vcf_norm_left_align(rec, seq))
+        }
+      None => ()
     }
   }
   VcfFile::{

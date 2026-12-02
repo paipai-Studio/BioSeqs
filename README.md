@@ -694,7 +694,7 @@ MD 轨迹分析另提供与 MDAnalysis 的 Python 对拍基准：`test/python/md
 - **索引随机访问**：`BamIndexedFile`/`VcfIndexedFile`/`BcfIndexedFile` 在内存 BGZF 字节上用虚拟偏移 seek，无真实文件句柄；需由调用方提供已解压的 BGZF 数据与索引字节。索引构建由 `BaiIndexBuilder`/`TabixIndexBuilder`/`CsiIndexBuilder` 逐条 `add(record, vo_beg, vo_end)` 增量累积（`build_*_from_bgzf` 复用同一 builder，单遍流式扫描、不物化记录数组），chunks 为真实偏移，BAI/TBI linear 按 16 kb 窗口填首个覆盖记录、CSI loffset 为首 chunk 偏移。
 - **`.gzi` FASTA**：`build_gzi_from_bgzf` 为每个数据块生成条目；多流拼接 BGZF（流间含各自 EOF 块）由 `bgzf_blocks`/`BgzfReader` 跨 EOF 继续扫描，`GziFasta` 打开时重建块表，把 `.fai` 的全局解压偏移映射到对应流的虚拟偏移，支持 `fetch`/`fetch_all`。外部 `.gzi` 条目仅做格式校验，映射以实际块表为准。
 - **BGZF 压缩**：固定与 dynamic Huffman + greedy LZ77（哈希链深度 64），逐块选 fixed/dynamic/stored 中最小输出；码长受限 15 位（码长表 7 位），depth 超限时频率折半重建。未实现 lazy matching 与迭代最优化，压缩率仍略低于 zlib -9。
-- **samtools/bcftools CLI**：`samtools_run`/`bcftools_run` 只解析常用子命令与参数子集，未识别参数被忽略；`index` 返回原始索引字节而非落盘文件；`samtools sort` 为内存归并排序（非外部归并/临时文件），超大 BAM 仍需完整载入内存。`consensus`/`gtcheck`/`ampliconstats` 已实现内存算法（载荷由 `reference=`/`second=`/`bed=` 传入）：consensus 对杂合位点取首个非参考等位基因、跳过 REF 不符与坐标重叠记录（无 IUPAC 同义编码与单倍型选择）；gtcheck 按 CHROM/POS/REF/ALT 匹配并比较规范化 GT；ampliconstats 输出精简列集（reads/正反链/proper pair/平均深度/覆盖碱基数与比例）。`csq` 已实现（`reference=` 传 FASTA、`annotation=` 传 GFF3 CDS）：逐变异判定同义/错义/终止获得/终止丢失/移码并写入 BCSQ INFO；限制为按单变异独立评估（未做同单倍型多变异联合）、忽略 GFF phase、后果词表为精简集、负链按反向互补拼接 CDS 但未与 bcftools 全面对拍。`samtools view -C`（CRAM 输出）因缺 BAM→CRAM 转换而显式报错；`bcftools view -R`（区域文件）不支持，`-i/-e` 仅解析 QUAL 比较与 FILTER 等值/不等值，其他表达式原样保留记录。`samtools merge` 复用 `bam_merge`，`bcftools merge` 使用 `vcf_merge_samples` 合并跨文件样本列（按 chrom/pos/ref/alt 聚合、缺失样本填 `./.`、仅输出 GT）；`samtools coverage`/`bedcov` 按 contig/BED 区间分配深度差分区，超长 contig 受内存限制。`bcftools query -f` 的 `[...]` 按样本展开（样本间以 tab 分隔）、不自动补换行；`samtools reheader` 需要 `header=` 文本载荷（无文件路径形式）。`bcftools concat` 复用现有 `vcf_concat`（merge 后按 chrom/pos 排序，与真实 concat 的纯顺序拼接有差异）；`samtools subsample` 使用 read name 的 FNV-1a 哈希，采样结果确定可复现。`samtools depth -a` 按 contig 全长分配 diff 数组（超长 contig 受内存限制）；`bcftools view -R` 使用 `regions=` 文本载荷（无文件路径形式）。`bcftools annotate` 仅复制指定 INFO 键（VCF 按站点匹配、BED 命中时写第 4 列）；`norm -f` 仅做 REF 一致性过滤，不做左对齐/indel 规范化；`samtools view -L` 只保留 mapped reads。`bcftools reheader` 只替换 meta/固定表头、保留原 records（样本列按新表头渲染）；`samtools cat` 复用 `bam_merge` 并输出 SAM 文本。`samtools mpileup` 输出精简 5 列（chrom/pos/ref/bases/quals），内部分段固定 `min_base_quality=0`。`samtools sort -t` 按 tag 字符串序；`samtools split` 输出 `=== RG:<id> ===` 分节文本；`bcftools convert` 仅保留核心字段（rid/pos/rlen/qual/id/ref/alt/filter），丢弃 INFO/FORMAT/sample。
+- **samtools/bcftools CLI**：`samtools_run`/`bcftools_run` 只解析常用子命令与参数子集，未识别参数被忽略；`index` 返回原始索引字节而非落盘文件；`samtools sort` 为内存归并排序（非外部归并/临时文件），超大 BAM 仍需完整载入内存。`consensus`/`gtcheck`/`ampliconstats` 已实现内存算法（载荷由 `reference=`/`second=`/`bed=` 传入）：consensus 对杂合位点取首个非参考等位基因、跳过 REF 不符与坐标重叠记录（无 IUPAC 同义编码与单倍型选择）；gtcheck 按 CHROM/POS/REF/ALT 匹配并比较规范化 GT；ampliconstats 输出精简列集（reads/正反链/proper pair/平均深度/覆盖碱基数与比例）。`csq` 已实现（`reference=` 传 FASTA、`annotation=` 传 GFF3 CDS）：逐变异判定同义/错义/终止获得/终止丢失/移码并写入 BCSQ INFO；限制为按单变异独立评估（未做同单倍型多变异联合）、忽略 GFF phase、后果词表为精简集、负链按反向互补拼接 CDS 但未与 bcftools 全面对拍。`samtools view -C`（CRAM 输出）经 `bam_to_cram`+`to_cram_bytes` 写出（可选 TAG 不保留）；`bcftools view -R`（区域文件）不支持，`-i/-e` 仅解析 QUAL 比较与 FILTER 等值/不等值，其他表达式原样保留记录。`samtools merge` 复用 `bam_merge`，`bcftools merge` 使用 `vcf_merge_samples` 合并跨文件样本列（按 chrom/pos/ref/alt 聚合、缺失样本填 `./.`、仅输出 GT）；`samtools coverage`/`bedcov` 按 contig/BED 区间分配深度差分区，超长 contig 受内存限制。`bcftools query -f` 的 `[...]` 按样本展开（样本间以 tab 分隔）、不自动补换行；`samtools reheader` 需要 `header=` 文本载荷（无文件路径形式）。`bcftools concat` 复用现有 `vcf_concat`（merge 后按 chrom/pos 排序，与真实 concat 的纯顺序拼接有差异）；`samtools subsample` 使用 read name 的 FNV-1a 哈希，采样结果确定可复现。`samtools depth -a` 按 contig 全长分配 diff 数组（超长 contig 受内存限制）；`bcftools view -R` 使用 `regions=` 文本载荷（无文件路径形式）。`bcftools annotate` 仅复制指定 INFO 键（VCF 按站点匹配、BED 命中时写第 4 列）；`norm -f` 用 `reference=` 校验 REF 并做左对齐/前后缀修剪规范化（多 ALT 逐等位处理）；`samtools view -L` 只保留 mapped reads。`bcftools reheader` 只替换 meta/固定表头、保留原 records（样本列按新表头渲染）；`samtools cat` 复用 `bam_merge` 并输出 SAM 文本。`samtools mpileup` 输出精简 5 列（chrom/pos/ref/bases/quals），内部分段固定 `min_base_quality=0`。`samtools sort -t` 按 tag 字符串序；`samtools split` 输出 `=== RG:<id> ===` 分节文本；`bcftools convert` 仅保留核心字段（rid/pos/rlen/qual/id/ref/alt/filter），丢弃 INFO/FORMAT/sample。
 - **流式读取**：BGZF 输入用 `BamRecordReader`/`VcfRecordReader`/`BcfRecordReader` 逐条产出；未索引的纯字节/文本输入新增 `BamBytesReader`/`VcfTextReader`/`BcfBytesReader`（header 在 open 时解析，记录按需解码，可提前停止而不触碰剩余 payload），`parse_bam`/`parse_vcf`/`parse_bcf` 已改为驱动同一批迭代器；聚合 API 因类型持有 records 数组，调用 `parse_*` 时仍会收集全部记录。`cmd/bench` 已可完整运行，新增 BAM 排序、pileup、索引 fetch、RDF 与 K-mer，以及 BGZF 压缩/解压、BAI/TBI 构建、逐条流式读取、ampliconstats/consensus/gtcheck/csq 基准。
 - **筛查级算法**：MHC 结合、ACMG 自动分级、Vina-lite 对接等按上文标注定位为筛查/教学级，不作为临床或生产精度替代。
 
@@ -877,7 +877,7 @@ MD 轨迹分析另提供与 MDAnalysis 的 Python 对拍基准：`test/python/md
 ```
 IvanAXu/BioSeqs/
 ├── moon.mod                          # 模块配置 (name="IvanAXu/BioSeqs", version=0.1.16)
-├── src/                              # 源代码（1346 个 .mbt 模块）
+├── src/                              # 源代码（1347 个 .mbt 模块）
 │   ├── seq.mbt                       # Bio.Seq 序列对象
 │   ├── seqio.mbt / fasta_io.mbt / ... # 序列 I/O（30+ 种格式）
 │   ├── alignment.mbt / align_*.mbt   # 比对算法 + 20+ 种比对格式严格 API
@@ -963,7 +963,7 @@ IvanAXu/BioSeqs/
 │   ├── hla_typing_demo/ / sv_caller_demo/ # 第十阶段 K 系列（HLA 分型：参考序列库→读取比对→GL String 闭环；SV 检测：CIGAR/SA tag→DEL/INS/DUP/INV/BND→深度置信度闭环）
 │   └── ... （更多 examples/*_demo/）
 ├── test/
-│   ├── moonbit/                      # MoonBit 单元测试（972 个测试文件，18318 用例）
+│   ├── moonbit/                      # MoonBit 单元测试（976 个测试文件，18329 用例）
 │   │   ├── bio_seq_test.mbt / seqio_wb_test.mbt / ...
 │   │   ├── alignment_test.mbt / pdb_test.mbt / phylo_test.mbt / ...
 │   │   ├── deseq2_test.mbt / rankprod_test.mbt / seurat_test.mbt / scran_test.mbt / ...
@@ -1000,7 +1000,7 @@ IvanAXu/BioSeqs/
 
 ```bash
 moon build                                              # ✅ 成功
-moon test                                               # ✅ 18318 个测试全部通过（test/moonbit 包）
+moon test                                               # ✅ 18329 个测试全部通过（test/moonbit 包）
 ```
 
 ---
@@ -1035,7 +1035,7 @@ moon test                                               # ✅ 18318 个测试全
 ```bash
 moon build                              # 构建项目（默认 wasm-gc）
 moon build --target native              # 指定后端构建
-moon test                               # 运行全部测试 (18318 个测试用例，test/moonbit 包)
+moon test                               # 运行全部测试 (18329 个测试用例，test/moonbit 包)
 moon test --target native               # 指定后端运行测试
 ```
 
@@ -1111,7 +1111,7 @@ BioSeqs 的 `bf_*` 区间层主要入口：
 - 互操作：`bf_intervals_to_granges`、`bf_granges_to_intervals`、`bf_intervals_to_tidified`、`bf_bedgraph_to_intervals`
 - 校验：`bf_validate`、`bf_check_intervals`、`bf_validate_or_raise`
 - Gap 资源：`bf_fetch_gaps_from_ucsc`（`gap_text` 本地表、`use_builtin_gaps` 内置精选）、`bf_assembly_gaps`、`bf_parse_gaps_tsv`
-- IO 扩展：`bf_read_bigwig`、`bf_read_bigbed`、`bf_read_chromsizes`、`bf_load_fasta`、`bf_read_alignments`/`bf_read_alignments_intervals`（SAM/BAM）、`bf_read_tabix`/`bf_read_tabix_region`
+- IO 扩展：`bf_read_bigwig`、`bf_read_bigbed`、`bf_read_chromsizes`、`bf_load_fasta`、`bf_read_alignments`/`bf_read_alignments_intervals`（SAM/BAM）、`bf_read_tabix`/`bf_read_tabix_region`、`bf_read_pairix`
 - 区间扩展：`bf_mark_runs`、`bf_merge_runs`、`bf_digest`、`bf_frac_gene_coverage`、`bf_frac_mapped`
 - 兼容别名：`bf_to_bed`、`bf_to_ucsc_colorstring`、`bf_select_mask`/`bf_select_indices`/`bf_select_labels`、`bf_is_bedframe`/`bf_is_covering`/`bf_is_tiling`/`bf_is_chrom_dtype`、`bf_from_dict`/`bf_from_any`、`bf_overlap_intervals_outer`、`bf_parse_region`
 - 歧义提示：`bf_schema_candidates_for_width`、`bf_schema_width_ambiguous`

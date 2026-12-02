@@ -166,62 +166,80 @@ pub fn vcf_norm_trim_all(rec : VcfRecord) -> VcfRecord {
 /// `ref_seq` is the CONTIG's full reference sequence (not a window).
 /// Returns the left-aligned record (or the original if not left-alignable).
 pub fn vcf_norm_left_align(rec : VcfRecord, ref_seq : String) -> VcfRecord {
-  // Indels only (len diff = 1; we handle one-base-shift canonicalisation)
   if rec.alt.length() != 1 {
     return rec
   }
-  let ref_s = rec.ref_seq
-  let alt_s = rec.alt[0]
-  let diff = alt_s.length() - ref_s.length()
-  // diff == 1: insertion; diff == -1: deletion; diff == 0: SNP/MNV (not indel)
-  if diff == 0 {
-    // For SNPs we just apply trim; left-align doesn't apply
-    return vcf_norm_trim_all(rec)
-  }
-  // Walk left while prev_base(ref) == trailing_base(alt-or-ref)
-  let mut pos = rec.pos
-  let mut cur_ref = ref_s
-  let mut cur_alt = alt_s
-  let mut steps = 0
-  while pos > 1 && steps < 10000 {
-    // ref base immediately BEFORE the current event
-    let prev = ref_seq.unsafe_get(pos - 2).unsafe_to_char() // 1-based pos → 0-based idx
-    // Candidate new alleles: prepend `prev`, drop trailing base that equals prev
-    let new_ref = prev.to_string() + cur_ref
-    let new_alt = prev.to_string() + cur_alt
-    // Check if the trailing base of each matches prev (can strip one)
-    let ref_trail = new_ref.unsafe_get(new_ref.length() - 1).unsafe_to_char()
-    let alt_trail = new_alt.unsafe_get(new_alt.length() - 1).unsafe_to_char()
-    if ref_trail == prev && alt_trail == prev {
-      // OK: we can left-shift by one
-      cur_ref = new_ref[0:new_ref.length() - 1].to_owned()
-      cur_alt = new_alt[0:new_alt.length() - 1].to_owned()
-      pos = pos - 1
-      steps = steps + 1
-    } else {
-      break
-    }
-  }
-  if steps == 0 {
+  let mut r = rec.ref_seq
+  let mut a = rec.alt[0]
+  if r.length() == 0 || a.length() == 0 || r == a {
     return rec
   }
-  let new_format3 : Array[String]? = match rec.format {
+  let upper = fn(c : Char) -> Char {
+    let code = c.to_int()
+    if code >= 97 && code <= 122 {
+      (code - 32).to_uint16().unsafe_to_char()
+    } else {
+      c
+    }
+  }
+  let last_eq = fn(x : String, y : String) -> Bool {
+    upper(x.unsafe_get(x.length() - 1).unsafe_to_char()) ==
+    upper(y.unsafe_get(y.length() - 1).unsafe_to_char())
+  }
+  let first_eq = fn(x : String, y : String) -> Bool {
+    upper(x.unsafe_get(0).unsafe_to_char()) ==
+    upper(y.unsafe_get(0).unsafe_to_char())
+  }
+  let mut pos = rec.pos
+  // Trim common suffix (keep >= 1 base each).
+  while r.length() > 1 && a.length() > 1 && last_eq(r, a) {
+    r = r[0:r.length() - 1].to_owned()
+    a = a[0:a.length() - 1].to_owned()
+  }
+  // Trim common prefix (keep >= 1 base each), shifting pos.
+  while r.length() > 1 && a.length() > 1 && first_eq(r, a) {
+    r = r[1:r.length()].to_owned()
+    a = a[1:a.length()].to_owned()
+    pos = pos + 1
+  }
+  // Left-align indels through the reference repeat.
+  while pos > 1 && r.length() != a.length() && last_eq(r, a) {
+    let prev = ref_seq.unsafe_get(pos - 2).unsafe_to_char().to_string()
+    let r_body = if r.length() > 1 {
+      r[0:r.length() - 1].to_owned()
+    } else {
+      ""
+    }
+    let a_body = if a.length() > 1 {
+      a[0:a.length() - 1].to_owned()
+    } else {
+      ""
+    }
+    r = prev + r_body
+    a = prev + a_body
+    pos = pos - 1
+  }
+  // Final suffix trim after shifting.
+  while r.length() > 1 && a.length() > 1 && last_eq(r, a) {
+    r = r[0:r.length() - 1].to_owned()
+    a = a[0:a.length() - 1].to_owned()
+  }
+  let new_format : Array[String]? = match rec.format {
     Some(f) => Some(f.copy())
     None => None
   }
-  let trimmed = vcf_norm_trim_all(VcfRecord::{
+  VcfRecord::{
     chrom: rec.chrom,
     pos,
     id: rec.id.copy(),
-    ref_seq: cur_ref,
-    alt: [cur_alt],
+    ref_seq: r,
+    alt: [a],
     qual: rec.qual,
     filter: rec.filter.copy(),
     info: rec.info.copy(),
-    format: new_format3,
+    format: new_format,
     samples: rec.samples.copy(),
-  })
-  trimmed
+  }
 }
 
 // ---------------------------------------------------------------------------
