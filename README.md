@@ -877,7 +877,7 @@ MD 轨迹分析另提供与 MDAnalysis 的 Python 对拍基准：`test/python/md
 ```
 IvanAXu/BioSeqs/
 ├── moon.mod                          # 模块配置 (name="IvanAXu/BioSeqs", version=0.1.16)
-├── src/                              # 源代码（1344 个 .mbt 模块）
+├── src/                              # 源代码（1345 个 .mbt 模块）
 │   ├── seq.mbt                       # Bio.Seq 序列对象
 │   ├── seqio.mbt / fasta_io.mbt / ... # 序列 I/O（30+ 种格式）
 │   ├── alignment.mbt / align_*.mbt   # 比对算法 + 20+ 种比对格式严格 API
@@ -963,7 +963,7 @@ IvanAXu/BioSeqs/
 │   ├── hla_typing_demo/ / sv_caller_demo/ # 第十阶段 K 系列（HLA 分型：参考序列库→读取比对→GL String 闭环；SV 检测：CIGAR/SA tag→DEL/INS/DUP/INV/BND→深度置信度闭环）
 │   └── ... （更多 examples/*_demo/）
 ├── test/
-│   ├── moonbit/                      # MoonBit 单元测试（964 个测试文件，18296 用例）
+│   ├── moonbit/                      # MoonBit 单元测试（965 个测试文件，18301 用例）
 │   │   ├── bio_seq_test.mbt / seqio_wb_test.mbt / ...
 │   │   ├── alignment_test.mbt / pdb_test.mbt / phylo_test.mbt / ...
 │   │   ├── deseq2_test.mbt / rankprod_test.mbt / seurat_test.mbt / scran_test.mbt / ...
@@ -1000,7 +1000,7 @@ IvanAXu/BioSeqs/
 
 ```bash
 moon build                                              # ✅ 成功
-moon test                                               # ✅ 18296 个测试全部通过（test/moonbit 包）
+moon test                                               # ✅ 18301 个测试全部通过（test/moonbit 包）
 ```
 
 ---
@@ -1035,7 +1035,7 @@ moon test                                               # ✅ 18296 个测试全
 ```bash
 moon build                              # 构建项目（默认 wasm-gc）
 moon build --target native              # 指定后端构建
-moon test                               # 运行全部测试 (18296 个测试用例，test/moonbit 包)
+moon test                               # 运行全部测试 (18301 个测试用例，test/moonbit 包)
 moon test --target native               # 指定后端运行测试
 ```
 
@@ -1111,7 +1111,7 @@ BioSeqs 的 `bf_*` 区间层主要入口：
 - 互操作：`bf_intervals_to_granges`、`bf_granges_to_intervals`、`bf_intervals_to_tidified`、`bf_bedgraph_to_intervals`
 - 校验：`bf_validate`、`bf_check_intervals`、`bf_validate_or_raise`
 - Gap 资源：`bf_fetch_gaps_from_ucsc`（`gap_text` 本地表、`use_builtin_gaps` 内置精选）、`bf_assembly_gaps`、`bf_parse_gaps_tsv`
-- IO 扩展：`bf_read_bigwig`、`bf_read_bigbed`、`bf_read_chromsizes`、`bf_load_fasta`
+- IO 扩展：`bf_read_bigwig`、`bf_read_bigbed`、`bf_read_chromsizes`、`bf_load_fasta`、`bf_read_alignments`/`bf_read_alignments_intervals`（SAM/BAM）
 - 区间扩展：`bf_mark_runs`、`bf_merge_runs`、`bf_digest`、`bf_frac_gene_coverage`、`bf_frac_mapped`
 - 兼容别名：`bf_to_bed`、`bf_to_ucsc_colorstring`、`bf_select_mask`/`bf_select_indices`/`bf_select_labels`、`bf_is_bedframe`/`bf_is_covering`/`bf_is_tiling`/`bf_is_chrom_dtype`、`bf_from_dict`/`bf_from_any`、`bf_overlap_intervals_outer`、`bf_parse_region`
 - 歧义提示：`bf_schema_candidates_for_width`、`bf_schema_width_ambiguous`
