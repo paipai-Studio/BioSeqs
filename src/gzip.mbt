@@ -75,10 +75,12 @@ fn gzip_put_u32_le(sb : StringBuilder, v : Int32) -> Unit {
 ///|
 /// Compress `data` into a single-member gzip (RFC 1952) stream.
 ///
-/// The DEFLATE payload uses stored (uncompressed) blocks: the stream is valid
-/// gzip and decodable by any conformant reader, but LZ77 size reduction is not
-/// applied yet.
+/// For payloads up to one BGZF block (65505 bytes) the DEFLATE payload comes
+/// from the project's real LZ77 + Huffman encoder (`bgzf_build_block`), so
+/// compressible data is genuinely smaller. Larger payloads fall back to stored
+/// DEFLATE blocks (still valid gzip, no size reduction).
 pub fn gzip_compress(data : String) -> String {
+  let n = data.length()
   let sb = StringBuilder()
   sb.write_char((0x1F).to_uint16().unsafe_to_char())
   sb.write_char((0x8B).to_uint16().unsafe_to_char())
@@ -87,11 +89,10 @@ pub fn gzip_compress(data : String) -> String {
   gzip_put_u32_le(sb, 0) // MTIME
   sb.write_char((0x00).to_uint16().unsafe_to_char()) // XFL
   sb.write_char((0xFF).to_uint16().unsafe_to_char()) // OS unknown
-  let n = data.length()
-  if n == 0 {
-    sb.write_char((0x01).to_uint16().unsafe_to_char()) // BFINAL=1, BTYPE=00
-    gzip_put_u16_le(sb, 0)
-    gzip_put_u16_le(sb, 0xFFFF)
+  if n <= 65505 {
+    // Reuse the BGZF encoder; strip its 18-byte header and 8-byte trailer.
+    let block = bgzf_build_block(data)
+    sb.write_string(block[18:block.length() - 8].to_owned())
   } else {
     let mut pos = 0
     while pos < n {

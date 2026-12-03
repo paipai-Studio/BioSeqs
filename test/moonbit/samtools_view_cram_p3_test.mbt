@@ -111,6 +111,19 @@ test "5: gzip compress/decompress round-trip" {
 }
 
 ///|
+test "2: gzip LZ77 actually shrinks compressible data" {
+  let sb = StringBuilder()
+  for _ in 0..<50 {
+    sb.write_string("ACGTACGTACGT")
+  }
+  let raw = sb.to_string()
+  let gz = @src.gzip_compress(raw)
+  assert_true(gz.length() < raw.length())
+  let back = @src.gzip_decompress(gz) catch { _ => abort("gzip_decompress lz") }
+  assert_eq(back, raw)
+}
+
+///|
 test "5: CRAM gzip-compressed records round-trip" {
   let bam = @src.parse_bam(@src.base64_decode(p3_bam_base64)) catch {
     _ => abort("parse_bam gz")
