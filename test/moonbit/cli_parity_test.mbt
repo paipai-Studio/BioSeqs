@@ -50,3 +50,49 @@ test "Y: bcftools query -f parity" {
     "chr1\t30\t.\tC\tT,G\t.\t.\n",
   )
 }
+
+///|
+let view_filter_vcf : String = "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=100>\n" +
+  "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n" +
+  "chr1\t10\t.\tA\tG\t50\tPASS\t.\n" +
+  "chr1\t20\t.\tAT\tA\t40\tPASS\t.\n" +
+  "chr1\t30\t.\tC\tT\t60\tPASS\t.\n"
+
+///|
+fn vcf_record_positions(out : String) -> Array[String] {
+  let poss : Array[String] = []
+  for line in out.split("\n") {
+    let s = line.to_owned()
+    if s.length() == 0 || s.unsafe_get(0).unsafe_to_char() == '#' {
+      continue
+    }
+    let f = s.split("\t").to_array()
+    if f.length() >= 2 {
+      poss.push(f[1].to_owned())
+    }
+  }
+  poss
+}
+
+///|
+test "5: bcftools view -v snps parity" {
+  let out = @src.bcftools_run(["view", "-v", "snps"], view_filter_vcf) catch {
+    _ => abort("view snps")
+  }
+  // Golden from `bcftools view -H -v snps` (bcftools 1.21): POS 10,30
+  let p = vcf_record_positions(out)
+  assert_eq(p.length(), 2)
+  assert_eq(p[0], "10")
+  assert_eq(p[1], "30")
+}
+
+///|
+test "5: bcftools view -v indels parity" {
+  let out = @src.bcftools_run(["view", "-v", "indels"], view_filter_vcf) catch {
+    _ => abort("view indels")
+  }
+  // Golden from `bcftools view -H -v indels` (bcftools 1.21): POS 20
+  let p = vcf_record_positions(out)
+  assert_eq(p.length(), 1)
+  assert_eq(p[0], "20")
+}
