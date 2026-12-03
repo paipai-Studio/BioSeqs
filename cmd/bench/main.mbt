@@ -966,6 +966,34 @@ fn main {
     }
   }
 
+  let overlap_pairs_us = bench("bf_overlap_pairs (50 x 2k)", 1, fn() {
+    ignore(@lib.bf_overlap_pairs(bf_queries, bf_small))
+  })
+  if overlap_pairs_us > 0.0 {
+    let rate = 100_000.0 / overlap_pairs_us
+    println("bf overlap rate: \{rate} pairs/us")
+    if rate >= 0.5 {
+      println("bf bench overlap: PASS")
+    } else {
+      println("bf bench overlap: FAIL")
+      gate_failed = true
+    }
+  }
+
+  let closest_us = bench("bf_closest_k (50 x 2k, k=1)", 1, fn() {
+    ignore(@lib.bf_closest_k(bf_queries, bf_small, k=1))
+  })
+  if closest_us > 0.0 {
+    let rate = 50.0 / closest_us
+    println("bf closest rate: \{rate} queries/us")
+    if rate >= 0.01 {
+      println("bf bench closest: PASS")
+    } else {
+      println("bf bench closest: FAIL")
+      gate_failed = true
+    }
+  }
+
   println("")
   println("done.")
   if gate_mode && gate_failed {

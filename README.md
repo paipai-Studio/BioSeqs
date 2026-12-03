@@ -963,7 +963,7 @@ IvanAXu/BioSeqs/
 │   ├── hla_typing_demo/ / sv_caller_demo/ # 第十阶段 K 系列（HLA 分型：参考序列库→读取比对→GL String 闭环；SV 检测：CIGAR/SA tag→DEL/INS/DUP/INV/BND→深度置信度闭环）
 │   └── ... （更多 examples/*_demo/）
 ├── test/
-│   ├── moonbit/                      # MoonBit 单元测试（976 个测试文件，18329 用例）
+│   ├── moonbit/                      # MoonBit 单元测试（976 个测试文件，18331 用例）
 │   │   ├── bio_seq_test.mbt / seqio_wb_test.mbt / ...
 │   │   ├── alignment_test.mbt / pdb_test.mbt / phylo_test.mbt / ...
 │   │   ├── deseq2_test.mbt / rankprod_test.mbt / seurat_test.mbt / scran_test.mbt / ...
@@ -1000,7 +1000,7 @@ IvanAXu/BioSeqs/
 
 ```bash
 moon build                                              # ✅ 成功
-moon test                                               # ✅ 18329 个测试全部通过（test/moonbit 包）
+moon test                                               # ✅ 18331 个测试全部通过（test/moonbit 包）
 ```
 
 ---
@@ -1035,7 +1035,7 @@ moon test                                               # ✅ 18329 个测试全
 ```bash
 moon build                              # 构建项目（默认 wasm-gc）
 moon build --target native              # 指定后端构建
-moon test                               # 运行全部测试 (18329 个测试用例，test/moonbit 包)
+moon test                               # 运行全部测试 (18331 个测试用例，test/moonbit 包)
 moon test --target native               # 指定后端运行测试
 ```
 
@@ -1111,7 +1111,7 @@ BioSeqs 的 `bf_*` 区间层主要入口：
 - 互操作：`bf_intervals_to_granges`、`bf_granges_to_intervals`、`bf_intervals_to_tidified`、`bf_bedgraph_to_intervals`
 - 校验：`bf_validate`、`bf_check_intervals`、`bf_validate_or_raise`
 - Gap 资源：`bf_fetch_gaps_from_ucsc`（`gap_text` 本地表、`use_builtin_gaps` 内置精选）、`bf_assembly_gaps`、`bf_parse_gaps_tsv`
-- IO 扩展：`bf_read_bigwig`、`bf_read_bigbed`、`bf_read_chromsizes`、`bf_load_fasta`、`bf_read_alignments`/`bf_read_alignments_intervals`（SAM/BAM）、`bf_read_tabix`/`bf_read_tabix_region`、`bf_read_pairix`
+- IO 扩展：`bf_read_bigwig`、`bf_read_bigbed`、`bf_read_chromsizes`、`bf_load_fasta`、`bf_read_alignments`/`bf_read_alignments_intervals`（SAM/BAM）、`bf_read_tabix`/`bf_read_tabix_region`、`bf_read_pairix`（`.px2` 索引头解析 contig 名做门禁，chunk 不 seek、记录线性扫描，空/非法索引回退纯线性）
 - 区间扩展：`bf_mark_runs`、`bf_merge_runs`、`bf_digest`、`bf_frac_gene_coverage`、`bf_frac_mapped`
 - 兼容别名：`bf_to_bed`、`bf_to_ucsc_colorstring`、`bf_select_mask`/`bf_select_indices`/`bf_select_labels`、`bf_is_bedframe`/`bf_is_covering`/`bf_is_tiling`/`bf_is_chrom_dtype`、`bf_from_dict`/`bf_from_any`、`bf_overlap_intervals_outer`、`bf_parse_region`
 - 歧义提示：`bf_schema_candidates_for_width`、`bf_schema_width_ambiguous`

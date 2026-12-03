@@ -40,3 +40,36 @@ test "N3c: pairix first contig mismatch returns empty" {
   assert_eq(chr2.length(), 1)
   assert_eq(chr2[0].1, 50)
 }
+
+///|
+test "N3c: pairix index gates contigs by parsed names" {
+  let lines : Array[String] = []
+  for l in pairix_text.split("\n") {
+    lines.push(l.to_owned())
+  }
+  let idx = @src.build_tabix_index(lines, 1, 2, col_end=3)
+  let idx_bytes = @src.serialize_tabix(idx)
+  let hit = @src.bf_read_pairix(
+    idx_bytes,
+    pairix_text,
+    "chr1",
+    start1=0,
+    end1=300,
+  )
+  assert_eq(hit.length(), 1)
+  assert_eq(hit[0].1, 100)
+  let miss = @src.bf_read_pairix(idx_bytes, pairix_text, "chrX")
+  assert_eq(miss.length(), 0)
+}
+
+///|
+test "N3c: invalid index falls back to linear scan" {
+  let rows = @src.bf_read_pairix(
+    "not-a-valid-index",
+    pairix_text,
+    "chr1",
+    start1=0,
+    end1=300,
+  )
+  assert_eq(rows.length(), 1)
+}
