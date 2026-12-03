@@ -15,18 +15,19 @@
 /// length difference ≥ 1 (SNPs are already canonical; complex MNVs can be
 /// trimmed but not left-aligned without a ref).
 pub fn vcf_is_norm_target(rec : VcfRecord) -> Bool {
-  if rec.alt.length() != 1 {
+  if rec.alt.length() == 0 || rec.ref_seq.length() == 0 {
     return false
   }
-  let ref_s = rec.ref_seq
-  let alt_s = rec.alt[0]
-  if ref_s.length() == 0 || alt_s.length() == 0 {
-    return false
+  let mut any_variant = false
+  for alt_s in rec.alt {
+    if alt_s.length() == 0 {
+      return false
+    }
+    if alt_s != rec.ref_seq {
+      any_variant = true
+    }
   }
-  if ref_s == alt_s {
-    return false
-  } // not a variant
-  true
+  any_variant
 }
 
 // ---------------------------------------------------------------------------
@@ -149,8 +150,32 @@ pub fn vcf_norm_trim_suffix(rec : VcfRecord) -> VcfRecord {
 /// Apply both prefix and suffix trimming (bcftools norm without `-f ref`).
 /// Returns the canonical representation of the variant's alleles.
 pub fn vcf_norm_trim_all(rec : VcfRecord) -> VcfRecord {
-  let after_prefix = vcf_norm_trim_prefix(rec)
-  vcf_norm_trim_suffix(after_prefix)
+  if rec.alt.length() == 0 {
+    return rec
+  }
+  let results : Array[(Int32, String, String)] = Array(
+    capacity=rec.alt.length(),
+  )
+  for a in rec.alt {
+    let single = VcfRecord::{
+      chrom: rec.chrom,
+      pos: rec.pos,
+      id: rec.id.copy(),
+      ref_seq: rec.ref_seq,
+      alt: [a],
+      qual: rec.qual,
+      filter: rec.filter.copy(),
+      info: rec.info.copy(),
+      format: match rec.format {
+        Some(f) => Some(f.copy())
+        None => None
+      },
+      samples: rec.samples.copy(),
+    }
+    let trimmed = vcf_norm_trim_suffix(vcf_norm_trim_prefix(single))
+    results.push((trimmed.pos, trimmed.ref_seq, trimmed.alt[0]))
+  }
+  norm_merge_alleles(rec, results)
 }
 
 // ---------------------------------------------------------------------------
@@ -158,21 +183,18 @@ pub fn vcf_norm_trim_all(rec : VcfRecord) -> VcfRecord {
 // ---------------------------------------------------------------------------
 
 ///|
-/// Left-align an indel on the given reference sequence. Requires a **1-based**
-/// reference window beginning at `rec.pos - 1` covering enough upstream
-/// sequence to slide the event. The algorithm walks one base left at a time
-/// while the new REF/ALT pair produces an equivalent variant on the ref.
-///
-/// `ref_seq` is the CONTIG's full reference sequence (not a window).
-/// Returns the left-aligned record (or the original if not left-alignable).
-pub fn vcf_norm_left_align(rec : VcfRecord, ref_seq : String) -> VcfRecord {
-  if rec.alt.length() != 1 {
-    return rec
-  }
-  let mut r = rec.ref_seq
-  let mut a = rec.alt[0]
+/// Left-align a single REF/ALT pair on `ref_seq` (full contig sequence,
+/// 1-based `pos0`). Returns the normalised `(pos, ref, alt)`.
+fn norm_left_align_one(
+  pos0 : Int32,
+  r0 : String,
+  a0 : String,
+  ref_seq : String,
+) -> (Int32, String, String) {
+  let mut r = r0
+  let mut a = a0
   if r.length() == 0 || a.length() == 0 || r == a {
-    return rec
+    return (pos0, r0, a0)
   }
   let upper = fn(c : Char) -> Char {
     let code = c.to_int()
@@ -190,7 +212,7 @@ pub fn vcf_norm_left_align(rec : VcfRecord, ref_seq : String) -> VcfRecord {
     upper(x.unsafe_get(0).unsafe_to_char()) ==
     upper(y.unsafe_get(0).unsafe_to_char())
   }
-  let mut pos = rec.pos
+  let mut pos = pos0
   // Trim common suffix (keep >= 1 base each).
   while r.length() > 1 && a.length() > 1 && last_eq(r, a) {
     r = r[0:r.length() - 1].to_owned()
@@ -224,22 +246,62 @@ pub fn vcf_norm_left_align(rec : VcfRecord, ref_seq : String) -> VcfRecord {
     r = r[0:r.length() - 1].to_owned()
     a = a[0:a.length() - 1].to_owned()
   }
-  let new_format : Array[String]? = match rec.format {
-    Some(f) => Some(f.copy())
-    None => None
+  (pos, r, a)
+}
+
+///|
+/// Merge per-allele normalisation results back into one record. When every
+/// allele normalises to the same POS/REF they are kept as a multi-ALT record;
+/// otherwise the original record is returned unchanged, since splitting alleles
+/// would require remapping FORMAT/GT columns.
+fn norm_merge_alleles(
+  rec : VcfRecord,
+  results : Array[(Int32, String, String)],
+) -> VcfRecord {
+  let p0 = results[0].0
+  let r0 = results[0].1
+  for x in results {
+    if x.0 != p0 || x.1 != r0 {
+      return rec
+    }
+  }
+  let alts : Array[String] = Array(capacity=results.length())
+  for x in results {
+    alts.push(x.2)
   }
   VcfRecord::{
     chrom: rec.chrom,
-    pos,
+    pos: p0,
     id: rec.id.copy(),
-    ref_seq: r,
-    alt: [a],
+    ref_seq: r0,
+    alt: alts,
     qual: rec.qual,
     filter: rec.filter.copy(),
     info: rec.info.copy(),
-    format: new_format,
+    format: match rec.format {
+      Some(f) => Some(f.copy())
+      None => None
+    },
     samples: rec.samples.copy(),
   }
+}
+
+///|
+/// Left-align every ALT allele on the given reference sequence (full contig
+/// sequence, not a window). Each allele is normalised independently; alleles
+/// that agree on POS/REF are kept as one multi-ALT record, otherwise the
+/// original record is returned (no allele splitting).
+pub fn vcf_norm_left_align(rec : VcfRecord, ref_seq : String) -> VcfRecord {
+  if rec.alt.length() == 0 {
+    return rec
+  }
+  let results : Array[(Int32, String, String)] = Array(
+    capacity=rec.alt.length(),
+  )
+  for a in rec.alt {
+    results.push(norm_left_align_one(rec.pos, rec.ref_seq, a, ref_seq))
+  }
+  norm_merge_alleles(rec, results)
 }
 
 // ---------------------------------------------------------------------------

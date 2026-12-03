@@ -48,3 +48,40 @@ test "P2: trim shared prefix to SNP" {
   assert_eq(out.records[2].ref_seq, "A")
   assert_eq(out.records[2].alt[0], "T")
 }
+
+///|
+test "E: left-align STR tandem repeat" {
+  let vcf = "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n" +
+    "chr1\t2\t.\tATAT\tAT\t60\tPASS\t.\n"
+  let out = @src.vcf_norm_check_ref(@src.parse_vcf(vcf), ">chr1\nCATATATG\n")
+  assert_eq(out.records.length(), 1)
+  assert_eq(out.records[0].pos, 1)
+  assert_eq(out.records[0].ref_seq, "CAT")
+  assert_eq(out.records[0].alt[0], "C")
+}
+
+///|
+test "E: multi-ALT insertions left-align together" {
+  let vcf = "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n" +
+    "chr1\t2\t.\tA\tAA,AAA\t60\tPASS\t.\n"
+  let out = @src.vcf_norm_check_ref(@src.parse_vcf(vcf), ">chr1\nGAAAAT\n")
+  assert_eq(out.records.length(), 1)
+  assert_eq(out.records[0].pos, 1)
+  assert_eq(out.records[0].ref_seq, "G")
+  assert_eq(out.records[0].alt.length(), 2)
+  assert_eq(out.records[0].alt[0], "GA")
+  assert_eq(out.records[0].alt[1], "GAA")
+}
+
+///|
+test "E: inconsistent multi-ALT keeps original record" {
+  let vcf = "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n" +
+    "chr1\t2\t.\tAA\tA,AAA\t60\tPASS\t.\n"
+  let out = @src.vcf_norm_check_ref(@src.parse_vcf(vcf), ">chr1\nGAAAAT\n")
+  assert_eq(out.records.length(), 1)
+  assert_eq(out.records[0].pos, 2)
+  assert_eq(out.records[0].ref_seq, "AA")
+  assert_eq(out.records[0].alt.length(), 2)
+  assert_eq(out.records[0].alt[0], "A")
+  assert_eq(out.records[0].alt[1], "AAA")
+}

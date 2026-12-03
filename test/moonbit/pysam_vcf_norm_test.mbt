@@ -18,11 +18,11 @@ test "norm_is_norm_target" {
     "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n" +
     "chr1\t100\t.\tA\tAT\t60\tPASS\t.\n" +
     "chr1\t200\t.\tA\tT\t60\tPASS\t.\n" + // SNP 长度差 0 也被判 target（trim 后 ref/alt 不变）
-    "chr1\t300\t.\tA\tT,C\t60\tPASS\t.\n", // multi-allelic → 不是
+    "chr1\t300\t.\tA\tT,C\t60\tPASS\t.\n", // multi-allelic → 逐等位规范化
   )
   assert_true(@src.vcf_is_norm_target(v.records[0])) // A→AT insertion
   assert_true(@src.vcf_is_norm_target(v.records[1])) // A→T SNP 也判 target（ref!=alt）
-  assert_true(!@src.vcf_is_norm_target(v.records[2])) // multi-allelic 不是
+  assert_true(@src.vcf_is_norm_target(v.records[2])) // multi-allelic 逐等位规范化
 }
 
 ///|

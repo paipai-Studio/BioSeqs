@@ -314,29 +314,103 @@ pub fn CramFile::to_sam(self : CramFile) -> String {
 }
 
 ///|
+fn cram_ascii_upper(s : String) -> String {
+  let sb = StringBuilder()
+  for i = 0; i < s.length(); i = i + 1 {
+    let ch = s.unsafe_get(i).unsafe_to_char()
+    let code = ch.to_int()
+    if code >= 97 && code <= 122 {
+      sb.write_char((code - 32).to_uint16().unsafe_to_char())
+    } else {
+      sb.write_char(ch)
+    }
+  }
+  sb.to_string()
+}
+
+///|
+fn cram_join_i32(a : Array[Int32]) -> String {
+  let sb = StringBuilder()
+  for i = 0; i < a.length(); i = i + 1 {
+    if i > 0 {
+      sb.write_char(',')
+    }
+    sb.write_string(a[i].to_string())
+  }
+  sb.to_string()
+}
+
+///|
+fn cram_join_f64(a : Array[Double]) -> String {
+  let sb = StringBuilder()
+  for i = 0; i < a.length(); i = i + 1 {
+    if i > 0 {
+      sb.write_char(',')
+    }
+    sb.write_string(a[i].to_string())
+  }
+  sb.to_string()
+}
+
+///|
+/// Render a BAM tag value as the string stored in a `CramTag`.
+fn bam_tag_value_to_string(v : BamTagValue) -> String {
+  match v {
+    BamTagValue::Char(c) => {
+      let sb = StringBuilder()
+      sb.write_char(c)
+      sb.to_string()
+    }
+    BamTagValue::Int(n) => n.to_string()
+    BamTagValue::Float(f) => f.to_string()
+    BamTagValue::Str(s) => s
+    BamTagValue::IntArray(a) => cram_join_i32(a)
+    BamTagValue::FloatArray(a) => cram_join_f64(a)
+    BamTagValue::Int8Array(a) => cram_join_i32(a)
+    BamTagValue::UInt8Array(a) => cram_join_i32(a)
+    BamTagValue::Int16Array(a) => cram_join_i32(a)
+    BamTagValue::UInt16Array(a) => cram_join_i32(a)
+  }
+}
+
+///|
 /// Convert an in-memory BAM file into a CRAM representation.
 ///
-/// Reference metadata is taken from the BAM header; optional BAM tags are not
-/// carried over. The result round-trips through `CramFile::to_cram_bytes` and
-/// `parse_cram`.
-pub fn bam_to_cram(bam : BamFile) -> CramFile {
+/// Reference metadata is taken from the BAM header. When `reference` is given
+/// (FASTA text) each contig's MD5 is filled in; otherwise `md5` is empty.
+/// Optional BAM tags are carried over as `CramTag` key/value strings. The
+/// header compression stays `None`: `to_cram_bytes` emits a custom raw layout,
+/// not a spec CRAM columnar stream, so there is nothing to gzip.
+pub fn bam_to_cram(bam : BamFile, reference~ : String? = None) -> CramFile {
+  let ref_seqs : Map[String, String] = Map([])
+  if reference is Some(ref_text) {
+    for r in parse_fasta(ref_text) {
+      ref_seqs.set(r.id, cram_ascii_upper(r.seq.to_string()))
+    }
+  }
   let refs : Array[CramReference] = Array(
     capacity=bam.header.references.length(),
   )
   for i = 0; i < bam.header.references.length(); i = i + 1 {
     let r = bam.header.references[i]
-    refs.push(CramReference::{
-      name: r.name,
-      length: r.length,
-      md5: "",
-      uri: "",
-    })
+    let md5 = match ref_seqs.get(r.name) {
+      Some(seq) => md5_hex(seq)
+      None => ""
+    }
+    refs.push(CramReference::{ name: r.name, length: r.length, md5, uri: "", })
   }
   let records : Array[CramRecord] = Array(capacity=bam.records.length())
   for rec in bam.records {
     let cigar : Array[BamCigarElement] = Array(capacity=rec.cigar.length())
     for i = 0; i < rec.cigar.length(); i = i + 1 {
       cigar.push(rec.cigar[i])
+    }
+    let tags : Array[CramTag] = Array(capacity=rec.tags.length())
+    for t in rec.tags {
+      tags.push(CramTag::{
+        key: t.name,
+        value: bam_tag_value_to_string(t.value),
+      })
     }
     let features : CramReadFeatures = {
       read_group: 0,
@@ -346,7 +420,7 @@ pub fn bam_to_cram(bam : BamFile) -> CramFile {
       cigar,
       sequence: rec.seq,
       quality: rec.qual,
-      tags: [],
+      tags,
     }
     records.push(CramRecord::{
       ref_id: rec.ref_id,
