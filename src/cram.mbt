@@ -479,3 +479,37 @@ pub fn bam_to_cram(
     records,
   }
 }
+
+///|
+pub struct CramV3Header {
+  major : Int32
+  minor : Int32
+  file_id : String
+  sam_header : String
+  references : Array[(String, Int32)]
+}
+
+///|
+/// Parse the **fixed prefix** of a standard CRAM 3.x file (as written by
+/// `samtools`): `CRAM` magic, 1-byte major/minor, 20-byte file id.
+///
+/// `sam_header` / `references` are left empty: samtools stores the SAM header
+/// and reference table inside a gzip-framed CRAM 3.x block, and decoding that
+/// needs block framing (not implemented). Full CRAM interop is not provided.
+pub fn parse_cram_v3_header(data : String) -> CramV3Header raise CramError {
+  if data.length() < 26 {
+    raise CramError("CRAM data too short")
+  }
+  if data.unsafe_get(0).unsafe_to_char() != 'C' ||
+    data.unsafe_get(1).unsafe_to_char() != 'R' ||
+    data.unsafe_get(2).unsafe_to_char() != 'A' ||
+    data.unsafe_get(3).unsafe_to_char() != 'M' {
+    raise CramError("Invalid CRAM magic number")
+  }
+  let major = data.unsafe_get(4).to_int() & 0xFF
+  let minor = data.unsafe_get(5).to_int() & 0xFF
+  let file_id = data[6:26].to_owned()
+  // The SAM header and reference table live inside a gzip-framed CRAM 3.x
+  // block; decoding them requires block framing, which is not implemented.
+  CramV3Header::{ major, minor, file_id, sam_header: "", references: [], }
+}

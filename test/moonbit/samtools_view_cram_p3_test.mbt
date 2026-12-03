@@ -145,3 +145,20 @@ test "5: CRAM gzip-compressed records round-trip" {
     )
   }
 }
+
+///|
+/// First 120 bytes (full header) of a real CRAM 3.0 written by
+/// `samtools view -C -T ref.fa` (samtools 1.21).
+let real_cram_v3_head_base64 : String = "Q1JBTQMAcmVhbC5jcmFtAAAAAAAAAAAAAABLAQAAAAAAAAAAAgIAgNfFey6tAQAAgMyBJR+LCAAAAAAAAP+NjtEKgjAYhevy9ynWA6ht5opdSQUVlFlWt7LNSYK2mlKvnyQZddXd4XD4zjfo93rBcg6nkGGHQrxl"
+
+///|
+test "4a: parse real samtools CRAM 3.0 container header" {
+  let data = @src.base64_decode(real_cram_v3_head_base64)
+  let h = @src.parse_cram_v3_header(data) catch { _ => abort("cram v3 header") }
+  assert_eq(h.major, 3)
+  assert_eq(h.minor, 0)
+  assert_true(h.file_id.has_prefix("real.cram"))
+  // SAM header / ref table are gzip-block framed in real CRAM 3.x, not decoded.
+  assert_eq(h.sam_header, "")
+  assert_eq(h.references.length(), 0)
+}
