@@ -86,8 +86,7 @@ pub(all) struct QtlseqInterval {
 
 ///|
 /// 解析样本 AD 字段(ref,alt) -> (ref_depth, alt_depth).
-/// 注: vcf.mbt 的 format 与 samples 数组均为整串按逗号拆分的产物
-/// ("GT:AD" 单元素 / "0/1:10"+"10"), 此处先按冒号拆出 FORMAT 子键.
+/// FORMAT 与样本子字段均为冒号分隔，`samples[sample][k]` 对齐 `format[k]`.
 fn qtlseq_parse_ad(rec : VcfRecord, sample : String) -> (Int32, Int32)? {
   let format = match rec.format {
     Some(f) => f
@@ -96,11 +95,9 @@ fn qtlseq_parse_ad(rec : VcfRecord, sample : String) -> (Int32, Int32)? {
   if format.length() == 0 {
     return None
   }
-  // format 键列表(整串 "GT:AD" 按冒号拆分)
-  let keys = format[0].split(":").to_array()
   let mut ad_idx = -1
-  for i = 0; i < keys.length(); i = i + 1 {
-    if keys[i].to_owned() == "AD" {
+  for i = 0; i < format.length(); i = i + 1 {
+    if format[i] == "AD" {
       ad_idx = i
       break
     }
@@ -112,20 +109,10 @@ fn qtlseq_parse_ad(rec : VcfRecord, sample : String) -> (Int32, Int32)? {
     Some(f) => f
     None => return None
   }
-  // 还原样本整串(逗号拆分无损可逆)
-  let raw_sb = StringBuilder()
-  for i = 0; i < fields.length(); i = i + 1 {
-    if i > 0 {
-      raw_sb.write_char(',')
-    }
-    raw_sb.write_string(fields[i])
-  }
-  let raw = raw_sb.to_string()
-  let sub = raw.split(":").to_array()
-  if ad_idx >= sub.length() {
+  if ad_idx >= fields.length() {
     return None
   }
-  let ad = sub[ad_idx].to_owned()
+  let ad = fields[ad_idx]
   if ad == "." || ad.length() == 0 {
     return None
   }

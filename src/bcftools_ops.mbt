@@ -246,15 +246,151 @@ pub fn vcf_union(file_a : VcfFile, file_b : VcfFile) -> VcfFile {
 // ============================================================
 
 ///|
-/// bcftools norm -m -: split multi-allelic records into separate records.
-/// Each ALT allele becomes its own record (same chrom:pos:ref).
+/// Build a FORMAT-ID → `Number` map from the file's meta headers.
+fn norm_format_numbers(file : VcfFile) -> Map[String, String] {
+  let nums : Map[String, String] = Map([])
+  for h in file.meta_headers {
+    if h.key == "FORMAT" {
+      match h.tags.get("ID") {
+        Some(id) => nums.set(id, h.tags.get("Number").unwrap_or("."))
+        None => ()
+      }
+    }
+  }
+  nums
+}
+
+///|
+/// Split a GT string for the split record whose ALT index is `target`
+/// (1-based): target allele → `1`, REF and all other ALTs → `0`, `.` kept,
+/// phase separator preserved.
+fn norm_split_gt(gt : String, target : Int32) -> String {
+  if gt == "." || gt.length() == 0 {
+    return gt
+  }
+  let sep = if gt.contains("/") {
+    "/"
+  } else if gt.contains("|") {
+    "|"
+  } else {
+    "/"
+  }
+  let parts = gt.split(sep).to_array()
+  let sb = StringBuilder()
+  for i = 0; i < parts.length(); i = i + 1 {
+    if i > 0 {
+      sb.write_string(sep)
+    }
+    let p = parts[i].to_owned()
+    if p == "." {
+      sb.write_string(".")
+    } else if parse_int(p) == target {
+      sb.write_string("1")
+    } else {
+      sb.write_string("0")
+    }
+  }
+  sb.to_string()
+}
+
+///|
+/// Number=R field (e.g. AD): keep `[REF, ALT_target]`.
+fn norm_split_r(raw : String, target : Int32) -> String {
+  if raw == "." || raw.length() == 0 {
+    return ".,."
+  }
+  let vals = raw.split(",").to_array()
+  let e0 = if vals.length() > 0 { vals[0].to_owned() } else { "." }
+  let et = if vals.length() > target { vals[target].to_owned() } else { "." }
+  e0 + "," + et
+}
+
+///|
+/// Number=G field (e.g. PL): diploid subset for genotypes `{0, target}`.
+fn norm_split_g(raw : String, target : Int32) -> String {
+  if raw == "." || raw.length() == 0 {
+    return raw
+  }
+  let vals = raw.split(",").to_array()
+  let base = target * (target + 1) / 2
+  let e0 = if vals.length() > 0 { vals[0].to_owned() } else { "." }
+  let e1 = if vals.length() > base { vals[base].to_owned() } else { "." }
+  let e2 = if vals.length() > base + target {
+    vals[base + target].to_owned()
+  } else {
+    "."
+  }
+  e0 + "," + e1 + "," + e2
+}
+
+///|
+/// Number=A field (per-ALT): keep the value for `target - 1`.
+fn norm_split_a(raw : String, target : Int32) -> String {
+  if raw == "." || raw.length() == 0 {
+    return "."
+  }
+  let vals = raw.split(",").to_array()
+  if vals.length() >= target {
+    vals[target - 1].to_owned()
+  } else {
+    "."
+  }
+}
+
+///|
+/// Remap one sample's FORMAT values for a split record whose ALT is `target`.
+fn norm_split_sample(
+  vals : Array[String],
+  fmt : Array[String],
+  nums : Map[String, String],
+  target : Int32,
+) -> Array[String] {
+  let out : Array[String] = Array(capacity=vals.length())
+  for k = 0; k < vals.length(); k = k + 1 {
+    let key = if k < fmt.length() { fmt[k] } else { "" }
+    if key == "GT" {
+      out.push(norm_split_gt(vals[k], target))
+    } else {
+      let number = match nums.get(key) {
+        Some(n) => n
+        None => if key == "AD" { "R" } else if key == "PL" { "G" } else { "." }
+      }
+      if number == "R" {
+        out.push(norm_split_r(vals[k], target))
+      } else if number == "G" {
+        out.push(norm_split_g(vals[k], target))
+      } else if number == "A" {
+        out.push(norm_split_a(vals[k], target))
+      } else {
+        out.push(vals[k])
+      }
+    }
+  }
+  out
+}
+
+///|
+/// bcftools norm -m -: split multi-allelic records into one record per ALT,
+/// remapping FORMAT columns: GT (target→1, other ALTs/REF→0, `.` kept),
+/// Number=R (e.g. AD → `[REF, ALT]`), Number=G (e.g. PL → `{0,ALT}` subset),
+/// Number=A (per-ALT value). Other FORMAT/INFO fields are copied unchanged.
 pub fn vcf_norm_split(file : VcfFile) -> VcfFile {
+  let nums = norm_format_numbers(file)
   let result : Array[VcfRecord] = []
   for rec in file.records {
     if rec.alt.length() <= 1 {
       result.push(rec)
     } else {
+      let fmt : Array[String] = match rec.format {
+        Some(f) => f
+        None => []
+      }
       for i = 0; i < rec.alt.length(); i = i + 1 {
+        let target = i + 1
+        let new_samples : Map[String, Array[String]] = Map([])
+        for (name, vals) in rec.samples {
+          new_samples.set(name, norm_split_sample(vals, fmt, nums, target))
+        }
         result.push(VcfRecord::{
           chrom: rec.chrom,
           pos: rec.pos,
@@ -265,7 +401,7 @@ pub fn vcf_norm_split(file : VcfFile) -> VcfFile {
           filter: rec.filter,
           info: rec.info,
           format: rec.format,
-          samples: rec.samples,
+          samples: new_samples,
         })
       }
     }

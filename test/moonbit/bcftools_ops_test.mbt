@@ -355,3 +355,45 @@ test "vcf_annotate_from" {
     Some(_) => fail("expected None")
   }
 }
+
+///|
+let norm_split_num_vcf : String = "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=100>\n" +
+  "##FORMAT=<ID=GT,Number=1,Type=String,Description=\"Genotype\">\n" +
+  "##FORMAT=<ID=AD,Number=R,Type=Integer,Description=\"Allelic depths\">\n" +
+  "##FORMAT=<ID=DP,Number=1,Type=Integer,Description=\"Depth\">\n" +
+  "##FORMAT=<ID=PL,Number=G,Type=Integer,Description=\"Phred likelihoods\">\n" +
+  "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\ts1\ts2\ts3\ts4\n" +
+  "chr1\t10\t.\tA\tT,G\t50\tPASS\t.\tGT:AD:DP:PL\t0/2:10,0,8:18:100,90,80,70,60,50\t1/2:5,6,7:18:10,9,8,7,6,5\t0/1:9,8,0:17:20,10,0,30,40,50\t./.:.:.:.\n"
+
+///|
+test "4: norm -m -any GT/FORMAT remap parity" {
+  let out = @src.vcf_norm_split(@src.parse_vcf(norm_split_num_vcf))
+  // Golden from `bcftools norm -m -any in.vcf` (bcftools 1.21).
+  assert_eq(out.records.length(), 2)
+  let r0 = out.records[0]
+  assert_eq(r0.alt[0], "T")
+  assert_eq(r0.samples["s1"][0], "0/0")
+  assert_eq(r0.samples["s1"][1], "10,0")
+  assert_eq(r0.samples["s1"][2], "18")
+  assert_eq(r0.samples["s1"][3], "100,90,80")
+  assert_eq(r0.samples["s2"][0], "1/0")
+  assert_eq(r0.samples["s2"][1], "5,6")
+  assert_eq(r0.samples["s2"][3], "10,9,8")
+  assert_eq(r0.samples["s3"][0], "0/1")
+  assert_eq(r0.samples["s3"][1], "9,8")
+  assert_eq(r0.samples["s3"][3], "20,10,0")
+  assert_eq(r0.samples["s4"][0], "./.")
+  assert_eq(r0.samples["s4"][1], ".,.")
+  let r1 = out.records[1]
+  assert_eq(r1.alt[0], "G")
+  assert_eq(r1.samples["s1"][0], "0/1")
+  assert_eq(r1.samples["s1"][1], "10,8")
+  assert_eq(r1.samples["s1"][3], "100,70,50")
+  assert_eq(r1.samples["s2"][0], "0/1")
+  assert_eq(r1.samples["s2"][1], "5,7")
+  assert_eq(r1.samples["s2"][3], "10,7,5")
+  assert_eq(r1.samples["s3"][0], "0/0")
+  assert_eq(r1.samples["s3"][1], "9,0")
+  assert_eq(r1.samples["s3"][3], "20,30,50")
+  assert_eq(r1.samples["s4"][1], ".,.")
+}

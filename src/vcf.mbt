@@ -70,12 +70,22 @@ fn parse_info(info_str : String) -> Map[String, String] {
 }
 
 ///|
+/// Split by `:` (VCF FORMAT and per-sample subfields are colon-separated).
+fn parse_colon_list(s : String) -> Array[String] {
+  let out : Array[String] = []
+  for p in s.split(":") {
+    out.push(p.to_owned())
+  }
+  out
+}
+
+///|
 /// Parse FORMAT field into array.
 fn parse_format(format_str : String) -> Array[String]? {
   if format_str == "." || format_str.length() == 0 {
     return None
   }
-  Some(parse_comma_list(format_str))
+  Some(parse_colon_list(format_str))
 }
 
 ///|
@@ -172,7 +182,7 @@ fn parse_vcf_record(line : String, sample_names : Array[String]) -> VcfRecord? {
       } else {
         (i - 9).to_string()
       }
-      let sample_data = parse_comma_list(parts[i])
+      let sample_data = parse_colon_list(parts[i])
       samples.set(sample_name, sample_data)
       i = i + 1
     }
@@ -356,11 +366,11 @@ fn vcf_format_record(rec : VcfRecord, sample_names : Array[String]) -> String {
   match rec.format {
     None => ()
     Some(fmt) => {
-      parts.push(join_str_array(fmt, ","))
+      parts.push(join_str_array(fmt, ":"))
       for name in sample_names {
         match rec.samples.get(name) {
           None => parts.push(".")
-          Some(data) => parts.push(join_str_array(data, ","))
+          Some(data) => parts.push(join_str_array(data, ":"))
         }
       }
     }

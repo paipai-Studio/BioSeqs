@@ -165,12 +165,12 @@ test "vcf_write_roundtrip" {
   assert_eq(r2.alt[1], "A")
   assert_eq(r2.info.get("AC"), Some("2,1"))
 
-  // sample genotype round-trips through the comma-based sub-field convention
+  // sample FORMAT sub-fields are colon-separated and align with format keys
   let g = r1.get_genotype("sample1")
   assert_true(g is Some(_))
   assert_eq(g.unwrap().length(), 2)
-  assert_eq(g.unwrap()[0], "0/1:3")
-  assert_eq(g.unwrap()[1], "5")
+  assert_eq(g.unwrap()[0], "0/1")
+  assert_eq(g.unwrap()[1], "3,5")
 
   // no-ALT / no-qual record
   let r4 = vcf2.records[3]
