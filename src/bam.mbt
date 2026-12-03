@@ -1234,7 +1234,16 @@ pub fn parse_cram(data : String) -> CramFile raise CramError {
     if pos_new + record_size > n {
       break
     }
-    let (record, _) = cram_parse_record(data, pos_new)
+    let record = match header.compression {
+      CramCompression::Gzip => {
+        let payload = data[pos_new:pos_new + record_size].to_owned()
+        let raw = gzip_decompress(payload) catch {
+          BgzfError(msg) => raise CramError(msg)
+        }
+        cram_parse_record(raw, 0).0
+      }
+      _ => cram_parse_record(data, pos_new).0
+    }
     records.push(record)
     current_pos = pos_new + record_size
   }

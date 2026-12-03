@@ -57,3 +57,57 @@ pub fn gunzip_if_needed(data : String) -> String raise BgzfError {
     data
   }
 }
+
+///|
+fn gzip_put_u16_le(sb : StringBuilder, v : Int32) -> Unit {
+  sb.write_char((v & 0xFF).to_uint16().unsafe_to_char())
+  sb.write_char(((v >> 8) & 0xFF).to_uint16().unsafe_to_char())
+}
+
+///|
+fn gzip_put_u32_le(sb : StringBuilder, v : Int32) -> Unit {
+  sb.write_char((v & 0xFF).to_uint16().unsafe_to_char())
+  sb.write_char(((v >> 8) & 0xFF).to_uint16().unsafe_to_char())
+  sb.write_char(((v >> 16) & 0xFF).to_uint16().unsafe_to_char())
+  sb.write_char(((v >> 24) & 0xFF).to_uint16().unsafe_to_char())
+}
+
+///|
+/// Compress `data` into a single-member gzip (RFC 1952) stream.
+///
+/// The DEFLATE payload uses stored (uncompressed) blocks: the stream is valid
+/// gzip and decodable by any conformant reader, but LZ77 size reduction is not
+/// applied yet.
+pub fn gzip_compress(data : String) -> String {
+  let sb = StringBuilder()
+  sb.write_char((0x1F).to_uint16().unsafe_to_char())
+  sb.write_char((0x8B).to_uint16().unsafe_to_char())
+  sb.write_char((0x08).to_uint16().unsafe_to_char())
+  sb.write_char((0x00).to_uint16().unsafe_to_char())
+  gzip_put_u32_le(sb, 0) // MTIME
+  sb.write_char((0x00).to_uint16().unsafe_to_char()) // XFL
+  sb.write_char((0xFF).to_uint16().unsafe_to_char()) // OS unknown
+  let n = data.length()
+  if n == 0 {
+    sb.write_char((0x01).to_uint16().unsafe_to_char()) // BFINAL=1, BTYPE=00
+    gzip_put_u16_le(sb, 0)
+    gzip_put_u16_le(sb, 0xFFFF)
+  } else {
+    let mut pos = 0
+    while pos < n {
+      let remain = n - pos
+      let len = if remain > 65535 { 65535 } else { remain }
+      let is_final = if pos + len >= n { 1 } else { 0 }
+      sb.write_char(is_final.to_uint16().unsafe_to_char())
+      gzip_put_u16_le(sb, len)
+      gzip_put_u16_le(sb, len ^ 0xFFFF)
+      for j = 0; j < len; j = j + 1 {
+        sb.write_char(data.unsafe_get(pos + j).unsafe_to_char())
+      }
+      pos = pos + len
+    }
+  }
+  gzip_put_u32_le(sb, crc32(data))
+  gzip_put_u32_le(sb, n)
+  sb.to_string()
+}

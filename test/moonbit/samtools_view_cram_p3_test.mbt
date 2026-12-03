@@ -101,3 +101,34 @@ test "T: parse_bam matches samtools 1.21 real BAM" {
   assert_eq(r2.tags.length(), 1)
   assert_eq(r2.tags[0].name, "XS")
 }
+
+///|
+test "5: gzip compress/decompress round-trip" {
+  let text = "hello gzip 0123456789 ABCDEF"
+  let gz = @src.gzip_compress(text)
+  let back = @src.gzip_decompress(gz) catch { _ => abort("gzip_decompress") }
+  assert_eq(back, text)
+}
+
+///|
+test "5: CRAM gzip-compressed records round-trip" {
+  let bam = @src.parse_bam(@src.base64_decode(p3_bam_base64)) catch {
+    _ => abort("parse_bam gz")
+  }
+  let cram = @src.bam_to_cram(bam, compression=@src.cram_compression_gzip())
+  let bytes = cram.to_cram_bytes()
+  let back = @src.parse_cram(bytes) catch { _ => abort("parse_cram gz") }
+  assert_true(@src.cram_is_gzip(back.header.compression))
+  assert_eq(back.records.length(), cram.records.length())
+  for i = 0; i < back.records.length(); i = i + 1 {
+    assert_eq(back.records[i].pos, cram.records[i].pos)
+    assert_eq(
+      back.records[i].read_features.read_name,
+      cram.records[i].read_features.read_name,
+    )
+    assert_eq(
+      back.records[i].read_features.sequence,
+      cram.records[i].read_features.sequence,
+    )
+  }
+}

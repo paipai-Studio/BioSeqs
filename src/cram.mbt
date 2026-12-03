@@ -116,6 +116,15 @@ fn cram_write_cstring(buf : Array[Int32], s : String) -> Unit {
 }
 
 ///|
+fn cram_bytes_to_string(bytes : Array[Int32]) -> String {
+  let sb = StringBuilder()
+  for b in bytes {
+    sb.write_char(b.to_uint16().unsafe_to_char())
+  }
+  sb.to_string()
+}
+
+///|
 fn cram_cigar_to_code(op : BamCigarOp, length : Int32) -> Int32 {
   let op_code = match op {
     BamCigarOp::Match => 0
@@ -232,9 +241,20 @@ pub fn CramFile::to_cram_bytes(self : CramFile) -> String {
   for i = 0; i < self.records.length(); i = i + 1 {
     let body : Array[Int32] = []
     cram_write_record_body(body, self.records[i])
-    cram_write_u32_le(buf, body.length())
-    for j = 0; j < body.length(); j = j + 1 {
-      buf.push(body[j])
+    let payload : Array[Int32] = match self.header.compression {
+      CramCompression::Gzip => {
+        let gz = gzip_compress(cram_bytes_to_string(body))
+        let out : Array[Int32] = Array(capacity=gz.length())
+        for k = 0; k < gz.length(); k = k + 1 {
+          out.push(gz.unsafe_get(k).to_int() & 0xFF)
+        }
+        out
+      }
+      _ => body
+    }
+    cram_write_u32_le(buf, payload.length())
+    for j = 0; j < payload.length(); j = j + 1 {
+      buf.push(payload[j])
     }
   }
 
@@ -374,14 +394,32 @@ fn bam_tag_value_to_string(v : BamTagValue) -> String {
 }
 
 ///|
+pub fn cram_compression_gzip() -> CramCompression {
+  CramCompression::Gzip
+}
+
+///|
+pub fn cram_is_gzip(c : CramCompression) -> Bool {
+  match c {
+    CramCompression::Gzip => true
+    _ => false
+  }
+}
+
+///|
 /// Convert an in-memory BAM file into a CRAM representation.
 ///
 /// Reference metadata is taken from the BAM header. When `reference` is given
 /// (FASTA text) each contig's MD5 is filled in; otherwise `md5` is empty.
-/// Optional BAM tags are carried over as `CramTag` key/value strings. The
-/// header compression stays `None`: `to_cram_bytes` emits a custom raw layout,
-/// not a spec CRAM columnar stream, so there is nothing to gzip.
-pub fn bam_to_cram(bam : BamFile, reference~ : String? = None) -> CramFile {
+/// Optional BAM tags are carried over as `CramTag` key/value strings.
+/// `compression=` selects the per-record payload encoding: `Gzip` wraps each
+/// record body in a gzip stream (stored DEFLATE blocks) and `parse_cram`
+/// inflates it; `None` keeps the legacy raw layout.
+pub fn bam_to_cram(
+  bam : BamFile,
+  reference~ : String? = None,
+  compression~ : CramCompression = CramCompression::None,
+) -> CramFile {
   let ref_seqs : Map[String, String] = Map([])
   if reference is Some(ref_text) {
     for r in parse_fasta(ref_text) {
@@ -433,7 +471,7 @@ pub fn bam_to_cram(bam : BamFile, reference~ : String? = None) -> CramFile {
       version: CramVersion::{ major: 3, minor: 0, },
       reference_count: refs.length(),
       references: refs,
-      compression: CramCompression::None,
+      compression,
       stream_count: 0,
       stream_info: [],
       sam_header: bam.header.text,
