@@ -76,6 +76,12 @@ jobs:
       - name: Check MoonBit version
         run: moon version --all
 
+      - name: Setup Node (js target)
+        if: matrix.target == 'js'
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
       - name: Moon build (${{ matrix.target }})
         run: moon build --target ${{ matrix.target }}
 
