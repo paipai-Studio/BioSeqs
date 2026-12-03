@@ -397,3 +397,24 @@ test "4: norm -m -any GT/FORMAT remap parity" {
   assert_eq(r1.samples["s3"][3], "20,30,50")
   assert_eq(r1.samples["s4"][1], ".,.")
 }
+
+///|
+test "3: norm -m -any INFO AC/AF remap parity" {
+  let vcf = "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=100>\n" +
+    "##INFO=<ID=AC,Number=A,Type=Integer,Description=\"Allele count\">\n" +
+    "##INFO=<ID=AF,Number=A,Type=Float,Description=\"Allele frequency\">\n" +
+    "##INFO=<ID=AN,Number=1,Type=Integer,Description=\"Allele number\">\n" +
+    "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n" +
+    "chr1\t10\t.\tA\tT,G\t50\tPASS\tAC=1,2;AF=0.1,0.2;AN=6\n"
+  let out = @src.vcf_norm_split(@src.parse_vcf(vcf))
+  // Golden from `bcftools norm -m -any in.vcf` (bcftools 1.21):
+  //   chr1 10 . A T 50 PASS AC=1;AF=0.1;AN=6
+  //   chr1 10 . A G 50 PASS AC=2;AF=0.2;AN=6
+  assert_eq(out.records.length(), 2)
+  assert_eq(out.records[0].info.get("AC").unwrap(), "1")
+  assert_eq(out.records[0].info.get("AF").unwrap(), "0.1")
+  assert_eq(out.records[0].info.get("AN").unwrap(), "6")
+  assert_eq(out.records[1].info.get("AC").unwrap(), "2")
+  assert_eq(out.records[1].info.get("AF").unwrap(), "0.2")
+  assert_eq(out.records[1].info.get("AN").unwrap(), "6")
+}

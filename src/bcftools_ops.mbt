@@ -370,12 +370,56 @@ fn norm_split_sample(
 }
 
 ///|
+fn norm_info_numbers(file : VcfFile) -> Map[String, String] {
+  let nums : Map[String, String] = Map([])
+  for h in file.meta_headers {
+    if h.key == "INFO" {
+      match h.tags.get("ID") {
+        Some(id) => nums.set(id, h.tags.get("Number").unwrap_or("."))
+        None => ()
+      }
+    }
+  }
+  nums
+}
+
+///|
+/// Remap INFO fields for a split record whose ALT is `target`: `Number=A`
+/// fields (e.g. AC/AF) keep the target allele's value; others are kept.
+fn norm_remap_info(
+  info : Map[String, String],
+  nums : Map[String, String],
+  target : Int32,
+) -> Map[String, String] {
+  let out : Map[String, String] = Map([])
+  for (k, v) in info {
+    let number = match nums.get(k) {
+      Some(n) => n
+      None => if k == "AC" || k == "AF" { "A" } else { "." }
+    }
+    if number == "A" {
+      let parts = v.split(",").to_array()
+      if parts.length() >= target {
+        out.set(k, parts[target - 1].to_owned())
+      } else {
+        out.set(k, ".")
+      }
+    } else {
+      out.set(k, v)
+    }
+  }
+  out
+}
+
+///|
 /// bcftools norm -m -: split multi-allelic records into one record per ALT,
 /// remapping FORMAT columns: GT (target→1, other ALTs/REF→0, `.` kept),
 /// Number=R (e.g. AD → `[REF, ALT]`), Number=G (e.g. PL → `{0,ALT}` subset),
-/// Number=A (per-ALT value). Other FORMAT/INFO fields are copied unchanged.
+/// Number=A (per-ALT value). INFO `Number=A` (AC/AF) is reduced to the target
+/// allele's value; other INFO/FORMAT fields are copied unchanged.
 pub fn vcf_norm_split(file : VcfFile) -> VcfFile {
   let nums = norm_format_numbers(file)
+  let info_nums = norm_info_numbers(file)
   let result : Array[VcfRecord] = []
   for rec in file.records {
     if rec.alt.length() <= 1 {
@@ -399,7 +443,7 @@ pub fn vcf_norm_split(file : VcfFile) -> VcfFile {
           alt: [rec.alt[i]],
           qual: rec.qual,
           filter: rec.filter,
-          info: rec.info,
+          info: norm_remap_info(rec.info, info_nums, target),
           format: rec.format,
           samples: new_samples,
         })
