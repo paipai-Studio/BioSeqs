@@ -114,3 +114,37 @@ test "J: norm parity with bcftools 1.21 golden (STR/multi-ALT/homopolymer)" {
   assert_eq(out.records[2].ref_seq, "GA")
   assert_eq(out.records[2].alt[0], "G")
 }
+
+///|
+test "S: norm parity with bcftools golden (indel/MNV/complex multi-ALT)" {
+  let vcf = "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=16>\n" +
+    "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n" +
+    "chr1\t2\t.\tCG\tC,CGT\t60\tPASS\t.\n" +
+    "chr1\t5\t.\tA\tAT\t60\tPASS\t.\n" +
+    "chr1\t9\t.\tAC\tA\t60\tPASS\t.\n" +
+    "chr1\t13\t.\tAC\tGT\t60\tPASS\t.\n"
+  let out = @src.vcf_norm_check_ref(
+    @src.parse_vcf(vcf),
+    ">chr1\nACGTACGTACGTACGT\n",
+  )
+  // Golden from `bcftools norm -f ref3.fa input3.vcf` (bcftools 1.21):
+  //   chr1 2  . CG C,CGT
+  //   chr1 5  . A  AT
+  //   chr1 9  . AC A
+  //   chr1 13 . AC GT
+  assert_eq(out.records.length(), 4)
+  assert_eq(out.records[0].pos, 2)
+  assert_eq(out.records[0].ref_seq, "CG")
+  assert_eq(out.records[0].alt.length(), 2)
+  assert_eq(out.records[0].alt[0], "C")
+  assert_eq(out.records[0].alt[1], "CGT")
+  assert_eq(out.records[1].pos, 5)
+  assert_eq(out.records[1].ref_seq, "A")
+  assert_eq(out.records[1].alt[0], "AT")
+  assert_eq(out.records[2].pos, 9)
+  assert_eq(out.records[2].ref_seq, "AC")
+  assert_eq(out.records[2].alt[0], "A")
+  assert_eq(out.records[3].pos, 13)
+  assert_eq(out.records[3].ref_seq, "AC")
+  assert_eq(out.records[3].alt[0], "GT")
+}

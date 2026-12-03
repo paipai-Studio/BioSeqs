@@ -292,6 +292,17 @@ fn norm_all_same_first(alleles : Array[String]) -> Bool {
 }
 
 ///|
+fn norm_all_same_length(alleles : Array[String]) -> Bool {
+  let n = alleles[0].length()
+  for a in alleles {
+    if a.length() != n {
+      return false
+    }
+  }
+  true
+}
+
+///|
 fn norm_has_long(alleles : Array[String]) -> Bool {
   for a in alleles {
     if a.length() > 1 {
@@ -345,7 +356,7 @@ fn norm_left_align_set(
       }
       break
     }
-    if norm_has_short(alleles) || pos <= 1 {
+    if norm_all_same_length(alleles) || norm_has_short(alleles) || pos <= 1 {
       break
     }
     norm_prepend(

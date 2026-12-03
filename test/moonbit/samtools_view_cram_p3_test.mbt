@@ -63,3 +63,41 @@ test "D: bam_to_cram fills reference MD5 from FASTA" {
   let cram = @src.bam_to_cram(bam, reference=Some(">chr1\nACGTACGT\n"))
   assert_eq(cram.header.references[0].md5, @src.md5_hex("ACGTACGT"))
 }
+
+///|
+/// Real BAM produced by `samtools view -b -o real.bam real.sam` (samtools 1.21),
+/// then base64-encoded. SAM: r1 flag 0 @101 4M ACGT IIII (NM:i:1, RG:Z:grp);
+/// r2 flag 16 @201 2S2M AACC #!!! (XS:i:-3).
+let samtools_real_bam_base64 = "H4sIBAAAAAAA/wYAQkMCAJEAc3L0ZaxiYGBw8HDhDPOzMtQz4wz2t0rOzy9KycxLLEnlcggO5Az2s0rOKDLk9AEqMDAw4HIIcOf0dLEqTswtyc/PKeYM8EOwwYYYGXI6+8DFFMoyU8sVdJMUdPMVilITc/SSEnMhDKAKLkag7axADLKB4QUzAwMAfrq9d5MAAAAfiwgEAAAAAAD/BgBCQwIAYgCzYICAFCBmtvEUYgTSLED8HwpAckWGDA5ASshDAwj8fJ0Zg9yj0osKGEyhek+A9Mp5CjExCGDqNWJQAVIKQCyoxAQkI4KT/wIAVi+MrXUAAAAfiwgEAAAAAAD/BgBCQwIAGwADAAAAAAAAAAAA"
+
+///|
+test "T: parse_bam matches samtools 1.21 real BAM" {
+  let bam = @src.parse_bam_from_bgzf(
+    @src.base64_decode(samtools_real_bam_base64),
+  ) catch {
+    _ => abort("parse_bam_from_bgzf real")
+  }
+  assert_eq(bam.records.length(), 2)
+  let r1 = bam.records[0]
+  assert_eq(r1.qname, "r1")
+  assert_eq(r1.flag, 0)
+  assert_eq(r1.pos, 100)
+  assert_eq(r1.mapq, 60)
+  assert_eq(r1.seq, "ACGT")
+  assert_eq(r1.qual, "IIII")
+  assert_eq(r1.cigar.length(), 1)
+  assert_eq(r1.cigar[0].length, 4)
+  assert_eq(r1.tags.length(), 2)
+  assert_eq(r1.tags[0].name, "NM")
+  assert_eq(r1.tags[1].name, "RG")
+  let r2 = bam.records[1]
+  assert_eq(r2.qname, "r2")
+  assert_eq(r2.flag, 16)
+  assert_eq(r2.pos, 200)
+  assert_eq(r2.mapq, 30)
+  assert_eq(r2.seq, "AACC")
+  assert_eq(r2.cigar.length(), 2)
+  assert_eq(r2.cigar[0].length, 2)
+  assert_eq(r2.tags.length(), 1)
+  assert_eq(r2.tags[0].name, "XS")
+}
