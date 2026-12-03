@@ -147,9 +147,9 @@ test "5: CRAM gzip-compressed records round-trip" {
 }
 
 ///|
-/// First 120 bytes (full header) of a real CRAM 3.0 written by
-/// `samtools view -C -T ref.fa` (samtools 1.21).
-let real_cram_v3_head_base64 : String = "Q1JBTQMAcmVhbC5jcmFtAAAAAAAAAAAAAABLAQAAAAAAAAAAAgIAgNfFey6tAQAAgMyBJR+LCAAAAAAAAP+NjtEKgjAYhevy9ynWA6ht5opdSQUVlFlWt7LNSYK2mlKvnyQZddXd4XD4zjfo93rBcg6nkGGHQrxl"
+/// First 261 bytes (magic/version/file id + file-header gzip block) of a real
+/// CRAM 3.0 written by `samtools view -C -T ref.fa` (samtools 1.21).
+let real_cram_v3_head_base64 : String = "Q1JBTQMAcmVhbC5jcmFtAAAAAAAAAAAAAABLAQAAAAAAAAAAAgIAgNfFey6tAQAAgMyBJR+LCAAAAAAAAP+NjtEKgjAYhevy9ynWA6ht5opdSQUVlFlWt7LNSYK2mlKvnyQZddXd4XD4zjfo93rBcg6nkGGHQrxlUmuT5hdeKyuIdxCHTJ4NhnUzoLDxmU/FeMSpT4SnUpJRPCTUExMhRsTDdCzhuGeu0bp2p7mO1a1yk7q8JtI1KnMybgXRAlZzVvGy1rqoIAo/+WVBMMzWXYfuuXogWyBbI6N44QhetqFZ/MIc/IWLon/QM2QfUCvXnUjzfhG8tJ6rXnVJJQEAAO21/PQA"
 
 ///|
 test "4a: parse real samtools CRAM 3.0 container header" {
@@ -158,8 +158,8 @@ test "4a: parse real samtools CRAM 3.0 container header" {
   assert_eq(h.major, 3)
   assert_eq(h.minor, 0)
   assert_true(h.file_id.has_prefix("real.cram"))
-  // SAM header / ref table are gzip-block framed in real CRAM 3.x, not decoded.
-  assert_eq(h.sam_header, "")
+  // SAM header decoded from the gzip-framed block; ref table not yet decoded.
+  assert_true(h.sam_header.contains("@SQ\tSN:chr1\tLN:16"))
   assert_eq(h.references.length(), 0)
 }
 

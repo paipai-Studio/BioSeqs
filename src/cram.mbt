@@ -490,12 +490,13 @@ pub struct CramV3Header {
 }
 
 ///|
-/// Parse the **fixed prefix** of a standard CRAM 3.x file (as written by
-/// `samtools`): `CRAM` magic, 1-byte major/minor, 20-byte file id.
+/// Parse the header of a standard CRAM 3.x file (as written by `samtools`):
+/// `CRAM` magic, 1-byte major/minor, 20-byte file id, then the SAM header
+/// recovered from the first gzip-framed block.
 ///
-/// `sam_header` / `references` are left empty: samtools stores the SAM header
-/// and reference table inside a gzip-framed CRAM 3.x block, and decoding that
-/// needs block framing (not implemented). Full CRAM interop is not provided.
+/// `references` is left empty: the reference table / containers still require
+/// CRAM 3.x block/slice framing (not implemented). Full CRAM interop is not
+/// provided.
 pub fn parse_cram_v3_header(data : String) -> CramV3Header raise CramError {
   if data.length() < 26 {
     raise CramError("CRAM data too short")
@@ -509,7 +510,31 @@ pub fn parse_cram_v3_header(data : String) -> CramV3Header raise CramError {
   let major = data.unsafe_get(4).to_int() & 0xFF
   let minor = data.unsafe_get(5).to_int() & 0xFF
   let file_id = data[6:26].to_owned()
-  // The SAM header and reference table live inside a gzip-framed CRAM 3.x
-  // block; decoding them requires block framing, which is not implemented.
-  CramV3Header::{ major, minor, file_id, sam_header: "", references: [], }
+  // Locate the first gzip member (the file-header block) after the file id.
+  let limit = if data.length() < 26 + 256 { data.length() } else { 26 + 256 }
+  let mut gz = -1
+  let mut i = 26
+  while i + 1 < limit {
+    if data.unsafe_get(i).to_int() == 0x1F &&
+      data.unsafe_get(i + 1).to_int() == 0x8B {
+      gz = i
+      break
+    }
+    i = i + 1
+  }
+  let mut sam_header = ""
+  if gz >= 0 {
+    let res = gzip_decompress_member(data[gz:data.length()].to_owned(), 1048576) catch {
+      BgzfError(_) => ("", 0)
+    }
+    let payload = res.0
+    sam_header = if payload.length() >= 4 &&
+      payload.unsafe_get(0).unsafe_to_char() != '@' {
+      payload[4:payload.length()].to_owned()
+    } else {
+      payload
+    }
+  }
+  // Reference table / containers still require CRAM 3.x block/slice framing.
+  CramV3Header::{ major, minor, file_id, sam_header, references: [], }
 }
