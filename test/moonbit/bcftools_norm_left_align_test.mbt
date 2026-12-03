@@ -74,14 +74,43 @@ test "E: multi-ALT insertions left-align together" {
 }
 
 ///|
-test "E: inconsistent multi-ALT keeps original record" {
+test "E: inconsistent multi-ALT normalises jointly (bcftools-like)" {
   let vcf = "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n" +
     "chr1\t2\t.\tAA\tA,AAA\t60\tPASS\t.\n"
   let out = @src.vcf_norm_check_ref(@src.parse_vcf(vcf), ">chr1\nGAAAAT\n")
   assert_eq(out.records.length(), 1)
-  assert_eq(out.records[0].pos, 2)
-  assert_eq(out.records[0].ref_seq, "AA")
+  assert_eq(out.records[0].pos, 1)
+  assert_eq(out.records[0].ref_seq, "GA")
   assert_eq(out.records[0].alt.length(), 2)
-  assert_eq(out.records[0].alt[0], "A")
-  assert_eq(out.records[0].alt[1], "AAA")
+  assert_eq(out.records[0].alt[0], "G")
+  assert_eq(out.records[0].alt[1], "GAA")
+}
+
+///|
+test "J: norm parity with bcftools 1.21 golden (STR/multi-ALT/homopolymer)" {
+  let vcf = "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=13>\n" +
+    "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n" +
+    "chr1\t2\t.\tATAT\tAT\t60\tPASS\t.\n" +
+    "chr1\t9\t.\tA\tAA,AAA\t60\tPASS\t.\n" +
+    "chr1\t10\t.\tAA\tA\t60\tPASS\t.\n"
+  let out = @src.vcf_norm_check_ref(
+    @src.parse_vcf(vcf),
+    ">chr1\nCATATATGAAAAT\n",
+  )
+  // Golden from `bcftools norm -f ref.fa input.vcf` (bcftools 1.21 + htslib 1.21):
+  //   chr1 1 . CAT C
+  //   chr1 8 . G   GA,GAA
+  //   chr1 8 . GA  G
+  assert_eq(out.records.length(), 3)
+  assert_eq(out.records[0].pos, 1)
+  assert_eq(out.records[0].ref_seq, "CAT")
+  assert_eq(out.records[0].alt[0], "C")
+  assert_eq(out.records[1].pos, 8)
+  assert_eq(out.records[1].ref_seq, "G")
+  assert_eq(out.records[1].alt.length(), 2)
+  assert_eq(out.records[1].alt[0], "GA")
+  assert_eq(out.records[1].alt[1], "GAA")
+  assert_eq(out.records[2].pos, 8)
+  assert_eq(out.records[2].ref_seq, "GA")
+  assert_eq(out.records[2].alt[0], "G")
 }

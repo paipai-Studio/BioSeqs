@@ -150,32 +150,30 @@ pub fn vcf_norm_trim_suffix(rec : VcfRecord) -> VcfRecord {
 /// Apply both prefix and suffix trimming (bcftools norm without `-f ref`).
 /// Returns the canonical representation of the variant's alleles.
 pub fn vcf_norm_trim_all(rec : VcfRecord) -> VcfRecord {
-  if rec.alt.length() == 0 {
+  if rec.alt.length() == 0 || rec.ref_seq.length() == 0 {
     return rec
   }
-  let results : Array[(Int32, String, String)] = Array(
-    capacity=rec.alt.length(),
-  )
-  for a in rec.alt {
-    let single = VcfRecord::{
-      chrom: rec.chrom,
-      pos: rec.pos,
-      id: rec.id.copy(),
-      ref_seq: rec.ref_seq,
-      alt: [a],
-      qual: rec.qual,
-      filter: rec.filter.copy(),
-      info: rec.info.copy(),
-      format: match rec.format {
-        Some(f) => Some(f.copy())
-        None => None
-      },
-      samples: rec.samples.copy(),
-    }
-    let trimmed = vcf_norm_trim_suffix(vcf_norm_trim_prefix(single))
-    results.push((trimmed.pos, trimmed.ref_seq, trimmed.alt[0]))
+  if rec.alt.length() == 1 {
+    return vcf_norm_trim_suffix(vcf_norm_trim_prefix(rec))
   }
-  norm_merge_alleles(rec, results)
+  let alleles : Array[String] = Array(capacity=rec.alt.length() + 1)
+  alleles.push(rec.ref_seq)
+  for a in rec.alt {
+    alleles.push(a)
+  }
+  let mut pos = rec.pos
+  while norm_all_long(alleles) && norm_all_same_last(alleles) {
+    for i = 0; i < alleles.length(); i = i + 1 {
+      alleles[i] = alleles[i][0:alleles[i].length() - 1].to_owned()
+    }
+  }
+  while norm_all_long(alleles) && norm_all_same_first(alleles) {
+    for i = 0; i < alleles.length(); i = i + 1 {
+      alleles[i] = alleles[i][1:alleles[i].length()].to_owned()
+    }
+    pos = pos + 1
+  }
+  norm_build_record(rec, pos, alleles)
 }
 
 // ---------------------------------------------------------------------------
@@ -250,30 +248,137 @@ fn norm_left_align_one(
 }
 
 ///|
-/// Merge per-allele normalisation results back into one record. When every
-/// allele normalises to the same POS/REF they are kept as a multi-ALT record;
-/// otherwise the original record is returned unchanged, since splitting alleles
-/// would require remapping FORMAT/GT columns.
-fn norm_merge_alleles(
-  rec : VcfRecord,
-  results : Array[(Int32, String, String)],
-) -> VcfRecord {
-  let p0 = results[0].0
-  let r0 = results[0].1
-  for x in results {
-    if x.0 != p0 || x.1 != r0 {
-      return rec
+fn norm_upper_char(c : Char) -> Char {
+  let code = c.to_int()
+  if code >= 97 && code <= 122 {
+    (code - 32).to_uint16().unsafe_to_char()
+  } else {
+    c
+  }
+}
+
+///|
+fn norm_all_long(alleles : Array[String]) -> Bool {
+  for a in alleles {
+    if a.length() <= 1 {
+      return false
     }
   }
-  let alts : Array[String] = Array(capacity=results.length())
-  for x in results {
-    alts.push(x.2)
+  true
+}
+
+///|
+fn norm_all_same_last(alleles : Array[String]) -> Bool {
+  let last = norm_upper_char(
+    alleles[0].unsafe_get(alleles[0].length() - 1).unsafe_to_char(),
+  )
+  for a in alleles {
+    if norm_upper_char(a.unsafe_get(a.length() - 1).unsafe_to_char()) != last {
+      return false
+    }
+  }
+  true
+}
+
+///|
+fn norm_all_same_first(alleles : Array[String]) -> Bool {
+  let first = norm_upper_char(alleles[0].unsafe_get(0).unsafe_to_char())
+  for a in alleles {
+    if norm_upper_char(a.unsafe_get(0).unsafe_to_char()) != first {
+      return false
+    }
+  }
+  true
+}
+
+///|
+fn norm_has_long(alleles : Array[String]) -> Bool {
+  for a in alleles {
+    if a.length() > 1 {
+      return true
+    }
+  }
+  false
+}
+
+///|
+fn norm_has_short(alleles : Array[String]) -> Bool {
+  for a in alleles {
+    if a.length() == 1 {
+      return true
+    }
+  }
+  false
+}
+
+///|
+fn norm_prepend(alleles : Array[String], prev : String) -> Unit {
+  for i = 0; i < alleles.length(); i = i + 1 {
+    alleles[i] = prev + alleles[i]
+  }
+}
+
+///|
+/// Joint (set-based) left-alignment of REF + ALT alleles, matching
+/// `bcftools norm -f`. Returns the shared `(pos, alleles)`.
+fn norm_left_align_set(
+  pos0 : Int32,
+  start : Array[String],
+  ref_seq : String,
+) -> (Int32, Array[String]) {
+  let alleles = start.copy()
+  let mut pos = pos0
+  while true {
+    while norm_all_long(alleles) && norm_all_same_last(alleles) {
+      for i = 0; i < alleles.length(); i = i + 1 {
+        alleles[i] = alleles[i][0:alleles[i].length() - 1].to_owned()
+      }
+    }
+    if norm_all_same_last(alleles) {
+      if pos > 1 && norm_has_long(alleles) && norm_has_short(alleles) {
+        norm_prepend(
+          alleles,
+          ref_seq.unsafe_get(pos - 2).unsafe_to_char().to_string(),
+        )
+        pos = pos - 1
+        continue
+      }
+      break
+    }
+    if norm_has_short(alleles) || pos <= 1 {
+      break
+    }
+    norm_prepend(
+      alleles,
+      ref_seq.unsafe_get(pos - 2).unsafe_to_char().to_string(),
+    )
+    pos = pos - 1
+  }
+  while norm_all_long(alleles) && norm_all_same_first(alleles) {
+    for i = 0; i < alleles.length(); i = i + 1 {
+      alleles[i] = alleles[i][1:alleles[i].length()].to_owned()
+    }
+    pos = pos + 1
+  }
+  (pos, alleles)
+}
+
+///|
+/// Build a record from a normalised allele set (`alleles[0]` is REF).
+fn norm_build_record(
+  rec : VcfRecord,
+  pos : Int32,
+  alleles : Array[String],
+) -> VcfRecord {
+  let alts : Array[String] = Array(capacity=alleles.length() - 1)
+  for i = 1; i < alleles.length(); i = i + 1 {
+    alts.push(alleles[i])
   }
   VcfRecord::{
     chrom: rec.chrom,
-    pos: p0,
+    pos,
     id: rec.id.copy(),
-    ref_seq: r0,
+    ref_seq: alleles[0],
     alt: alts,
     qual: rec.qual,
     filter: rec.filter.copy(),
@@ -287,21 +392,30 @@ fn norm_merge_alleles(
 }
 
 ///|
-/// Left-align every ALT allele on the given reference sequence (full contig
-/// sequence, not a window). Each allele is normalised independently; alleles
-/// that agree on POS/REF are kept as one multi-ALT record, otherwise the
-/// original record is returned (no allele splitting).
+/// Left-align on the given reference sequence (full contig sequence, not a
+/// window). Single-ALT records use the fast path; multi-ALT records are
+/// normalised jointly so REF/ALT stay consistent (matches `bcftools norm -f`,
+/// which keeps a multiallelic site on one line).
 pub fn vcf_norm_left_align(rec : VcfRecord, ref_seq : String) -> VcfRecord {
-  if rec.alt.length() == 0 {
+  if rec.alt.length() == 0 || rec.ref_seq.length() == 0 {
     return rec
   }
-  let results : Array[(Int32, String, String)] = Array(
-    capacity=rec.alt.length(),
-  )
-  for a in rec.alt {
-    results.push(norm_left_align_one(rec.pos, rec.ref_seq, a, ref_seq))
+  if rec.alt.length() == 1 {
+    let (pos, r, a) = norm_left_align_one(
+      rec.pos,
+      rec.ref_seq,
+      rec.alt[0],
+      ref_seq,
+    )
+    return norm_build_record(rec, pos, [r, a])
   }
-  norm_merge_alleles(rec, results)
+  let alleles : Array[String] = Array(capacity=rec.alt.length() + 1)
+  alleles.push(rec.ref_seq)
+  for a in rec.alt {
+    alleles.push(a)
+  }
+  let (pos, normed) = norm_left_align_set(rec.pos, alleles, ref_seq)
+  norm_build_record(rec, pos, normed)
 }
 
 // ---------------------------------------------------------------------------
