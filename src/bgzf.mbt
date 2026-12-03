@@ -369,7 +369,10 @@ let dist_extra : FixedArray[Int32] = {
 
 ///|
 /// Decode raw DEFLATE data.
-fn deflate_decode(data : String, max_output : Int32) -> String raise BgzfError {
+fn deflate_decode_pos(
+  data : String,
+  max_output : Int32,
+) -> (String, Int32) raise BgzfError {
   let output : FixedArray[UInt16] = FixedArray::make(max_output, 0)
   let mut reader = bit_reader_new(data)
   let mut out_pos = 0
@@ -601,7 +604,14 @@ fn deflate_decode(data : String, max_output : Int32) -> String raise BgzfError {
     }
   }
 
-  unsafe_from_uint16_fixedarray(output)
+  let full = unsafe_from_uint16_fixedarray(output)
+  let consumed = if reader.bit_pos > 0 { reader.pos + 1 } else { reader.pos }
+  (full[0:out_pos].to_owned(), consumed)
+}
+
+///|
+fn deflate_decode(data : String, max_output : Int32) -> String raise BgzfError {
+  deflate_decode_pos(data, max_output).0
 }
 
 ///|

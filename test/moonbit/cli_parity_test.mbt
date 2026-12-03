@@ -96,3 +96,15 @@ test "5: bcftools view -v indels parity" {
   assert_eq(p.length(), 1)
   assert_eq(p[0], "20")
 }
+
+///|
+test "5: bcftools view -i QUAL filter parity" {
+  let out = @src.bcftools_run(["view", "-i", "QUAL>45"], view_filter_vcf) catch {
+    _ => abort("view -i")
+  }
+  // Golden from `bcftools view -H -i 'QUAL>45'` (bcftools 1.21): POS 10,30
+  let p = vcf_record_positions(out)
+  assert_eq(p.length(), 2)
+  assert_eq(p[0], "10")
+  assert_eq(p[1], "30")
+}

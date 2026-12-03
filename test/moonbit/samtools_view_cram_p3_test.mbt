@@ -162,3 +162,19 @@ test "4a: parse real samtools CRAM 3.0 container header" {
   assert_eq(h.sam_header, "")
   assert_eq(h.references.length(), 0)
 }
+
+///|
+test "7: gzip_decompress_member returns consumed length" {
+  let sb = StringBuilder()
+  for _ in 0..<40 {
+    sb.write_string("ACGTACGTACGT")
+  }
+  let raw = sb.to_string()
+  let gz = @src.gzip_compress(raw)
+  let with_tail = gz + "TAILBYTES"
+  let (out, consumed) = @src.gzip_decompress_member(with_tail, 4096) catch {
+    _ => abort("gzip member")
+  }
+  assert_eq(out, raw)
+  assert_eq(consumed, gz.length())
+}

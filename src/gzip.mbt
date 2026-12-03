@@ -112,3 +112,61 @@ pub fn gzip_compress(data : String) -> String {
   gzip_put_u32_le(sb, n)
   sb.to_string()
 }
+
+///|
+/// Decompress a single gzip member and report how many **input bytes** it
+/// consumed (header + DEFLATE + 8-byte trailer). Lets callers slice a gzip
+/// member embedded inside a larger buffer (e.g. a CRAM block).
+pub fn gzip_decompress_member(
+  data : String,
+  max_output : Int32,
+) -> (String, Int32) raise BgzfError {
+  let n = data.length()
+  if n < 18 ||
+    data.unsafe_get(0).to_int() != 0x1F ||
+    data.unsafe_get(1).to_int() != 0x8B ||
+    (data.unsafe_get(2).to_int() & 0xFF) != 8 {
+    raise BgzfError("Invalid gzip header")
+  }
+  let flags = data.unsafe_get(3).to_int() & 0xFF
+  let mut p = 10
+  if (flags & 0x04) != 0 {
+    if p + 2 > n {
+      raise BgzfError("Truncated gzip FEXTRA")
+    }
+    let xlen = (data.unsafe_get(p).to_int() & 0xFF) |
+      ((data.unsafe_get(p + 1).to_int() & 0xFF) << 8)
+    p = p + 2 + xlen
+  }
+  if (flags & 0x08) != 0 {
+    while p < n && data.unsafe_get(p) != 0 {
+      p = p + 1
+    }
+    p = p + 1
+  }
+  if (flags & 0x10) != 0 {
+    while p < n && data.unsafe_get(p) != 0 {
+      p = p + 1
+    }
+    p = p + 1
+  }
+  if (flags & 0x20) != 0 {
+    while p < n && data.unsafe_get(p) != 0 {
+      p = p + 1
+    }
+    p = p + 1
+  }
+  if p > n {
+    raise BgzfError("Truncated gzip header")
+  }
+  let (out, dlen) = deflate_decode_pos(data[p:].to_owned(), max_output)
+  let end = p + dlen
+  if end + 8 > n {
+    raise BgzfError("Truncated gzip trailer")
+  }
+  let stored_crc = get_uint32_le(data, end)
+  if crc32(out) != stored_crc {
+    raise BgzfError("CRC32 check failed")
+  }
+  (out, end + 8)
+}
