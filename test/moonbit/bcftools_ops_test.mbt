@@ -418,3 +418,29 @@ test "3: norm -m -any INFO AC/AF remap parity" {
   assert_eq(out.records[1].info.get("AF").unwrap(), "0.2")
   assert_eq(out.records[1].info.get("AN").unwrap(), "6")
 }
+
+///|
+test "5: norm -m -any ADF/ADR (Number=R) parity" {
+  let vcf = "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=100>\n" +
+    "##FORMAT=<ID=GT,Number=1,Type=String,Description=\"Genotype\">\n" +
+    "##FORMAT=<ID=AD,Number=R,Type=Integer,Description=\"Allelic depths\">\n" +
+    "##FORMAT=<ID=ADF,Number=R,Type=Integer,Description=\"Forward allelic depths\">\n" +
+    "##FORMAT=<ID=ADR,Number=R,Type=Integer,Description=\"Reverse allelic depths\">\n" +
+    "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\ts1\n" +
+    "chr1\t10\t.\tA\tT,G\t50\tPASS\t.\tGT:AD:ADF:ADR\t0/1:10,4,2:6,3,1:4,1,1\n"
+  let out = @src.vcf_norm_split(@src.parse_vcf(vcf))
+  // Golden from `bcftools norm -m -any in.vcf` (bcftools 1.21):
+  //   A T: 0/1:10,4:6,3:4,1
+  //   A G: 0/0:10,2:6,1:4,1
+  assert_eq(out.records.length(), 2)
+  let a = out.records[0].samples["s1"]
+  assert_eq(a[0], "0/1")
+  assert_eq(a[1], "10,4")
+  assert_eq(a[2], "6,3")
+  assert_eq(a[3], "4,1")
+  let b = out.records[1].samples["s1"]
+  assert_eq(b[0], "0/0")
+  assert_eq(b[1], "10,2")
+  assert_eq(b[2], "6,1")
+  assert_eq(b[3], "4,1")
+}
