@@ -309,3 +309,252 @@ test "3b: CRAM parse rejects too-short / bad magic" {
   }
   assert_true(magic_raised)
 }
+
+///|
+fn cram_test_bytes(bytes : Array[Int32]) -> String {
+  let sb = StringBuilder()
+  for b in bytes {
+    cram_test_u8(sb, b)
+  }
+  sb.to_string()
+}
+
+///|
+/// Write one CRAM block (header + payload + zero CRC) and return its total
+/// byte length so container headers can reference landmark offsets.
+fn cram_test_block(
+  sb : StringBuilder,
+  codec : Int32,
+  ctype : Int32,
+  cid : Int32,
+  comp_len : Int32,
+  raw_len : Int32,
+  payload : String,
+) -> Int32 {
+  let hs = StringBuilder()
+  cram_test_u8(hs, codec)
+  cram_test_u8(hs, ctype)
+  cram_test_itf8(hs, cid)
+  cram_test_itf8(hs, comp_len)
+  cram_test_itf8(hs, raw_len)
+  let header = hs.to_string()
+  sb.write_string(header)
+  sb.write_string(payload)
+  let crc = StringBuilder()
+  cram_test_u32(crc, 0)
+  sb.write_string(crc.to_string())
+  header.length() + payload.length() + 4
+}
+
+///|
+test "3c: synthetic data container compression/slice headers" {
+  // compression header payload mirroring the real samtools layout:
+  // pmap (RN=1, AP=1, TD empty, SM 5B) + encoding map (BF external 0x0B,
+  // AP beta) + empty tag map.
+  let ch : Array[Int32] = [
+    0x12, 0x04, 0x52, 0x4E, 0x01, 0x41, 0x50, 0x01, 0x54, 0x44, 0x01, 0x00, 0x53,
+    0x4D, 0x1B, 0x87, 0x4B, 0x93, 0x1B, 0x0C, 0x02, 0x42, 0x46, 0x01, 0x01, 0x0B,
+    0x41, 0x50, 0x07, 0x02, 0x00, 0x01, 0x01, 0x00,
+  ]
+  // slice header payload: ref=0 start=10 span=14 nrec=2 rc=0 nblk=2
+  // ids=[8,11] embedded=-1 md5 zeros.
+  let sh : Array[Int32] = [
+    0x00, 0x0A, 0x0E, 0x02, 0x00, 0x02, 0x08, 0x0B, 0xFF, 0xFF, 0xFF, 0xFF, 0x0F,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00,
+  ]
+  let ch_payload = cram_test_bytes(ch)
+  let gz = @src.gzip_compress(ch_payload)
+  let blocks = StringBuilder()
+  let b1 = cram_test_block(
+    blocks,
+    1,
+    1,
+    0,
+    gz.length(),
+    ch_payload.length(),
+    gz,
+  )
+  let b2 = cram_test_block(
+    blocks,
+    0,
+    2,
+    0,
+    sh.length(),
+    sh.length(),
+    cram_test_bytes(sh),
+  )
+  let b3 = cram_test_block(blocks, 0, 5, 0, 0, 0, "")
+  let b4 = cram_test_block(
+    blocks,
+    0,
+    4,
+    0x0B,
+    6,
+    6,
+    cram_test_bytes([0, 1, 2, 3, 4, 5]),
+  )
+  let sb = StringBuilder()
+  sb.write_string("CRAM")
+  cram_test_u8(sb, 3)
+  cram_test_u8(sb, 0)
+  for _ in 0..<20 {
+    cram_test_u8(sb, 0)
+  }
+  cram_test_u32(sb, b1 + b2 + b3 + b4)
+  cram_test_itf8(sb, 0) // ref_seq_id
+  cram_test_itf8(sb, 10) // alignment_start
+  cram_test_itf8(sb, 14) // alignment_span
+  cram_test_itf8(sb, 2) // num_records
+  cram_test_u8(sb, 0) // record_counter (ltf8 zero)
+  cram_test_u8(sb, 8) // bases (ltf8)
+  cram_test_itf8(sb, 4) // num_blocks
+  cram_test_itf8(sb, 1) // num_landmarks
+  cram_test_itf8(sb, b1) // landmark -> slice header block offset
+  cram_test_u32(sb, 0) // container crc
+  sb.write_string(blocks.to_string())
+  let data = sb.to_string()
+  let cs = @src.parse_cram_v3_containers(data) catch {
+    _ => abort("containers")
+  }
+  assert_eq(cs.length(), 1)
+  assert_eq(cs[0].length, b1 + b2 + b3 + b4)
+  assert_eq(cs[0].blocks.length(), 4)
+  assert_eq(cs[0].blocks[0].compression_method, 1)
+  assert_eq(cs[0].blocks[1].block_offset, b1 + 43)
+  let slices = @src.parse_cram_v3_slices(data, cs[0]) catch {
+    _ => abort("slices")
+  }
+  assert_eq(slices.length(), 1)
+  let s = slices[0]
+  assert_eq(s.ref_seq_id, 0)
+  assert_eq(s.alignment_start, 10)
+  assert_eq(s.alignment_span, 14)
+  assert_eq(s.num_records, 2)
+  assert_eq(s.record_counter, 0)
+  assert_eq(s.num_blocks, 2)
+  assert_eq(s.block_content_ids.length(), 2)
+  assert_eq(s.block_content_ids[0], 8)
+  assert_eq(s.block_content_ids[1], 0x0B)
+  assert_eq(s.embedded_ref_block_id, -1)
+  assert_eq(s.reference_md5.length(), 16)
+  // gzip block payload decompresses back to the compression header bytes.
+  let out = @src.cram_block_payload(data, cs[0].blocks[0]) catch {
+    _ => abort("gzip payload")
+  }
+  assert_eq(out, ch_payload)
+  let ch_parsed = @src.parse_cram_v3_compression_header(ch_payload) catch {
+    _ => abort("compression header")
+  }
+  assert_true(ch_parsed.read_names_included)
+  assert_true(ch_parsed.ap_delta)
+  assert_true(ch_parsed.reference_required)
+  assert_eq(ch_parsed.substitution_matrix.length(), 5)
+  assert_eq(ch_parsed.substitution_matrix[0], 0x1B)
+  // TD holds one empty tag combination (a single \0 separator byte).
+  assert_eq(ch_parsed.tag_dictionary.length(), 1)
+  assert_eq(ch_parsed.tag_dictionary.unsafe_get(0).to_int() & 0xFF, 0)
+  assert_eq(ch_parsed.data_series.length(), 2)
+  assert_eq(ch_parsed.data_series[0].0, "BF")
+  assert_eq(ch_parsed.data_series[0].1.codec, 1)
+  assert_eq(ch_parsed.data_series[0].1.params.length(), 1)
+  assert_eq(ch_parsed.data_series[0].1.params.unsafe_get(0).to_int(), 0x0B)
+  assert_eq(ch_parsed.data_series[1].0, "AP")
+  assert_eq(ch_parsed.data_series[1].1.codec, 7)
+  assert_eq(ch_parsed.data_series[1].1.params.length(), 2)
+  assert_eq(ch_parsed.tag_encodings.length(), 0)
+}
+
+///|
+test "3c: EOF compression header parses empty maps" {
+  let eof = cram_test_bytes([0x01, 0x00, 0x01, 0x00, 0x01, 0x00])
+  let ch = @src.parse_cram_v3_compression_header(eof) catch {
+    _ => abort("eof header")
+  }
+  assert_eq(ch.data_series.length(), 0)
+  assert_eq(ch.tag_encodings.length(), 0)
+  assert_eq(ch.substitution_matrix.length(), 0)
+  assert_eq(ch.tag_dictionary, "")
+}
+
+///|
+test "3c: rejection cases" {
+  // unknown preservation map key
+  let bad_key = cram_test_bytes([
+    0x05, 0x01, 0x58, 0x58, 0x00, 0x01, 0x00, 0x01, 0x00,
+  ])
+  let key_raised = try {
+    ignore(@src.parse_cram_v3_compression_header(bad_key))
+    false
+  } catch {
+    @src.CramError(_) => true
+  }
+  assert_true(key_raised)
+  // multi-reference slice header (-2) is not supported
+  let multi = cram_test_bytes([
+    0xFF, 0xFF, 0xFF, 0xFF, 0x0E, 0x00, 0x00, 0x00, 0x00, 0x00, 0xFF, 0xFF, 0xFF,
+    0xFF, 0x0F, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00,
+  ])
+  let multi_raised = try {
+    ignore(@src.parse_cram_v3_slice_header(multi))
+    false
+  } catch {
+    @src.CramError(_) => true
+  }
+  assert_true(multi_raised)
+  // optional slice header tags are not supported
+  let legal = cram_test_bytes([
+    0x00, 0x0A, 0x0E, 0x02, 0x00, 0x02, 0x08, 0x0B, 0xFF, 0xFF, 0xFF, 0xFF, 0x0F,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00,
+  ])
+  let tags_raised = try {
+    ignore(@src.parse_cram_v3_slice_header(legal))
+    false
+  } catch {
+    @src.CramError(_) => true
+  }
+  assert_true(tags_raised)
+  // unsupported block compression method surfaces through parse_cram_v3_slices
+  let blocks4 = StringBuilder()
+  let c1 = cram_test_block(
+    blocks4,
+    0,
+    1,
+    0,
+    6,
+    6,
+    cram_test_bytes([0x01, 0x00, 0x01, 0x00, 0x01, 0x00]),
+  )
+  let c2 = cram_test_block(blocks4, 4, 2, 0, 2, 2, "XY")
+  let sb4 = StringBuilder()
+  sb4.write_string("CRAM")
+  cram_test_u8(sb4, 3)
+  cram_test_u8(sb4, 0)
+  for _ in 0..<20 {
+    cram_test_u8(sb4, 0)
+  }
+  cram_test_u32(sb4, c1 + c2)
+  cram_test_itf8(sb4, 0)
+  cram_test_itf8(sb4, 0)
+  cram_test_itf8(sb4, 0)
+  cram_test_itf8(sb4, 0)
+  cram_test_u8(sb4, 0)
+  cram_test_u8(sb4, 0)
+  cram_test_itf8(sb4, 2)
+  cram_test_itf8(sb4, 1)
+  cram_test_itf8(sb4, c1)
+  cram_test_u32(sb4, 0)
+  sb4.write_string(blocks4.to_string())
+  let cs4 = @src.parse_cram_v3_containers(sb4.to_string()) catch {
+    _ => abort("containers4")
+  }
+  let slices4_raised = try {
+    ignore(@src.parse_cram_v3_slices(sb4.to_string(), cs4[0]))
+    false
+  } catch {
+    @src.CramError(_) => true
+  }
+  assert_true(slices4_raised)
+}

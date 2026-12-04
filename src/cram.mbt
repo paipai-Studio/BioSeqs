@@ -632,6 +632,7 @@ pub struct CramBlockInfo {
   content_id : Int32
   compressed_size : Int32
   raw_size : Int32
+  block_offset : Int32
   data_offset : Int32
 }
 
@@ -647,6 +648,7 @@ pub struct CramContainerInfo {
   bases : Int32
   landmarks : Array[Int32]
   blocks : Array[CramBlockInfo]
+  blocks_offset : Int32
   header_offset : Int32
 }
 
@@ -698,6 +700,7 @@ pub fn parse_cram_v3_containers(
       if pos + 2 > data.length() {
         break
       }
+      let block_offset = pos
       let compression_method = data.unsafe_get(pos).to_int() & 0xFF
       let content_type = data.unsafe_get(pos + 1).to_int() & 0xFF
       pos = pos + 2
@@ -715,6 +718,7 @@ pub fn parse_cram_v3_containers(
         content_id,
         compressed_size,
         raw_size,
+        block_offset,
         data_offset,
       })
       bi = bi + 1
@@ -729,6 +733,7 @@ pub fn parse_cram_v3_containers(
       bases,
       landmarks,
       blocks,
+      blocks_offset: blocks_start,
       header_offset,
     })
     let next = blocks_start + length
@@ -738,4 +743,368 @@ pub fn parse_cram_v3_containers(
     pos = next
   }
   containers
+}
+
+///|
+/// Extract the (possibly compressed) data payload of a block. Slice header
+/// blocks are always raw; header blocks written by `samtools` are gzip; data
+/// blocks may be rANS (unsupported until the columnar decoder lands).
+pub fn cram_block_payload(
+  data : String,
+  block : CramBlockInfo,
+) -> String raise CramError {
+  let end = block.data_offset + block.compressed_size
+  if block.compressed_size < 0 || block.data_offset < 0 || end > data.length() {
+    raise CramError("CRAM block payload out of bounds")
+  }
+  let payload = data[block.data_offset:end].to_owned()
+  match block.compression_method {
+    0 => payload
+    1 => {
+      let (out, _) = gzip_decompress_member(payload, block.raw_size) catch {
+        _ => raise CramError("CRAM block gzip decompression failed")
+      }
+      out
+    }
+    m =>
+      raise CramError(
+        "unsupported CRAM block compression method \{m} (rANS/LZMA pending)",
+      )
+  }
+}
+
+///|
+fn cram_expect_itf8(
+  data : String,
+  pos : Int32,
+) -> (Int32, Int32) raise CramError {
+  let (v, p) = itf8_decode(data, pos)
+  if p == pos {
+    raise CramError("truncated or invalid ITF8 at offset \{pos}")
+  }
+  (v, p)
+}
+
+///|
+fn cram_expect_ltf8(
+  data : String,
+  pos : Int32,
+) -> (Int32, Int32) raise CramError {
+  let (v, p) = ltf8_decode(data, pos)
+  if p == pos {
+    raise CramError("truncated or invalid LTF8 at offset \{pos}")
+  }
+  (v, p)
+}
+
+///|
+/// A single entry of the data series / tag encoding maps: codec id plus raw
+/// parameters (kept verbatim; per-codec decoding is part of the columnar
+/// decoder work).
+pub struct CramV3Encoding {
+  codec : Int32
+  params : String
+}
+
+///|
+/// Parsed compression header: preservation map booleans, substitution
+/// matrix, tag dictionary and the encoding maps.
+pub struct CramV3CompressionHeader {
+  read_names_included : Bool
+  ap_delta : Bool
+  reference_required : Bool
+  substitution_matrix : Array[Int32]
+  tag_dictionary : String
+  data_series : Array[(String, CramV3Encoding)]
+  tag_encodings : Array[(Int32, CramV3Encoding)]
+}
+
+///|
+/// Parsed slice header block (always raw per the spec).
+pub struct CramV3SliceInfo {
+  ref_seq_id : Int32
+  alignment_start : Int32
+  alignment_span : Int32
+  num_records : Int32
+  record_counter : Int32
+  num_blocks : Int32
+  block_content_ids : Array[Int32]
+  embedded_ref_block_id : Int32
+  reference_md5 : Array[Int32]
+}
+
+///|
+/// Parse a compression header payload (preservation map + data series
+/// encoding map + tag encoding map). Each map byte size includes its entry
+/// count byte, e.g. the CRAM EOF payload `01 00 01 00 01 00` parses as three
+/// empty maps.
+pub fn parse_cram_v3_compression_header(
+  payload : String,
+) -> CramV3CompressionHeader raise CramError {
+  let n = payload.length()
+  let (pm_size, pos) = itf8_decode(payload, 0)
+  if pos + pm_size > n {
+    raise CramError("truncated CRAM preservation map")
+  }
+  let mut rn = true
+  let mut ap = true
+  let mut rr = true
+  let sm : Array[Int32] = []
+  let mut td = ""
+  if pm_size > 0 {
+    if pos >= n {
+      raise CramError("truncated CRAM preservation map entry count")
+    }
+    let num_entries = payload.unsafe_get(pos).to_int() & 0xFF
+    let mut p = pos + 1
+    let mut e = 0
+    while e < num_entries {
+      if p + 2 > n {
+        raise CramError("truncated preservation map key")
+      }
+      let k0 = payload.unsafe_get(p).to_int() & 0xFF
+      let k1 = payload.unsafe_get(p + 1).to_int() & 0xFF
+      p = p + 2
+      if k0 == 0x52 && k1 == 0x4E {
+        if p >= n {
+          raise CramError("truncated RN value")
+        }
+        rn = (payload.unsafe_get(p).to_int() & 0xFF) != 0
+        p = p + 1
+      } else if k0 == 0x41 && k1 == 0x50 {
+        if p >= n {
+          raise CramError("truncated AP value")
+        }
+        ap = (payload.unsafe_get(p).to_int() & 0xFF) != 0
+        p = p + 1
+      } else if k0 == 0x52 && k1 == 0x52 {
+        if p >= n {
+          raise CramError("truncated RR value")
+        }
+        rr = (payload.unsafe_get(p).to_int() & 0xFF) != 0
+        p = p + 1
+      } else if k0 == 0x53 && k1 == 0x4D {
+        if p + 5 > n {
+          raise CramError("truncated SM value")
+        }
+        for i = 0; i < 5; i = i + 1 {
+          sm.push(payload.unsafe_get(p + i).to_int() & 0xFF)
+        }
+        p = p + 5
+      } else if k0 == 0x54 && k1 == 0x44 {
+        let (len, p2) = cram_expect_itf8(payload, p)
+        if p2 + len > n {
+          raise CramError("truncated TD value")
+        }
+        td = payload[p2:p2 + len].to_owned()
+        p = p2 + len
+      } else {
+        raise CramError("unknown preservation map key \{k0} \{k1}")
+      }
+      e = e + 1
+    }
+    if p != pos + pm_size {
+      raise CramError("preservation map size mismatch")
+    }
+  }
+  let (enc_size, p1) = itf8_decode(payload, pos + pm_size)
+  if p1 + enc_size > n {
+    raise CramError("truncated CRAM encoding map")
+  }
+  let series : Array[(String, CramV3Encoding)] = []
+  if enc_size > 0 {
+    if p1 >= n {
+      raise CramError("truncated encoding map entry count")
+    }
+    let num_entries = payload.unsafe_get(p1).to_int() & 0xFF
+    let mut p = p1 + 1
+    let mut e = 0
+    while e < num_entries {
+      if p + 2 > n {
+        raise CramError("truncated data series key")
+      }
+      let key = payload[p:p + 2].to_owned()
+      let codec = payload.unsafe_get(p + 2).to_int() & 0xFF
+      let (plen, p2) = cram_expect_itf8(payload, p + 3)
+      if p2 + plen > n {
+        raise CramError("truncated encoding parameters")
+      }
+      series.push(
+        (
+          key,
+          CramV3Encoding::{ codec, params: payload[p2:p2 + plen].to_owned(), },
+        ),
+      )
+      p = p2 + plen
+      e = e + 1
+    }
+    if p != p1 + enc_size {
+      raise CramError("encoding map size mismatch")
+    }
+  }
+  let (tag_size, p3) = itf8_decode(payload, p1 + enc_size)
+  if p3 + tag_size > n {
+    raise CramError("truncated CRAM tag encoding map")
+  }
+  let tags : Array[(Int32, CramV3Encoding)] = []
+  if tag_size > 0 {
+    if p3 >= n {
+      raise CramError("truncated tag map entry count")
+    }
+    let num_entries = payload.unsafe_get(p3).to_int() & 0xFF
+    let mut p = p3 + 1
+    let mut e = 0
+    while e < num_entries {
+      let (key, p4) = cram_expect_itf8(payload, p)
+      if p4 >= n {
+        raise CramError("truncated tag encoding codec")
+      }
+      let codec = payload.unsafe_get(p4).to_int() & 0xFF
+      let (plen, p5) = cram_expect_itf8(payload, p4 + 1)
+      if p5 + plen > n {
+        raise CramError("truncated tag encoding parameters")
+      }
+      tags.push(
+        (
+          key,
+          CramV3Encoding::{ codec, params: payload[p5:p5 + plen].to_owned(), },
+        ),
+      )
+      p = p5 + plen
+      e = e + 1
+    }
+    if p != p3 + tag_size {
+      raise CramError("tag encoding map size mismatch")
+    }
+  }
+  CramV3CompressionHeader::{
+    read_names_included: rn,
+    ap_delta: ap,
+    reference_required: rr,
+    substitution_matrix: sm,
+    tag_dictionary: td,
+    data_series: series,
+    tag_encodings: tags,
+  }
+}
+
+///|
+/// Parse a slice header block payload (v3 layout: three ITF8 fields plus
+/// num_records, ltf8 record counter, num_blocks/content ids, the embedded
+/// reference block content id and the 16-byte reference MD5). Optional
+/// trailing slice tags are not supported.
+pub fn parse_cram_v3_slice_header(
+  payload : String,
+) -> CramV3SliceInfo raise CramError {
+  let (rid, p1) = cram_expect_itf8(payload, 0)
+  let (start, p2) = cram_expect_itf8(payload, p1)
+  let (span, p3) = cram_expect_itf8(payload, p2)
+  let (nrec, p4) = cram_expect_itf8(payload, p3)
+  let (rc, p5) = cram_expect_ltf8(payload, p4)
+  let (nblk, p6) = cram_expect_itf8(payload, p5)
+  let ids : Array[Int32] = []
+  let mut i = 0
+  let mut p = p6
+  while i < nblk {
+    let (id, p2) = cram_expect_itf8(payload, p)
+    ids.push(id)
+    p = p2
+    i = i + 1
+  }
+  let (emb, p7) = cram_expect_itf8(payload, p)
+  if p7 + 16 > payload.length() {
+    raise CramError("truncated slice header MD5")
+  }
+  let md5 : Array[Int32] = []
+  for i = 0; i < 16; i = i + 1 {
+    md5.push(payload.unsafe_get(p7 + i).to_int() & 0xFF)
+  }
+  let after = p7 + 16
+  if after < payload.length() {
+    raise CramError("optional slice header tags are not supported")
+  }
+  if rid == -2 {
+    raise CramError("multi-reference slices are not supported")
+  }
+  CramV3SliceInfo::{
+    ref_seq_id: rid,
+    alignment_start: start,
+    alignment_span: span,
+    num_records: nrec,
+    record_counter: rc,
+    num_blocks: nblk,
+    block_content_ids: ids,
+    embedded_ref_block_id: emb,
+    reference_md5: md5,
+  }
+}
+
+///|
+/// Parse the slices of a data container: decompress its compression header
+/// block, then resolve each landmark (an offset from the start of the
+/// container's block area to a raw slice header block) and validate the
+/// per-slice block counts.
+pub fn parse_cram_v3_slices(
+  data : String,
+  container : CramContainerInfo,
+) -> Array[CramV3SliceInfo] raise CramError {
+  let slices : Array[CramV3SliceInfo] = []
+  if container.landmarks.length() == 0 {
+    return slices
+  }
+  let mut found : CramBlockInfo? = None
+  for b in container.blocks {
+    if b.content_type == 1 {
+      found = Some(b)
+    }
+  }
+  let ch_block = match found {
+    Some(b) => b
+    None => raise CramError("data container without a compression header block")
+  }
+  let ch_payload = cram_block_payload(data, ch_block)
+  let _ch = parse_cram_v3_compression_header(ch_payload)
+  let blocks_end = container.blocks_offset + container.length
+  let mut i = 0
+  while i < container.landmarks.length() {
+    let lm_start = container.blocks_offset + container.landmarks[i]
+    let lm_end = if i + 1 < container.landmarks.length() {
+      container.blocks_offset + container.landmarks[i + 1]
+    } else {
+      blocks_end
+    }
+    let mut sh : CramBlockInfo? = None
+    for b in container.blocks {
+      if b.block_offset == lm_start {
+        sh = Some(b)
+      }
+    }
+    let sh_block = match sh {
+      Some(b) => b
+      None =>
+        raise CramError("landmark \{i} does not match a slice header block")
+    }
+    if sh_block.content_type != 2 {
+      raise CramError("landmark \{i} is not a slice header block")
+    }
+    let payload = cram_block_payload(data, sh_block)
+    let slice = parse_cram_v3_slice_header(payload)
+    let mut span_blocks = 0
+    for b in container.blocks {
+      if b.block_offset >= lm_start && b.block_offset < lm_end {
+        span_blocks = span_blocks + 1
+      }
+    }
+    // The slice header's num_blocks counts the data blocks (core + external)
+    // of the slice; the landmark span additionally covers the slice header
+    // block itself.
+    if span_blocks - 1 != slice.num_blocks {
+      raise CramError(
+        "slice \{i} block count mismatch: header says \{slice.num_blocks}, landmark span has \{span_blocks - 1}",
+      )
+    }
+    slices.push(slice)
+    i = i + 1
+  }
+  slices
 }
