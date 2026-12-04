@@ -558,3 +558,118 @@ test "3c: rejection cases" {
   }
   assert_true(slices4_raised)
 }
+
+///|
+test "3c-2a: real-record series decode parity" {
+  // Real pmap bytes from the samtools 1.21 mapped container plus an encoding
+  // map mirroring its series: EXTERNAL for BF/AP/MQ/FN, zero-bit HUFFMAN
+  // constants for CF/RL, BYTE_ARRAY_STOP for RN.
+  let ch_payload = cram_test_bytes([
+    0x12, 0x04, 0x52, 0x4E, 0x01, 0x41, 0x50, 0x01, 0x54, 0x44, 0x01, 0x00, 0x53,
+    0x4D, 0x1B, 0x87, 0x4B, 0x93, 0x1B, 0x2B, 0x07, 0x42, 0x46, 0x01, 0x01, 0x0F,
+    0x41, 0x50, 0x01, 0x01, 0x11, 0x4D, 0x51, 0x01, 0x01, 0x13, 0x46, 0x4E, 0x01,
+    0x01, 0x1A, 0x43, 0x46, 0x03, 0x04, 0x01, 0x03, 0x01, 0x00, 0x52, 0x4C, 0x03,
+    0x04, 0x01, 0x04, 0x01, 0x00, 0x52, 0x4E, 0x05, 0x02, 0x00, 0x0B, 0x01, 0x00,
+  ])
+  // Real external payloads from the same container.
+  let external = [
+    (15, cram_test_bytes([0x00, 0x10])),
+    (17, cram_test_bytes([0x00, 0x0A])),
+    (19, cram_test_bytes([0x3C, 0x1E])),
+    (26, cram_test_bytes([0x04, 0x02])),
+    (12, cram_test_bytes([0x28, 0x28, 0x28, 0x28, 0x28, 0x28, 0x28, 0x28])),
+    (11, cram_test_bytes([0x72, 0x31, 0x00, 0x72, 0x32, 0x00])),
+  ]
+  let ch = @src.parse_cram_v3_compression_header(ch_payload) catch {
+    _ => abort("ch")
+  }
+  let bf = @src.cram_decode_int_series(ch, "BF", 2, "", external) catch {
+    _ => abort("BF")
+  }
+  assert_eq(bf.length(), 2)
+  assert_eq(bf[0], 0)
+  assert_eq(bf[1], 16)
+  let ap = @src.cram_decode_int_series(ch, "AP", 2, "", external) catch {
+    _ => abort("AP")
+  }
+  assert_eq(ap.length(), 2)
+  assert_eq(ap[0], 0)
+  assert_eq(ap[1], 10)
+  // AP delta against the slice alignment-start 10 -> positions 10 and 20.
+  assert_eq(ap[0] + 10, 10)
+  assert_eq(ap[1] + 10, 20)
+  let mq = @src.cram_decode_int_series(ch, "MQ", 2, "", external) catch {
+    _ => abort("MQ")
+  }
+  assert_eq(mq.length(), 2)
+  assert_eq(mq[0], 60)
+  assert_eq(mq[1], 30)
+  let fn_series = @src.cram_decode_int_series(ch, "FN", 2, "", external) catch {
+    _ => abort("FN")
+  }
+  assert_eq(fn_series.length(), 2)
+  assert_eq(fn_series[0], 4)
+  assert_eq(fn_series[1], 2)
+  let cf = @src.cram_decode_int_series(ch, "CF", 2, "", external) catch {
+    _ => abort("CF")
+  }
+  assert_eq(cf.length(), 2)
+  assert_eq(cf[0], 3)
+  assert_eq(cf[1], 3)
+  let rl = @src.cram_decode_int_series(ch, "RL", 2, "", external) catch {
+    _ => abort("RL")
+  }
+  assert_eq(rl.length(), 2)
+  assert_eq(rl[0], 4)
+  assert_eq(rl[1], 4)
+  let rn = @src.cram_decode_byte_series(ch, "RN", 2, "", external) catch {
+    _ => abort("RN")
+  }
+  assert_eq(rn.length(), 2)
+  assert_eq(rn[0], "r1")
+  assert_eq(rn[1], "r2")
+}
+
+///|
+test "3c-2a: BETA codec bitstream and rejections" {
+  // AP as BETA: offset 0, 8 bits per value; core carries 0x00 0x0A -> 0, 10.
+  let ch_payload = cram_test_bytes([
+    0x12, 0x04, 0x52, 0x4E, 0x01, 0x41, 0x50, 0x01, 0x54, 0x44, 0x01, 0x00, 0x53,
+    0x4D, 0x1B, 0x87, 0x4B, 0x93, 0x1B, 0x07, 0x01, 0x41, 0x50, 0x06, 0x02, 0x00,
+    0x08, 0x01, 0x00,
+  ])
+  let ch = @src.parse_cram_v3_compression_header(ch_payload) catch {
+    _ => abort("ch")
+  }
+  let core = cram_test_bytes([0x00, 0x0A])
+  let ap = @src.cram_decode_int_series(ch, "AP", 2, core, []) catch {
+    _ => abort("AP")
+  }
+  assert_eq(ap.length(), 2)
+  assert_eq(ap[0], 0)
+  assert_eq(ap[1], 10)
+  // unknown series key
+  let unknown = try {
+    ignore(@src.cram_decode_int_series(ch, "XX", 2, core, []))
+    false
+  } catch {
+    @src.CramError(_) => true
+  }
+  assert_true(unknown)
+  // huffman with non-zero bit lengths is rejected for now
+  let ch2 = cram_test_bytes([
+    0x12, 0x04, 0x52, 0x4E, 0x01, 0x41, 0x50, 0x01, 0x54, 0x44, 0x01, 0x00, 0x53,
+    0x4D, 0x1B, 0x87, 0x4B, 0x93, 0x1B, 0x0B, 0x01, 0x42, 0x46, 0x03, 0x06, 0x02,
+    0x01, 0x00, 0x02, 0x02, 0x08, 0x01, 0x00,
+  ])
+  let ch2_parsed = @src.parse_cram_v3_compression_header(ch2) catch {
+    _ => abort("ch2")
+  }
+  let huff = try {
+    ignore(@src.cram_decode_int_series(ch2_parsed, "BF", 2, "", []))
+    false
+  } catch {
+    @src.CramError(_) => true
+  }
+  assert_true(huff)
+}

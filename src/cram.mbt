@@ -1108,3 +1108,208 @@ pub fn parse_cram_v3_slices(
   }
   slices
 }
+
+///|
+/// MSB-first bit reader over a CRAM block payload (used by bit-packed
+/// integer codecs such as BETA and the huffman prefix decoder).
+pub struct CramBitReader {
+  data : String
+  mut bit_pos : Int32
+}
+
+///|
+fn cram_bit_read(br : CramBitReader, nbits : Int32) -> Int32 raise CramError {
+  let mut v = 0
+  let mut i = 0
+  while i < nbits {
+    let byte_index = br.bit_pos >> 3
+    if byte_index >= br.data.length() {
+      raise CramError("CRAM bit stream exhausted")
+    }
+    let bit = (
+        (br.data.unsafe_get(byte_index).to_int() & 0xFF) >>
+        (7 - (br.bit_pos & 7))
+      ) &
+      1
+    v = (v << 1) | bit
+    br.bit_pos = br.bit_pos + 1
+    i = i + 1
+  }
+  v
+}
+
+///|
+fn cram_itf8_array(
+  payload : String,
+  pos : Int32,
+) -> (Array[Int32], Int32) raise CramError {
+  let (count, p) = cram_expect_itf8(payload, pos)
+  let arr : Array[Int32] = []
+  let mut i = 0
+  let mut p = p
+  while i < count {
+    let (v, p2) = cram_expect_itf8(payload, p)
+    arr.push(v)
+    p = p2
+    i = i + 1
+  }
+  (arr, p)
+}
+
+///|
+fn cram_series_external(
+  key : String,
+  params : String,
+  external : Array[(Int32, String)],
+) -> String raise CramError {
+  let (block_id, _) = cram_expect_itf8(params, 0)
+  for pair in external {
+    if pair.0 == block_id {
+      return pair.1
+    }
+  }
+  raise CramError("external block \{block_id} for data series \{key} not found")
+}
+
+///|
+/// Decode `count` values of an integer data series (EXTERNAL ITF8 arrays,
+/// zero-bit-length HUFFMAN constants and BETA bit-packed values; the full
+/// huffman prefix decoder and rANS blocks land with the columnar decoder).
+pub fn cram_decode_int_series(
+  comp : CramV3CompressionHeader,
+  key : String,
+  count : Int32,
+  core : String,
+  external : Array[(Int32, String)],
+) -> Array[Int32] raise CramError {
+  let mut found : CramV3Encoding? = None
+  for (k, e) in comp.data_series {
+    if k == key {
+      found = Some(e)
+    }
+  }
+  let enc = match found {
+    Some(e) => e
+    None => raise CramError("data series \{key} not found in encoding map")
+  }
+  let out : Array[Int32] = []
+  if enc.codec == 1 {
+    let payload = cram_series_external(key, enc.params, external)
+    let mut p = 0
+    let mut i = 0
+    while i < count {
+      let (v, p2) = cram_expect_itf8(payload, p)
+      out.push(v)
+      p = p2
+      i = i + 1
+    }
+    out
+  } else if enc.codec == 3 {
+    let (symbols, p1) = cram_itf8_array(enc.params, 0)
+    let (lengths, p2) = cram_itf8_array(enc.params, p1)
+    if p2 != enc.params.length() {
+      raise CramError("trailing huffman parameters")
+    }
+    if lengths.length() == 1 && lengths[0] == 0 {
+      let mut i = 0
+      while i < count {
+        out.push(symbols[0])
+        i = i + 1
+      }
+      out
+    } else {
+      raise CramError(
+        "huffman decoding with non-zero bit lengths is not supported yet",
+      )
+    }
+  } else if enc.codec == 6 {
+    let (offset, p1) = cram_expect_itf8(enc.params, 0)
+    let (bits, p2) = cram_expect_itf8(enc.params, p1)
+    if p2 != enc.params.length() {
+      raise CramError("trailing BETA parameters")
+    }
+    if bits <= 0 || bits > 32 {
+      raise CramError("invalid BETA bit width \{bits}")
+    }
+    let br = CramBitReader::{ data: core, bit_pos: 0, }
+    let mut i = 0
+    while i < count {
+      out.push(offset + cram_bit_read(br, bits))
+      i = i + 1
+    }
+    out
+  } else {
+    raise CramError("unsupported integer codec \{enc.codec} for series \{key}")
+  }
+}
+
+///|
+/// Decode `count` values of a byte data series. Only BYTE_ARRAY_STOP (used by
+/// samtools for the RN read-name series) is implemented here.
+pub fn cram_decode_byte_series(
+  comp : CramV3CompressionHeader,
+  key : String,
+  count : Int32,
+  _core : String,
+  external : Array[(Int32, String)],
+) -> Array[String] raise CramError {
+  let mut found : CramV3Encoding? = None
+  for (k, e) in comp.data_series {
+    if k == key {
+      found = Some(e)
+    }
+  }
+  let enc = match found {
+    Some(e) => e
+    None => raise CramError("data series \{key} not found in encoding map")
+  }
+  if enc.codec != 5 {
+    raise CramError(
+      "unsupported byte codec \{enc.codec} for series \{key} (BYTE_ARRAY_LEN pending)",
+    )
+  }
+  if enc.params.length() < 2 {
+    raise CramError("truncated BYTE_ARRAY_STOP parameters")
+  }
+  let stop = enc.params.unsafe_get(0).to_int() & 0xFF
+  let (block_id, _) = cram_expect_itf8(enc.params, 1)
+  let mut payload = ""
+  let mut hit = false
+  for pair in external {
+    if pair.0 == block_id {
+      payload = pair.1
+      hit = true
+    }
+  }
+  if !hit {
+    raise CramError(
+      "external block \{block_id} for data series \{key} not found",
+    )
+  }
+  let parts : Array[String] = []
+  let cur = StringBuilder()
+  let mut i = 0
+  while i < payload.length() {
+    let b = payload.unsafe_get(i).to_int() & 0xFF
+    if b == stop {
+      parts.push(cur.to_string())
+      cur.reset()
+    } else {
+      cur.write_char(b.to_uint16().unsafe_to_char())
+    }
+    i = i + 1
+  }
+  parts.push(cur.to_string())
+  if parts.length() < count {
+    raise CramError(
+      "BYTE_ARRAY_STOP yielded \{parts.length()} values for series \{key}",
+    )
+  }
+  let out : Array[String] = []
+  let mut i = 0
+  while i < count {
+    out.push(parts[i])
+    i = i + 1
+  }
+  out
+}
