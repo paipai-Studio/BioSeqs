@@ -190,3 +190,122 @@ test "3a: CRAM 3 header references from @SQ" {
   assert_eq(h.references[0].0, "chr1")
   assert_eq(h.references[0].1, 16)
 }
+
+///|
+fn cram_test_u8(sb : StringBuilder, v : Int32) -> Unit {
+  sb.write_char((v & 0xFF).to_uint16().unsafe_to_char())
+}
+
+///|
+fn cram_test_u32(sb : StringBuilder, v : Int32) -> Unit {
+  cram_test_u8(sb, v & 0xFF)
+  cram_test_u8(sb, (v >> 8) & 0xFF)
+  cram_test_u8(sb, (v >> 16) & 0xFF)
+  cram_test_u8(sb, (v >> 24) & 0xFF)
+}
+
+///|
+fn cram_test_itf8(sb : StringBuilder, v : Int32) -> Unit {
+  let buf : Array[Int32] = []
+  @src.itf8_encode(v, buf)
+  for b in buf {
+    cram_test_u8(sb, b)
+  }
+}
+
+///|
+/// Minimal CRAM 3 payload holding only the canonical 38-byte EOF container.
+fn cram_test_eof_only() -> String {
+  let sb = StringBuilder()
+  sb.write_string("CRAM")
+  cram_test_u8(sb, 3)
+  cram_test_u8(sb, 0)
+  for _ in 0..<20 {
+    cram_test_u8(sb, 0)
+  }
+  cram_test_u32(sb, 15)
+  // ref_seq_id = -1 as canonical 5-byte ITF-8 FF FF FF FF 0F
+  cram_test_u8(sb, 0xFF)
+  cram_test_u8(sb, 0xFF)
+  cram_test_u8(sb, 0xFF)
+  cram_test_u8(sb, 0xFF)
+  cram_test_u8(sb, 0x0F)
+  cram_test_itf8(sb, 4542278)
+  cram_test_itf8(sb, 0)
+  cram_test_itf8(sb, 0)
+  cram_test_itf8(sb, 0)
+  cram_test_itf8(sb, 0)
+  cram_test_itf8(sb, 1)
+  cram_test_itf8(sb, 0)
+  cram_test_u32(sb, 0)
+  cram_test_u8(sb, 0)
+  cram_test_u8(sb, 1)
+  cram_test_itf8(sb, 0)
+  cram_test_itf8(sb, 6)
+  cram_test_itf8(sb, 6)
+  for _ in 0..<6 {
+    cram_test_u8(sb, 0)
+  }
+  cram_test_u32(sb, 0)
+  sb.to_string()
+}
+
+///|
+test "3b: real samtools CRAM 3 container/block framing" {
+  let data = @src.base64_decode(real_cram_v3_head_base64)
+  let cs = @src.parse_cram_v3_containers(data) catch {
+    _ => abort("containers")
+  }
+  assert_eq(cs.length(), 1)
+  assert_eq(cs[0].length, 331)
+  assert_eq(cs[0].ref_seq_id, 0)
+  assert_eq(cs[0].landmarks.length(), 2)
+  assert_eq(cs[0].landmarks[0], 0)
+  assert_eq(cs[0].landmarks[1], 215)
+  // Only the first block fits in the 261-byte captured prefix.
+  assert_eq(cs[0].blocks.length(), 1)
+  assert_eq(cs[0].blocks[0].compression_method, 1)
+  assert_eq(cs[0].blocks[0].content_type, 0)
+  assert_eq(cs[0].blocks[0].compressed_size, 204)
+  assert_eq(cs[0].blocks[0].raw_size, 293)
+  assert_eq(cs[0].blocks[0].data_offset, 52)
+}
+
+///|
+test "3b: synthetic CRAM 3 EOF container framing" {
+  let cs = @src.parse_cram_v3_containers(cram_test_eof_only()) catch {
+    _ => abort("eof")
+  }
+  assert_eq(cs.length(), 1)
+  assert_eq(cs[0].length, 15)
+  assert_eq(cs[0].ref_seq_id, -1)
+  assert_eq(cs[0].start, 4542278)
+  assert_eq(cs[0].blocks.length(), 1)
+  assert_eq(cs[0].blocks[0].compression_method, 0)
+  assert_eq(cs[0].blocks[0].content_type, 1)
+  assert_eq(cs[0].blocks[0].compressed_size, 6)
+  assert_eq(cs[0].blocks[0].raw_size, 6)
+}
+
+///|
+test "3b: CRAM parse rejects too-short / bad magic" {
+  let short_raised = try {
+    ignore(@src.parse_cram_v3_containers("CRAM"))
+    false
+  } catch {
+    @src.CramError(_) => true
+  }
+  assert_true(short_raised)
+  let sb = StringBuilder()
+  sb.write_string("XXXX")
+  for _ in 0..<22 {
+    cram_test_u8(sb, 0)
+  }
+  let magic_raised = try {
+    ignore(@src.parse_cram_v3_containers(sb.to_string()))
+    false
+  } catch {
+    @src.CramError(_) => true
+  }
+  assert_true(magic_raised)
+}

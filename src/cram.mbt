@@ -36,7 +36,7 @@ pub fn itf8_encode(value : Int32, buf : Array[Int32]) -> Unit {
     buf.push((v >> 8) & 0xFF)
     buf.push(v & 0xFF)
   } else {
-    buf.push(0xF0 | ((v >> 28) & 0x07))
+    buf.push(0xF0 | ((v >> 28) & 0x0F))
     buf.push((v >> 20) & 0xFF)
     buf.push((v >> 12) & 0xFF)
     buf.push((v >> 4) & 0xFF)
@@ -85,7 +85,7 @@ pub fn itf8_decode(data : String, pos : Int32) -> (Int32, Int32) {
     let b3 = data.unsafe_get(pos + 3).to_int() & 0xFF
     let b4 = data.unsafe_get(pos + 4).to_int() & 0xFF
     (
-      ((b0 & 0x07) << 28) | (b1 << 20) | (b2 << 12) | (b3 << 4) | (b4 & 0x0F),
+      ((b0 & 0x0F) << 28) | (b1 << 20) | (b2 << 12) | (b3 << 4) | (b4 & 0x0F),
       pos + 5,
     )
   }
@@ -583,4 +583,161 @@ pub fn parse_cram_v3_header_full(data : String) -> CramV3Header raise CramError 
     sam_header: h.sam_header,
     references: refs,
   }
+}
+
+///|
+/// Decode an LTF-8 integer (CRAM's 64-bit ITF-8 variant). The value is
+/// truncated to 32 bits, which is sufficient for the counters seen in this
+/// library; the returned position always advances by the full encoded length.
+pub fn ltf8_decode(data : String, pos : Int32) -> (Int32, Int32) {
+  if pos >= data.length() {
+    return (0, pos)
+  }
+  let b0 = data.unsafe_get(pos).to_int() & 0xFF
+  let mut lead : Int32 = 0
+  let mut mask : Int32 = 0x80
+  while lead < 8 && (b0 & mask) != 0 {
+    lead = lead + 1
+    mask = mask >> 1
+  }
+  let nbytes = lead + 1
+  if pos + nbytes > data.length() {
+    return (0, pos)
+  }
+  let mut value : Int32 = if lead >= 7 {
+    0
+  } else {
+    b0 & (0x7F >> lead)
+  }
+  let mut i : Int32 = 1
+  while i < nbytes {
+    value = (value << 8) | (data.unsafe_get(pos + i).to_int() & 0xFF)
+    i = i + 1
+  }
+  (value, pos + nbytes)
+}
+
+///|
+fn cram_read_u32_le(data : String, pos : Int32) -> Int32 {
+  (data.unsafe_get(pos).to_int() & 0xFF) |
+  ((data.unsafe_get(pos + 1).to_int() & 0xFF) << 8) |
+  ((data.unsafe_get(pos + 2).to_int() & 0xFF) << 16) |
+  ((data.unsafe_get(pos + 3).to_int() & 0xFF) << 24)
+}
+
+///|
+/// A block inside a CRAM container. `data_offset` is the byte offset (from the
+/// start of the CRAM payload) of the block's (possibly compressed) data.
+pub struct CramBlockInfo {
+  compression_method : Int32
+  content_type : Int32
+  content_id : Int32
+  compressed_size : Int32
+  raw_size : Int32
+  data_offset : Int32
+}
+
+///|
+/// A parsed CRAM 3.x container: header fields plus the blocks it holds.
+pub struct CramContainerInfo {
+  length : Int32
+  ref_seq_id : Int32
+  start : Int32
+  span : Int32
+  num_records : Int32
+  record_counter : Int32
+  bases : Int32
+  landmarks : Array[Int32]
+  blocks : Array[CramBlockInfo]
+  header_offset : Int32
+}
+
+///|
+/// Walk the container/block framing of a real CRAM 3.x payload (as written by
+/// `samtools`). This recovers container headers, landmarks and block headers;
+/// decoding the columnar record payloads still requires the CRAM codecs.
+pub fn parse_cram_v3_containers(
+  data : String,
+) -> Array[CramContainerInfo] raise CramError {
+  if data.length() < 26 {
+    raise CramError("CRAM data too short")
+  }
+  if data.unsafe_get(0).unsafe_to_char() != 'C' ||
+    data.unsafe_get(1).unsafe_to_char() != 'R' ||
+    data.unsafe_get(2).unsafe_to_char() != 'A' ||
+    data.unsafe_get(3).unsafe_to_char() != 'M' {
+    raise CramError("Invalid CRAM magic number")
+  }
+  let containers : Array[CramContainerInfo] = []
+  let mut pos : Int32 = 26
+  while pos + 4 <= data.length() {
+    let header_offset = pos
+    let length = cram_read_u32_le(data, pos)
+    pos = pos + 4
+    let (ref_seq_id, p1) = itf8_decode(data, pos)
+    let (start, p2) = itf8_decode(data, p1)
+    let (span, p3) = itf8_decode(data, p2)
+    let (num_records, p4) = itf8_decode(data, p3)
+    let (record_counter, p5) = ltf8_decode(data, p4)
+    let (bases, p6) = ltf8_decode(data, p5)
+    let (num_blocks, p7) = itf8_decode(data, p6)
+    let (num_landmarks, p8) = itf8_decode(data, p7)
+    pos = p8
+    let landmarks : Array[Int32] = []
+    let mut li = 0
+    while li < num_landmarks {
+      let (lm, p) = itf8_decode(data, pos)
+      landmarks.push(lm)
+      pos = p
+      li = li + 1
+    }
+    // Container header CRC32 (present in CRAM 3.0+).
+    pos = pos + 4
+    let blocks_start = pos
+    let blocks : Array[CramBlockInfo] = []
+    let mut bi = 0
+    while bi < num_blocks {
+      if pos + 2 > data.length() {
+        break
+      }
+      let compression_method = data.unsafe_get(pos).to_int() & 0xFF
+      let content_type = data.unsafe_get(pos + 1).to_int() & 0xFF
+      pos = pos + 2
+      let (content_id, p9) = itf8_decode(data, pos)
+      let (compressed_size, p10) = itf8_decode(data, p9)
+      let (raw_size, p11) = itf8_decode(data, p10)
+      pos = p11
+      let data_offset = pos
+      pos = pos + compressed_size
+      // Block CRC32.
+      pos = pos + 4
+      blocks.push(CramBlockInfo::{
+        compression_method,
+        content_type,
+        content_id,
+        compressed_size,
+        raw_size,
+        data_offset,
+      })
+      bi = bi + 1
+    }
+    containers.push(CramContainerInfo::{
+      length,
+      ref_seq_id,
+      start,
+      span,
+      num_records,
+      record_counter,
+      bases,
+      landmarks,
+      blocks,
+      header_offset,
+    })
+    let next = blocks_start + length
+    if next <= header_offset {
+      break
+    }
+    pos = next
+  }
+  containers
 }
