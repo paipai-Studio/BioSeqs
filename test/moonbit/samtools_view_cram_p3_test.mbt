@@ -673,3 +673,95 @@ test "3c-2a: BETA codec bitstream and rejections" {
   }
   assert_true(huff)
 }
+
+///|
+test "3c-2b: rANS4x8 order-0 decodes real samtools blocks" {
+  // AP series block (cid=17) from a real samtools 1.21 CRAM: order 0,
+  // csize 24, dsize 2000, freq table {0:2, 1:4093}.
+  let ap = @src.cram_rans_decode(
+    cram_test_bytes([
+      0x00, 0x18, 0x00, 0x00, 0x00, 0xd0, 0x07, 0x00, 0x00, 0x00, 0x02, 0x01, 0x00,
+      0x8f, 0xfd, 0x00, 0x00, 0x00, 0xc4, 0x05, 0x79, 0xa3, 0xb8, 0x00, 0x79, 0xa3,
+      0xb8, 0x00, 0x79, 0xa3, 0xb8, 0x00, 0xd9,
+    ]),
+  ) catch {
+    _ => abort("AP rANS")
+  }
+  assert_eq(ap.length(), 2000)
+  // The raw bytes are ITF8-encoded AP deltas: one 0 then 1999 ones, matching
+  // reads placed at positions 1..2000.
+  let mut zeros = 0
+  let mut ones = 0
+  let mut i = 0
+  while i < ap.length() {
+    let b = ap.unsafe_get(i).to_int() & 0xFF
+    if b == 0 {
+      zeros = zeros + 1
+    } else if b == 1 {
+      ones = ones + 1
+    } else {
+      abort("unexpected AP delta byte")
+    }
+    i = i + 1
+  }
+  assert_eq(zeros, 1)
+  assert_eq(ones, 1999)
+  // Decode the deltas and rebuild the position walk against slice start 1.
+  let mut pos = 1
+  let mut p = 0
+  let mut k = 0
+  while p < ap.length() {
+    let (d, p2) = @src.itf8_decode(ap, p)
+    pos = pos + d
+    assert_eq(pos, k + 1)
+    p = p2
+    k = k + 1
+  }
+  assert_eq(pos, 2000)
+  // QS series block (cid=12): order 0, csize 32, dsize 304950, all bases 'I'.
+  let qs = @src.cram_rans_decode(
+    cram_test_bytes([
+      0x00, 0x20, 0x00, 0x00, 0x00, 0x36, 0xa7, 0x04, 0x00, 0x28, 0x8f, 0xff, 0x00,
+      0x3b, 0xc4, 0x9d, 0x03, 0x3b, 0xc4, 0x9d, 0x03, 0x5f, 0x8a, 0x9d, 0x03, 0x5f,
+      0x8a, 0x9d, 0x03, 0x39, 0x39, 0x39, 0x39, 0xb3, 0xb3, 0xb3, 0xb3, 0x1b, 0x1b,
+      0x1b, 0x1b,
+    ]),
+  ) catch {
+    _ => abort("QS rANS")
+  }
+  assert_eq(qs.length(), 304950)
+  let mut others = 0
+  let mut i = 0
+  while i < qs.length() {
+    if (qs.unsafe_get(i).to_int() & 0xFF) != 0x28 {
+      others = others + 1
+    }
+    i = i + 1
+  }
+  assert_eq(others, 0)
+}
+
+///|
+test "3c-2b: BYTE_ARRAY_LEN with BETA lengths and external values" {
+  let ch_payload = cram_test_bytes([
+    0x12, 0x04, 0x52, 0x4E, 0x01, 0x41, 0x50, 0x01, 0x54, 0x44, 0x01, 0x00, 0x53,
+    0x4D, 0x1B, 0x87, 0x4B, 0x93, 0x1B, 0x0C, 0x01, 0x49, 0x4E, 0x04, 0x07, 0x06,
+    0x02, 0x00, 0x08, 0x01, 0x01, 0x15, 0x01, 0x00,
+  ])
+  let ch = @src.parse_cram_v3_compression_header(ch_payload) catch {
+    _ => abort("ch")
+  }
+  // Lengths via BETA over the core bitstream: 8-bit values 0 and 3.
+  let core = cram_test_bytes([0x00, 0x03])
+  // Values via EXTERNAL block 0x15.
+  let external = [(21, cram_test_bytes([0xAA, 0xBB, 0xCC]))]
+  let out = @src.cram_decode_byte_series(ch, "IN", 2, core, external) catch {
+    _ => abort("IN")
+  }
+  assert_eq(out.length(), 2)
+  assert_eq(out[0], "")
+  assert_eq(out[1].length(), 3)
+  assert_eq(out[1].unsafe_get(0).to_int() & 0xFF, 0xAA)
+  assert_eq(out[1].unsafe_get(1).to_int() & 0xFF, 0xBB)
+  assert_eq(out[1].unsafe_get(2).to_int() & 0xFF, 0xCC)
+}

@@ -766,9 +766,10 @@ pub fn cram_block_payload(
       }
       out
     }
+    4 => cram_rans_decode(payload)
     m =>
       raise CramError(
-        "unsupported CRAM block compression method \{m} (rANS/LZMA pending)",
+        "unsupported CRAM block compression method \{m} (rANS4x16/LZMA pending)",
       )
   }
 }
@@ -1172,9 +1173,72 @@ fn cram_series_external(
 }
 
 ///|
-/// Decode `count` values of an integer data series (EXTERNAL ITF8 arrays,
-/// zero-bit-length HUFFMAN constants and BETA bit-packed values; the full
-/// huffman prefix decoder and rANS blocks land with the columnar decoder).
+/// Decode `count` values with a single integer encoding (EXTERNAL ITF8
+/// arrays, zero-bit-length HUFFMAN constants and BETA bit-packed values; the
+/// full huffman prefix decoder and rANS blocks land with the columnar
+/// decoder).
+fn cram_decode_int_encoding(
+  codec : Int32,
+  params : String,
+  key : String,
+  count : Int32,
+  core : String,
+  external : Array[(Int32, String)],
+) -> Array[Int32] raise CramError {
+  let out : Array[Int32] = []
+  if codec == 1 {
+    let payload = cram_series_external(key, params, external)
+    let mut p = 0
+    let mut i = 0
+    while i < count {
+      let (v, p2) = cram_expect_itf8(payload, p)
+      out.push(v)
+      p = p2
+      i = i + 1
+    }
+    out
+  } else if codec == 3 {
+    let (symbols, p1) = cram_itf8_array(params, 0)
+    let (lengths, p2) = cram_itf8_array(params, p1)
+    if p2 != params.length() {
+      raise CramError("trailing huffman parameters")
+    }
+    if lengths.length() == 1 && lengths[0] == 0 {
+      let mut i = 0
+      while i < count {
+        out.push(symbols[0])
+        i = i + 1
+      }
+      out
+    } else {
+      raise CramError(
+        "huffman decoding with non-zero bit lengths is not supported yet",
+      )
+    }
+  } else if codec == 6 {
+    let (offset, p1) = cram_expect_itf8(params, 0)
+    let (bits, p2) = cram_expect_itf8(params, p1)
+    if p2 != params.length() {
+      raise CramError("trailing BETA parameters")
+    }
+    if bits <= 0 || bits > 32 {
+      raise CramError("invalid BETA bit width \{bits}")
+    }
+    let br = CramBitReader::{ data: core, bit_pos: 0, }
+    let mut i = 0
+    while i < count {
+      out.push(offset + cram_bit_read(br, bits))
+      i = i + 1
+    }
+    out
+  } else {
+    raise CramError("unsupported integer codec \{codec} for series \{key}")
+  }
+}
+
+///|
+/// Decode `count` values of an integer data series by resolving its encoding
+/// from the compression header.
 pub fn cram_decode_int_series(
   comp : CramV3CompressionHeader,
   key : String,
@@ -1192,65 +1256,147 @@ pub fn cram_decode_int_series(
     Some(e) => e
     None => raise CramError("data series \{key} not found in encoding map")
   }
-  let out : Array[Int32] = []
-  if enc.codec == 1 {
-    let payload = cram_series_external(key, enc.params, external)
-    let mut p = 0
-    let mut i = 0
-    while i < count {
-      let (v, p2) = cram_expect_itf8(payload, p)
-      out.push(v)
-      p = p2
-      i = i + 1
-    }
-    out
-  } else if enc.codec == 3 {
-    let (symbols, p1) = cram_itf8_array(enc.params, 0)
-    let (lengths, p2) = cram_itf8_array(enc.params, p1)
-    if p2 != enc.params.length() {
-      raise CramError("trailing huffman parameters")
-    }
-    if lengths.length() == 1 && lengths[0] == 0 {
-      let mut i = 0
-      while i < count {
-        out.push(symbols[0])
-        i = i + 1
-      }
-      out
-    } else {
-      raise CramError(
-        "huffman decoding with non-zero bit lengths is not supported yet",
-      )
-    }
-  } else if enc.codec == 6 {
-    let (offset, p1) = cram_expect_itf8(enc.params, 0)
-    let (bits, p2) = cram_expect_itf8(enc.params, p1)
-    if p2 != enc.params.length() {
-      raise CramError("trailing BETA parameters")
-    }
-    if bits <= 0 || bits > 32 {
-      raise CramError("invalid BETA bit width \{bits}")
-    }
-    let br = CramBitReader::{ data: core, bit_pos: 0, }
-    let mut i = 0
-    while i < count {
-      out.push(offset + cram_bit_read(br, bits))
-      i = i + 1
-    }
-    out
-  } else {
-    raise CramError("unsupported integer codec \{enc.codec} for series \{key}")
+  cram_decode_int_encoding(enc.codec, enc.params, key, count, core, external)
+}
+
+///|
+/// Parse one nested encoding inside an encoding parameters blob: a codec byte
+/// followed by an ITF8 parameter length and the parameters themselves.
+/// Returns (codec, params, position after the encoding).
+fn cram_split_encoding(
+  params : String,
+  pos : Int32,
+) -> (Int32, String, Int32) raise CramError {
+  if pos >= params.length() {
+    raise CramError("truncated nested encoding")
   }
+  let codec = params.unsafe_get(pos).to_int() & 0xFF
+  let (plen, p2) = cram_expect_itf8(params, pos + 1)
+  if p2 + plen > params.length() {
+    raise CramError("truncated nested encoding parameters")
+  }
+  (codec, params[p2:p2 + plen].to_owned(), p2 + plen)
+}
+
+///|
+/// rANS 4x8 (CRAM 3.0) entropy decoder, Order-0 only. The payload is the
+/// block data laid out as order byte, uint32 compressed size, uint32 data
+/// size, an RLE+ITF8 frequency table, 4 little-endian interleaved states and
+/// the reverse-order data bytes. Order-1 streams and rANS4x16 are not
+/// supported yet.
+pub fn cram_rans_decode(payload : String) -> String raise CramError {
+  if payload.length() < 10 {
+    raise CramError("truncated rANS block")
+  }
+  let order = payload.unsafe_get(0).to_int() & 0xFF
+  if order != 0 {
+    raise CramError("rANS order \{order} is not supported yet")
+  }
+  let out_len = cram_read_u32_le(payload, 5)
+  if out_len < 0 {
+    raise CramError("rANS data size too large")
+  }
+  // Order-0 frequency table. Repeat-until semantics: the first byte is the
+  // first symbol (even 0), each symbol is followed by its ITF8 frequency and
+  // consecutive symbols trigger a run-length counter.
+  let mut p : Int32 = 9
+  let freqs : Array[Int32] = []
+  for i = 0; i < 256; i = i + 1 {
+    freqs.push(0)
+  }
+  let mut s = payload.unsafe_get(p).to_int() & 0xFF
+  p = p + 1
+  let mut last = s
+  let mut rle = 0
+  let mut freq_guard = 0
+  while true {
+    if p >= payload.length() {
+      raise CramError("truncated rANS frequency table")
+    }
+    let (f, p2) = cram_expect_itf8(payload, p)
+    p = p2
+    freqs[s] = f
+    if rle > 0 {
+      rle = rle - 1
+      s = s + 1
+    } else {
+      s = payload.unsafe_get(p).to_int() & 0xFF
+      p = p + 1
+      if s == last + 1 {
+        if p >= payload.length() {
+          raise CramError("truncated rANS frequency table RLE")
+        }
+        rle = payload.unsafe_get(p).to_int() & 0xFF
+        p = p + 1
+      }
+    }
+    last = s
+    if s == 0 {
+      break
+    }
+    freq_guard = freq_guard + 1
+    if freq_guard > 512 {
+      raise CramError("rANS frequency table too long")
+    }
+  }
+  let cums : Array[Int32] = []
+  for i = 0; i < 257; i = i + 1 {
+    cums.push(0)
+  }
+  for i = 0; i < 256; i = i + 1 {
+    cums[i + 1] = cums[i] + freqs[i]
+  }
+  let mask12 : Int64 = (0xFFF).to_int64()
+  if p + 16 > payload.length() {
+    raise CramError("truncated rANS states")
+  }
+  let states : Array[Int64] = []
+  for j = 0; j < 4; j = j + 1 {
+    states.push(cram_read_u32_le(payload, p).to_int64())
+    p = p + 4
+  }
+  let blob = payload[p:].to_owned()
+  let blen = blob.length()
+  let mut bpos = 0
+  let sb = StringBuilder()
+  let mut i = 0
+  while i < out_len {
+    let j = i % 4
+    let f = (states[j] & mask12).to_int()
+    let mut sym = 0
+    while f >= cums[sym + 1] {
+      sym = sym + 1
+    }
+    sb.write_char(sym.to_uint16().unsafe_to_char())
+    states[j] = freqs[sym].to_int64() * (states[j] >> 12) +
+      (states[j] & mask12) -
+      cums[sym].to_int64()
+    while states[j] < (0x800000).to_int64() {
+      if bpos >= blen {
+        raise CramError("rANS blob exhausted")
+      }
+      states[j] = (states[j] << 8) +
+        (blob.unsafe_get(bpos).to_int() & 0xFF).to_int64()
+      bpos = bpos + 1
+    }
+    i = i + 1
+  }
+  sb.to_string()
 }
 
 ///|
 /// Decode `count` values of a byte data series. Only BYTE_ARRAY_STOP (used by
 /// samtools for the RN read-name series) is implemented here.
+
+///|
+/// Decode `count` values of a byte data series: BYTE_ARRAY_STOP (used by
+/// samtools for the RN read-name series) and BYTE_ARRAY_LEN (a nested lengths
+/// encoding plus a values encoding, as used by the BB series).
 pub fn cram_decode_byte_series(
   comp : CramV3CompressionHeader,
   key : String,
   count : Int32,
-  _core : String,
+  core : String,
   external : Array[(Int32, String)],
 ) -> Array[String] raise CramError {
   let mut found : CramV3Encoding? = None
@@ -1263,53 +1409,84 @@ pub fn cram_decode_byte_series(
     Some(e) => e
     None => raise CramError("data series \{key} not found in encoding map")
   }
-  if enc.codec != 5 {
-    raise CramError(
-      "unsupported byte codec \{enc.codec} for series \{key} (BYTE_ARRAY_LEN pending)",
-    )
-  }
-  if enc.params.length() < 2 {
-    raise CramError("truncated BYTE_ARRAY_STOP parameters")
-  }
-  let stop = enc.params.unsafe_get(0).to_int() & 0xFF
-  let (block_id, _) = cram_expect_itf8(enc.params, 1)
-  let mut payload = ""
-  let mut hit = false
-  for pair in external {
-    if pair.0 == block_id {
-      payload = pair.1
-      hit = true
+  if enc.codec == 5 {
+    if enc.params.length() < 2 {
+      raise CramError("truncated BYTE_ARRAY_STOP parameters")
     }
-  }
-  if !hit {
-    raise CramError(
-      "external block \{block_id} for data series \{key} not found",
-    )
-  }
-  let parts : Array[String] = []
-  let cur = StringBuilder()
-  let mut i = 0
-  while i < payload.length() {
-    let b = payload.unsafe_get(i).to_int() & 0xFF
-    if b == stop {
-      parts.push(cur.to_string())
-      cur.reset()
-    } else {
-      cur.write_char(b.to_uint16().unsafe_to_char())
+    let stop = enc.params.unsafe_get(0).to_int() & 0xFF
+    let (block_id, _) = cram_expect_itf8(enc.params, 1)
+    let mut payload = ""
+    let mut hit = false
+    for pair in external {
+      if pair.0 == block_id {
+        payload = pair.1
+        hit = true
+      }
     }
-    i = i + 1
-  }
-  parts.push(cur.to_string())
-  if parts.length() < count {
-    raise CramError(
-      "BYTE_ARRAY_STOP yielded \{parts.length()} values for series \{key}",
+    if !hit {
+      raise CramError(
+        "external block \{block_id} for data series \{key} not found",
+      )
+    }
+    let parts : Array[String] = []
+    let cur = StringBuilder()
+    let mut i = 0
+    while i < payload.length() {
+      let b = payload.unsafe_get(i).to_int() & 0xFF
+      if b == stop {
+        parts.push(cur.to_string())
+        cur.reset()
+      } else {
+        cur.write_char(b.to_uint16().unsafe_to_char())
+      }
+      i = i + 1
+    }
+    parts.push(cur.to_string())
+    if parts.length() < count {
+      raise CramError(
+        "BYTE_ARRAY_STOP yielded \{parts.length()} values for series \{key}",
+      )
+    }
+    let out : Array[String] = []
+    let mut i = 0
+    while i < count {
+      out.push(parts[i])
+      i = i + 1
+    }
+    out
+  } else if enc.codec == 4 {
+    // BYTE_ARRAY_LEN: a nested lengths encoding plus a nested values encoding.
+    let (lcodec, lparams, rest) = cram_split_encoding(enc.params, 0)
+    let (vcodec, vparams, tail) = cram_split_encoding(enc.params, rest)
+    if tail != enc.params.length() {
+      raise CramError("trailing BYTE_ARRAY_LEN parameters")
+    }
+    if vcodec != 1 {
+      raise CramError(
+        "unsupported BYTE_ARRAY_LEN values encoding \{vcodec} for series \{key}",
+      )
+    }
+    let payload = cram_series_external(key, vparams, external)
+    let lens = cram_decode_int_encoding(
+      lcodec, lparams, key, count, core, external,
     )
+    let out : Array[String] = []
+    let mut off = 0
+    let mut i = 0
+    while i < count {
+      let ln = lens[i]
+      if ln < 0 || off + ln > payload.length() {
+        raise CramError("BYTE_ARRAY_LEN slice out of bounds for series \{key}")
+      }
+      out.push(payload[off:off + ln].to_owned())
+      off = off + ln
+      i = i + 1
+    }
+    if off != payload.length() {
+      raise CramError("BYTE_ARRAY_LEN values length mismatch for series \{key}")
+    }
+    out
+  } else {
+    raise CramError("unsupported byte codec \{enc.codec} for series \{key}")
   }
-  let out : Array[String] = []
-  let mut i = 0
-  while i < count {
-    out.push(parts[i])
-    i = i + 1
-  }
-  out
 }
