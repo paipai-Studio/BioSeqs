@@ -1217,3 +1217,112 @@ test "3c-2e: B base feature with interleaved QS qualities" {
   assert_eq(recs[0].qual.unsafe_get(1).to_int() & 0xFF, 98)
   assert_eq(recs[4].qual.unsafe_get(9).to_int() & 0xFF, 107)
 }
+
+///|
+test "3c-2f: 'I'/'D' features rebuild CIGAR against samtools golden" {
+  // Real blocks extracted from a samtools 1.21 CRAM (5 reads, CIGAR
+  // 10M2I20M5D60M, ~50% substitutions): CH (raw 186B), SH (raw 36B),
+  // RN (raw, 5 names), QS (gzip 263B/460), IN (raw, 5 elements), AP (raw,
+  // 5 deltas), FN (raw, 5 counts), FC (gzip 40B/355), FP (rANS 84B/355),
+  // BS (rANS 101B/345). The BB blocks (cid 42/37) referenced by the
+  // encoding map are absent because the reads contain no 'B' features.
+  let ch_payload = @src.base64_decode(
+    "EgRSTgFBUAFURAEAU00bh0uTG4CjFkJGAwQBAAEAQ0YDBAEDAQBSTAMEAVwBAEFQAQERUkcDCAH/////DwEATUYDBAEAAQBOUwMIAf////8PAQBOUAMEAQABAFRTAwQBAAEAVEwDBAEAAQBGTgEBGkZDAQEbRlABARxCUwEBH0lOBQIADURMAwQBBQEAQkIEBgEBKgEBJU1RAwQBPAEAUk4FAgALUVMBAQxSSQMEAQABAFNDBQIADgEA",
+  )
+  let sh_payload = @src.base64_decode(
+    "AAFjBQAJCAsMDREaGxwf/////w9di0FZsEXkgVV6tCd9xUUt",
+  )
+  let rn = @src.base64_decode("cjEAcjIAcjMAcjQAcjUA")
+  let qs = @src.base64_decode(
+    "H4sIAAAAAAAC/wXBBwEAMAgDMAlQ/hn+bS5pyr6N15ht2qGd8XZZB58uPzuVrjhJbWf0EmcR1Dm0IP0SG8tjNSk77j5OIlTiQvUeMW+omKlELgybZnVHcLivg7aS3+5ljWN3pPIBzo2kMekVp6Z7XTvxIi+CqbX7wDrBp9G5aHrhOc0nwfcCF2ephgqPjO67zDy4l940Kkz0AlFpV0O8relSckA5r3mHpN8g+2kZlxW10hEqRAY8OG6aVntuKlcEeez2pLMxQgVBkqJ9+3pOUoutEFVuW+SlRJn+fIl0WNVW31MDcSbzGwPZmcKTMZdq3lV2N50dvLSo5Fetdjof+Eya/MwBAAA=",
+  )
+  let ins = @src.base64_decode("Q0EAQUEAR0cAVFQAQ0cA")
+  let ap = @src.base64_decode("AAEBAQE=")
+  let fnb = @src.base64_decode("S0hCQkw=")
+  let fc = @src.base64_decode(
+    "H4sIAAAAAAAC/4uIgADPCHTgEkEu8KSFMXTWT8VgAQBoJ+GyYwEAAA==",
+  )
+  let fp = @src.base64_decode(
+    "AEsAAABjAQAAACIBBIw4gtaAli4LADEBbQSyLMIDszqqBA4aCQN7FtiAxRIP4nIt+jErLholVKmsorDoKuMKYmRML03c3BrpA3YIdPQNmDZQLI4u",
+  )
+  let bs = @src.base64_decode(
+    "AFwAAABZAQAAAITHAQGFVYXjABCC3gHAM2d6THNrRMj+kQAzaUl/cETdGYCBNUVQuWs9xlnKQhLkQ5mHLAqh52B4BOksozgEEvMaqO+M7qpp3XTtn2K0mWMS9Oxo83YXT4F+vIg=",
+  )
+  let blocks = StringBuilder()
+  let b1 = cram_test_block(
+    blocks,
+    0,
+    1,
+    0,
+    ch_payload.length(),
+    186,
+    ch_payload,
+  )
+  let b2 = cram_test_block(blocks, 0, 2, 0, sh_payload.length(), 36, sh_payload)
+  let b3 = cram_test_block(blocks, 0, 4, 11, rn.length(), 15, rn)
+  let b4 = cram_test_block(blocks, 1, 4, 12, qs.length(), 460, qs)
+  let b5 = cram_test_block(blocks, 0, 4, 13, ins.length(), 15, ins)
+  let b6 = cram_test_block(blocks, 0, 4, 17, ap.length(), 5, ap)
+  let b7 = cram_test_block(blocks, 0, 4, 26, fnb.length(), 5, fnb)
+  let b8 = cram_test_block(blocks, 1, 4, 27, fc.length(), 355, fc)
+  let b9 = cram_test_block(blocks, 4, 4, 28, fp.length(), 355, fp)
+  let b10 = cram_test_block(blocks, 4, 4, 31, bs.length(), 345, bs)
+  let sb = StringBuilder()
+  sb.write_string("CRAM")
+  cram_test_u8(sb, 3)
+  cram_test_u8(sb, 0)
+  for _ in 0..<20 {
+    cram_test_u8(sb, 0)
+  }
+  cram_test_u32(sb, b1 + b2 + b3 + b4 + b5 + b6 + b7 + b8 + b9 + b10)
+  cram_test_itf8(sb, 0)
+  cram_test_itf8(sb, 1)
+  cram_test_itf8(sb, 99)
+  cram_test_itf8(sb, 5)
+  cram_test_u8(sb, 0)
+  cram_test_itf8(sb, 460)
+  cram_test_itf8(sb, 10)
+  cram_test_itf8(sb, 1)
+  cram_test_itf8(sb, b1)
+  cram_test_u32(sb, 0)
+  sb.write_string(blocks.to_string())
+  let reference = "GGCCCAGTCCAGATCCTCGGAAGTCCCAACTAACGAATAAGTAGATCCTTCTAAATAGTAGTATACGAATGTAATCAACATATTACCGCACCCAACTTTGATTGGGTCATAAACAAACATCATGTTTCTGGAGGCGGTTTGTGAGACCGACAAACGCGATAGAGTAATCTTATAAATCAGGCAAATACTCGGTCCTTTCTACGGGTCGCGGCCGCGTGGTCATAGGCAGTTTTATGTTTCTTTGAGGTTAATGGGAGGCATCCATGGGAGCCGTATATCCATATAAAAGTTGTACGCACC"
+  let recs = @src.parse_cram_v3_records(sb.to_string(), reference) catch {
+    @src.CramError(msg) => {
+      println("RECORDS_ERR=" + msg)
+      let z : Array[@src.CramV3Record] = []
+      z
+    }
+  }
+  assert_eq(recs.length(), 5)
+  // Golden values from `samtools view` of the original CRAM (samtools 1.21).
+  let g_name : Array[String] = ["r1", "r2", "r3", "r4", "r5"]
+  let g_pos : Array[Int32] = [1, 2, 3, 4, 5]
+  let g_cigar : Array[String] = [
+    "10M2I20M5D60M", "10M2I20M5D60M", "10M2I20M5D60M", "10M2I20M5D60M", "10M2I20M5D60M",
+  ]
+  let g_seq : Array[String] = [
+    "CGGGAACGTTCATTTTTAGCATCGGGGTGGCAAACATACTCTCGGCAGTTCTTTCCAAACAGTGTAGTATACGTCACGGAGGACGGTCTGGC",
+    "TAACGCCGTCAAAATGTGCCTATTTTGGAACGAAGGATTCTGAAGTGGGAGGGACATTAGTATGCCCATTATTGGAAACTGACTGTGTATTT",
+    "GCTGAAACTAGGATACCAATGAGGTTGGATTACAGAAAGTTATCCGTTGAACCCCTCACGCCGGATATGGCACAGTCGAGGAAAACGAATCT",
+    "TATCACCAGCTTTGCGCTTTAGATGGGCTTAACTCATACCAGTCATATACGGAGGTCGGATTAGTAGGAGACAACATTGTTTAGTGCGCGCA",
+    "GATGAAGTAGCGTGTTAAATATAAACTACCTACAGCGTTTAAACAGGACAACACTGGTGAAAACACTGGGTTTGTAGTAACTGGAGGGGTCT",
+  ]
+  let g_qual : Array[String] = [
+    ":08:><7=:2;<:0<;0<;;6:63<621>4<1=5>43:97>384:612:<01890246174923:=82<7<1;59;83<;666;60330936",
+    "309==011<743554378<252<8559>>026266<620<981=<<>89;62<<;398=2261:280;53:<360:0>=:9<;7=78>7710",
+    ":4::>214;71>47:8<2:0=768;:1>371>=72>7>58452976787::>>888>26694>;:297534>727985>9;01<:486393>",
+    "22961<56:7386>;28:=49519590:40>029733;21;2>1:0;:45=6543>9023=165=3:8:2;3092328042:6<:>:;>384",
+    "9159279965<9069400886=6<004;1445<4==452018811=;5205>5426812;>8456:995>>;:8:71<0<2981=9:45>4;",
+  ]
+  for r = 0; r < 5; r = r + 1 {
+    assert_eq(recs[r].name, g_name[r])
+    assert_eq(recs[r].pos, g_pos[r])
+    assert_eq(recs[r].len, 92)
+    assert_eq(recs[r].mapq, 60)
+    assert_eq(recs[r].flag, 0)
+    assert_eq(recs[r].cigar, g_cigar[r])
+    assert_eq(recs[r].seq, g_seq[r])
+    assert_eq(recs[r].qual, g_qual[r])
+  }
+}

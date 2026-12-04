@@ -1705,26 +1705,60 @@ pub fn cram_decode_byte_series(
         "unsupported BYTE_ARRAY_LEN values encoding \{vcodec} for series \{key}",
       )
     }
-    let payload = cram_series_external(key, vparams, external)
-    let lens = cram_decode_int_encoding(
-      lcodec, lparams, key, count, core, external,
-    )
-    let out : Array[String] = []
-    let mut off = 0
-    let mut i = 0
-    while i < count {
-      let ln = lens[i]
-      if ln < 0 || off + ln > payload.length() {
-        raise CramError("BYTE_ARRAY_LEN slice out of bounds for series \{key}")
+    // htslib omits both BYTE_ARRAY_LEN external blocks when the series is
+    // empty (e.g. the BB series of a slice without 'B' features); a missing
+    // block decodes to `count` empty strings.
+    let (vid, _) = cram_expect_itf8(vparams, 0)
+    let mut vhit = false
+    for pair in external {
+      if pair.0 == vid {
+        vhit = true
       }
-      out.push(payload[off:off + ln].to_owned())
-      off = off + ln
-      i = i + 1
     }
-    if off != payload.length() {
-      raise CramError("BYTE_ARRAY_LEN values length mismatch for series \{key}")
+    let mut lhit = true
+    if lcodec == 1 {
+      let (lid, _) = cram_expect_itf8(lparams, 0)
+      lhit = false
+      for pair in external {
+        if pair.0 == lid {
+          lhit = true
+        }
+      }
     }
-    out
+    if !vhit || !lhit {
+      let out : Array[String] = []
+      let mut i = 0
+      while i < count {
+        out.push("")
+        i = i + 1
+      }
+      out
+    } else {
+      let payload = cram_series_external(key, vparams, external)
+      let lens = cram_decode_int_encoding(
+        lcodec, lparams, key, count, core, external,
+      )
+      let out : Array[String] = []
+      let mut off = 0
+      let mut i = 0
+      while i < count {
+        let ln = lens[i]
+        if ln < 0 || off + ln > payload.length() {
+          raise CramError(
+            "BYTE_ARRAY_LEN slice out of bounds for series \{key}",
+          )
+        }
+        out.push(payload[off:off + ln].to_owned())
+        off = off + ln
+        i = i + 1
+      }
+      if off != payload.length() {
+        raise CramError(
+          "BYTE_ARRAY_LEN values length mismatch for series \{key}",
+        )
+      }
+      out
+    }
   } else {
     raise CramError("unsupported byte codec \{enc.codec} for series \{key}")
   }
@@ -1772,8 +1806,9 @@ fn cram_decode_series_default(
 
 ///|
 /// One decoded CRAM alignment record. SEQ is restored against the provided
-/// reference ('X' substitutions via the packed substitution matrix); QUAL is
-/// cut from the QS stream. 'B' base features are not supported yet.
+/// reference ('X' substitutions via the packed substitution matrix, 'I'
+/// insertions); QUAL is cut from the QS stream and CIGAR is rebuilt from the
+/// 'I'/'D' features.
 pub struct CramV3Record {
   name : String
   flag : Int32
@@ -1783,13 +1818,15 @@ pub struct CramV3Record {
   ri : Int32
   seq : String
   qual : String
+  cigar : String
 }
 
 ///|
 /// Walk every data container of a CRAM payload and assemble alignment
 /// records from the decoded data series (BF/CF/RL/AP/RG/RI/MQ and RN where
-/// present), restoring SEQ against `reference` (X substitutions) and QUAL
-/// from the QS stream. AP deltas accumulate against the slice
+/// present), restoring SEQ against `reference` (X substitutions and I
+/// insertions), QUAL from the QS stream and CIGAR from the 'I'/'D' read
+/// features. AP deltas accumulate against the slice
 /// alignment-start when the preservation map sets the AP flag; series
 /// missing from the encoding map fall back to their defaults.
 pub fn parse_cram_v3_records(
@@ -1865,8 +1902,9 @@ pub fn parse_cram_v3_records(
           z
         }
       }
-      // Read features (FN/FP/FC/BS + QS): only the 'X' base-substitution
-      // feature is supported for now.
+      // Read features (FN/FP/FC/BS/IN/DL + QS): 'X' substitutions, 'B' base
+      // features, 'I' insertions and 'D' deletions; CIGAR strings are rebuilt
+      // from the feature list.
       let fnv = cram_decode_series_default(ch, "FN", count, core, ext, 0)
       let mut nf = 0
       let mut fi = 0
@@ -1894,10 +1932,28 @@ pub fn parse_cram_v3_records(
         Some(_) => cram_decode_byte_series(ch, "QS", 1, core, ext)[0]
         None => ""
       }
-      // First pass: rebuild every read sequence against the reference and
-      // collect AP positions. The substitution matrix rows are matched
-      // against samtools 1.21 output (row bytes: A->CGTN, C->GTAN, G->CATN,
-      // T->GCAN, N->ACGT).
+      // IN is a BYTE_ARRAY_STOP series with one element per 'I' feature; the
+      // element count is recovered from the FC feature codes.
+      let mut ni = 0
+      for i in 0..<fcl.length() {
+        if (fcl.unsafe_get(i).to_int() & 0xFF) == 0x49 {
+          ni = ni + 1
+        }
+      }
+      let ins : Array[String] = match cram_series_lookup(ch, "IN") {
+        Some(_) =>
+          if ni > 0 {
+            cram_decode_byte_series(ch, "IN", ni, core, ext)
+          } else {
+            []
+          }
+        None => []
+      }
+      let dlv = cram_decode_series_default(ch, "DL", nf, core, ext, 0)
+      // First pass: build each read's feature event stream and project it
+      // onto the reference to restore SEQ and CIGAR. The substitution matrix
+      // rows are matched against samtools 1.21 output (row bytes: A->CGTN,
+      // C->GTAN, G->CATN, T->GCAN, N->ACGT).
       let bbl = match cram_series_lookup(ch, "BB") {
         Some(_) => cram_decode_byte_series(ch, "BB", count, core, ext)
         None => []
@@ -1905,10 +1961,13 @@ pub fn parse_cram_v3_records(
       let b_marks : Array[(Int32, Int32, Int32)] = []
       let mut qpos = 0
       let seqs : Array[String] = []
+      let cigars : Array[String] = []
       let pos_arr : Array[Int32] = []
       let mut fppos = 0
       let mut fcpos = 0
       let mut bspos = 0
+      let mut inpos = 0
+      let mut dlpos = 0
       let mut acc = slice.alignment_start
       let mut r = 0
       while r < count {
@@ -1918,13 +1977,13 @@ pub fn parse_cram_v3_records(
         }
         pos_arr.push(pos)
         let rl = lens[r]
-        let seqb : Array[Int32] = []
-        let mut j = 0
-        while j < rl {
-          seqb.push(reference.unsafe_get(pos - 1 + j).to_int() & 0xFF)
-          j = j + 1
-        }
+        // Feature events: (kind, length, data) where kind 0 is a matched run,
+        // 1 an 'X' substitution, 2 a 'B' base, 3 an 'I' insertion and 4 a 'D'
+        // deletion. Feature positions are read coordinates (1-based, shifted
+        // by 'I' insertions); 'D' deletions do not occupy read coordinates.
+        let events : Array[(Int32, Int32, String)] = []
         let mut bcur = 0
+        let mut last = 0
         let mut fp = 0
         let mut f = 0
         while f < fnv[r] {
@@ -1932,13 +1991,84 @@ pub fn parse_cram_v3_records(
           fppos = fppos + 1
           let code = fcl[fcpos].to_int() & 0xFF
           fcpos = fcpos + 1
-          let ip = fp - 1
           if code == 0x58 {
             // X substitution: read base from the substitution matrix row for
             // the reference base (row packed high 2-bits first).
             let bs = bsl[bspos].to_int() & 0xFF
             bspos = bspos + 1
-            let rc = reference.unsafe_get(pos - 1 + ip).to_int() & 0xFF
+            let gap = fp - 1 - last
+            if gap > 0 {
+              events.push((0, gap, ""))
+            }
+            let sbx = StringBuilder()
+            sbx.write_char(bs.to_uint16().unsafe_to_char())
+            events.push((1, 1, sbx.to_string()))
+            last = fp
+          } else if code == 0x42 {
+            // B base feature: explicit read base with its own quality byte
+            // (the QS stream stores feature qualities first and the main
+            // per-record qualities after them, spec DecodeMappedRead order).
+            let bb = bbl[r].unsafe_get(bcur).to_int() & 0xFF
+            bcur = bcur + 1
+            let gap = fp - 1 - last
+            if gap > 0 {
+              events.push((0, gap, ""))
+            }
+            let sbx = StringBuilder()
+            sbx.write_char(bb.to_uint16().unsafe_to_char())
+            events.push((2, 1, sbx.to_string()))
+            last = fp
+          } else if code == 0x49 {
+            // I insertion: the feature position is the read coordinate of
+            // the first inserted base (insertions occupy read positions
+            // fp..fp+len-1, shifting later features by len).
+            let inserted = ins[inpos]
+            inpos = inpos + 1
+            let gap = fp - 1 - last
+            if gap > 0 {
+              events.push((0, gap, ""))
+            }
+            events.push((3, inserted.length(), inserted))
+            last = fp + inserted.length() - 1
+          } else if code == 0x44 {
+            // D deletion: reference bases deleted after read position fp-1;
+            // deleted bases do not occupy read coordinates and the next
+            // feature continues at read position fp.
+            let dlen = dlv[dlpos]
+            dlpos = dlpos + 1
+            let gap = fp - 1 - last
+            if gap > 0 {
+              events.push((0, gap, ""))
+            }
+            events.push((4, dlen, ""))
+            last = fp - 1
+          } else {
+            raise CramError("read feature code \{code} is not supported yet")
+          }
+          f = f + 1
+        }
+        let gap = rl - last
+        if gap > 0 {
+          events.push((0, gap, ""))
+        }
+        // Project the events onto the reference: matched runs and 'X'/'B'
+        // features accumulate into M CIGAR ops while 'I'/'D' stand alone.
+        let seqb : Array[Int32] = []
+        let cig : Array[(Int32, Char)] = []
+        let mut mlen = 0
+        let mut apos = pos
+        for ev in events {
+          let (kind, n, d) = ev
+          if kind == 0 {
+            let mut k = 0
+            while k < n {
+              seqb.push(reference.unsafe_get(apos - 1 + k).to_int() & 0xFF)
+              k = k + 1
+            }
+            apos = apos + n
+            mlen = mlen + n
+          } else if kind == 1 {
+            let rc = reference.unsafe_get(apos - 1).to_int() & 0xFF
             let row = match rc {
               65 => "CGTN"
               67 => "GTAN"
@@ -1946,28 +2076,55 @@ pub fn parse_cram_v3_records(
               84 => "GCAN"
               _ => "ACGT"
             }
-            seqb[ip] = row[bs].to_int() & 0xFF
-          } else if code == 0x42 {
-            // B base feature: explicit read base with its own quality byte.
-            // The QS stream stores feature qualities first and the main
-            // per-record qualities after them (spec DecodeMappedRead order).
-            let base_byte = bbl[r].unsafe_get(bcur).to_int() & 0xFF
-            bcur = bcur + 1
-            seqb[ip] = base_byte
-            b_marks.push((r, ip, qsl[qpos].to_int() & 0xFF))
+            let bs = d.unsafe_get(0).to_int() & 0xFF
+            seqb.push(row[bs].to_int() & 0xFF)
+            apos = apos + 1
+            mlen = mlen + 1
+          } else if kind == 2 {
+            seqb.push(d.unsafe_get(0).to_int() & 0xFF)
+            b_marks.push((r, seqb.length() - 1, qsl[qpos].to_int() & 0xFF))
             qpos = qpos + 1
+            apos = apos + 1
+            mlen = mlen + 1
+          } else if kind == 3 {
+            if mlen > 0 {
+              cig.push((mlen, 'M'))
+              mlen = 0
+            }
+            cig.push((n, 'I'))
+            let mut k = 0
+            while k < n {
+              seqb.push(d.unsafe_get(k).to_int() & 0xFF)
+              k = k + 1
+            }
           } else {
-            raise CramError("read feature code \{code} is not supported yet")
+            if mlen > 0 {
+              cig.push((mlen, 'M'))
+              mlen = 0
+            }
+            cig.push((n, 'D'))
+            apos = apos + n
           }
-          f = f + 1
+        }
+        if mlen > 0 {
+          cig.push((mlen, 'M'))
         }
         let sq = StringBuilder()
         let mut j = 0
-        while j < rl {
+        while j < seqb.length() {
           sq.write_char(seqb[j].to_uint16().unsafe_to_char())
           j = j + 1
         }
         seqs.push(sq.to_string())
+        let cb = StringBuilder()
+        let mut j = 0
+        while j < cig.length() {
+          let (n, op) = cig[j]
+          cb.write_string(n.to_string())
+          cb.write_char(op)
+          j = j + 1
+        }
+        cigars.push(cb.to_string())
         r = r + 1
       }
       // Main per-record qualities live after all feature qualities in the QS
@@ -2011,6 +2168,7 @@ pub fn parse_cram_v3_records(
           ri: ris[r],
           seq: seqs[r],
           qual,
+          cigar: cigars[r],
         })
         r = r + 1
       }
