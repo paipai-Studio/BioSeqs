@@ -604,11 +604,7 @@ pub fn ltf8_decode(data : String, pos : Int32) -> (Int32, Int32) {
   if pos + nbytes > data.length() {
     return (0, pos)
   }
-  let mut value : Int32 = if lead >= 7 {
-    0
-  } else {
-    b0 & (0x7F >> lead)
-  }
+  let mut value : Int32 = if lead >= 7 { 0 } else { b0 & (0x7F >> lead) }
   let mut i : Int32 = 1
   while i < nbytes {
     value = (value << 8) | (data.unsafe_get(pos + i).to_int() & 0xFF)
