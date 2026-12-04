@@ -194,3 +194,75 @@ test "2: bcftools annotate INFO parity" {
   assert_true(out.contains("chr1\t15\t.\tA\tG\t50\tPASS\tANN=foo"))
   assert_true(out.contains("chr1\t25\t.\tC\tT\t40\tPASS\tANN=bar"))
 }
+
+///|
+test "2b: bcftools stats full SN fields parity" {
+  let vcf = "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=100>\n" +
+    "##FORMAT=<ID=GT,Number=1,Type=String,Description=\"Genotype\">\n" +
+    "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\ts1\ts2\n" +
+    "chr1\t10\t.\tA\tG\t50\tPASS\t.\tGT\t0/1\t1/1\n" +
+    "chr1\t20\t.\tAT\tA\t40\tPASS\t.\tGT\t0/1\t0/0\n" +
+    "chr1\t30\t.\tC\tT,G\t30\tPASS\t.\tGT\t1/2\t0/1\n" +
+    "chr1\t40\t.\tAC\tGT\t20\tPASS\t.\tGT\t0/1\t0/1\n"
+  let out = @src.bcftools_run(["stats"], vcf) catch { _ => abort("stats") }
+  // Golden `bcftools stats` (1.21) SN lines for this VCF.
+  assert_true(out.contains("SN\t0\tnumber of no-ALTs:\t0"))
+  assert_true(out.contains("SN\t0\tnumber of others:\t0"))
+  assert_true(out.contains("SN\t0\tnumber of multiallelic sites:\t1"))
+  assert_true(out.contains("SN\t0\tnumber of multiallelic SNP sites:\t1"))
+}
+
+///|
+let cli2_sam : String = "@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:100\n@SQ\tSN:chr2\tLN:80\n" +
+  "r1\t0\tchr1\t10\t60\t4M\t*\t0\t0\tACGT\tIIII\n" +
+  "r2\t16\tchr1\t20\t30\t4M\t*\t0\t0\tTGCA\tIIII\n" +
+  "r3\t4\t*\t0\t0\t*\t*\t0\t0\tACGT\tIIII\n"
+
+///|
+test "2b: samtools idxstats parity" {
+  let out = @src.samtools_run(["idxstats"], cli2_sam) catch {
+    _ => abort("idxstats")
+  }
+  // Golden samtools 1.21 idxstats for this SAM.
+  assert_eq(out, "chr1\t100\t2\t0\nchr2\t80\t0\t0\n*\t0\t0\t1\n")
+}
+
+///|
+test "2b: samtools flagstat parity" {
+  let out = @src.samtools_run(["flagstat"], cli2_sam) catch {
+    _ => abort("flagstat")
+  }
+  // Golden samtools 1.21: percentages with 2 decimals, N/A when total is 0.
+  assert_true(out.contains("2 + 0 mapped (66.67% : N/A)"))
+  assert_true(out.contains("0 + 0 properly paired (N/A : N/A)"))
+  assert_true(out.contains("0 + 0 singletons (N/A : N/A)"))
+}
+
+///|
+test "2b: samtools coverage parity" {
+  let out = @src.samtools_run(["coverage"], cli2_sam) catch {
+    _ => abort("coverage")
+  }
+  // Golden samtools 1.21 coverage (9 columns incl. meanbaseq/meanmapq).
+  assert_eq(
+    out,
+    "#rname\tstartpos\tendpos\tnumreads\tcovbases\tcoverage\tmeandepth\tmeanbaseq\tmeanmapq\n" +
+    "chr1\t1\t100\t2\t8\t8\t0.08\t40\t45\n" +
+    "chr2\t1\t80\t0\t0\t0\t0\t0\t0\n",
+  )
+}
+
+///|
+test "2b: samtools depth -a parity" {
+  let out = @src.samtools_run(["depth", "-a", "-r", "chr1"], cli2_sam) catch {
+    _ => abort("depth")
+  }
+  // Golden samtools 1.21 depth -a -r chr1: depth 1 only over r1 (10-13) and
+  // r2 (20-23), zero elsewhere.
+  let sb = StringBuilder()
+  for p = 1; p <= 100; p = p + 1 {
+    let d = if (p >= 10 && p <= 13) || (p >= 20 && p <= 23) { 1 } else { 0 }
+    sb.write_string("chr1\t" + p.to_string() + "\t" + d.to_string() + "\n")
+  }
+  assert_eq(out, sb.to_string())
+}

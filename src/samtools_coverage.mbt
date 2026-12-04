@@ -51,12 +51,58 @@ fn cov_region_stats(
 }
 
 ///|
+/// Mean MAPQ and mean base quality over reads overlapping an interval.
+/// `samtools coverage` reports these as `meanbaseq` / `meanmapq`.
+fn cov_region_mean_quals(
+  bam : BamFile,
+  ref_id : Int32,
+  start : Int32,
+  end : Int32,
+) -> (Double, Double) {
+  let mut mapq_sum = 0
+  let mut n_reads = 0
+  let mut bq_sum = 0
+  let mut bq_cnt = 0
+  for r in bam.records {
+    if r.is_unmapped() || r.ref_id != ref_id {
+      continue
+    }
+    let rs = r.pos
+    let re = r.get_end() + 1
+    if rs < end && re > start {
+      n_reads = n_reads + 1
+      mapq_sum = mapq_sum + r.mapq
+      if r.qual != "*" && r.qual.length() > 0 {
+        for i = 0; i < r.qual.length(); i = i + 1 {
+          let q = r.qual.unsafe_get(i).to_int() - 33
+          if q >= 0 {
+            bq_sum = bq_sum + q
+            bq_cnt = bq_cnt + 1
+          }
+        }
+      }
+    }
+  }
+  let mapq_mean = if n_reads > 0 {
+    mapq_sum.to_double() / n_reads.to_double()
+  } else {
+    0.0
+  }
+  let bq_mean = if bq_cnt > 0 {
+    bq_sum.to_double() / bq_cnt.to_double()
+  } else {
+    0.0
+  }
+  (mapq_mean, bq_mean)
+}
+
+///|
 /// `samtools coverage`: one summary row per reference (or the contig selected
 /// by `-r chr` / `chr:start-end`).
 pub fn samtools_coverage_text(bam : BamFile, region : String?) -> String {
   let sb = StringBuilder()
   sb.write_string(
-    "#rname\tstartpos\tendpos\tnumreads\tcovbases\tcoverage\tmeandepth\n",
+    "#rname\tstartpos\tendpos\tnumreads\tcovbases\tcoverage\tmeandepth\tmeanbaseq\tmeanmapq\n",
   )
   let mut want_chrom = ""
   let mut want_start = 0
@@ -85,6 +131,7 @@ pub fn samtools_coverage_text(bam : BamFile, region : String?) -> String {
       0.0
     }
     let mean = if len > 0 { total.to_double() / len.to_double() } else { 0.0 }
+    let (mapq_mean, baseq_mean) = cov_region_mean_quals(bam, i, start - 1, end)
     sb.write_string(
       contig.name +
       "\t" +
@@ -99,6 +146,10 @@ pub fn samtools_coverage_text(bam : BamFile, region : String?) -> String {
       cov_pct.to_string() +
       "\t" +
       mean.to_string() +
+      "\t" +
+      baseq_mean.to_string() +
+      "\t" +
+      mapq_mean.to_string() +
       "\n",
     )
   }

@@ -538,3 +538,49 @@ pub fn parse_cram_v3_header(data : String) -> CramV3Header raise CramError {
   // Reference table / containers still require CRAM 3.x block/slice framing.
   CramV3Header::{ major, minor, file_id, sam_header, references: [], }
 }
+
+///|
+/// Extract `(name, length)` pairs from the `@SQ` lines of a SAM/CRAM header.
+pub fn cram_v3_references_from_sam_header(
+  sam_header : String,
+) -> Array[(String, Int32)] {
+  let refs : Array[(String, Int32)] = []
+  for line in sam_header.split("\n") {
+    let s = line.to_owned()
+    if !s.has_prefix("@SQ\t") {
+      continue
+    }
+    let mut name = ""
+    let mut length = 0
+    for field in s.split("\t") {
+      let f = field.to_owned()
+      if f.has_prefix("SN:") {
+        name = f[3:f.length()].to_owned()
+      }
+      if f.has_prefix("LN:") {
+        length = parse_int(f[3:f.length()].to_owned())
+      }
+    }
+    if name != "" {
+      refs.push((name, length))
+    }
+  }
+  refs
+}
+
+///|
+/// Like `parse_cram_v3_header`, but also fills `references` from the `@SQ`
+/// lines of the recovered SAM header (CRAM 3.0 stores reference metadata in
+/// `@SQ`, including `M5`/`UR`). Decoding records/columns still requires the
+/// CRAM block/slice columnar decoder, which is not implemented.
+pub fn parse_cram_v3_header_full(data : String) -> CramV3Header raise CramError {
+  let h = parse_cram_v3_header(data)
+  let refs = cram_v3_references_from_sam_header(h.sam_header)
+  CramV3Header::{
+    major: h.major,
+    minor: h.minor,
+    file_id: h.file_id,
+    sam_header: h.sam_header,
+    references: refs,
+  }
+}

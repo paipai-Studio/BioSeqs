@@ -178,3 +178,15 @@ test "7: gzip_decompress_member returns consumed length" {
   assert_eq(out, raw)
   assert_eq(consumed, gz.length())
 }
+
+///|
+test "3a: CRAM 3 header references from @SQ" {
+  let data = @src.base64_decode(real_cram_v3_head_base64)
+  let h = @src.parse_cram_v3_header_full(data) catch {
+    _ => abort("cram v3 header full")
+  }
+  // Real samtools 1.21 CRAM header carries @SQ SN:chr1 LN:16.
+  assert_eq(h.references.length(), 1)
+  assert_eq(h.references[0].0, "chr1")
+  assert_eq(h.references[0].1, 16)
+}

@@ -106,6 +106,24 @@ fn cli_pct(v : Int32, total : Int32) -> String {
 }
 
 ///|
+/// flagstat-specific percent: exactly two decimals, and N/A when the
+/// denominator is zero (matching `samtools flagstat`).
+fn cli_flagstat_pct(v : Int32, total : Int32) -> String {
+  if total <= 0 {
+    return "N/A"
+  }
+  let scaled = (v.to_double() * 100.0 / total.to_double() * 100.0 + 0.5).to_int()
+  let whole = scaled / 100
+  let frac = scaled % 100
+  let frac_str = if frac < 10 {
+    "0" + frac.to_string()
+  } else {
+    frac.to_string()
+  }
+  whole.to_string() + "." + frac_str + "%"
+}
+
+///|
 fn cli_flagstat_text(st : FlagstatResult) -> String {
   let sb = StringBuilder()
   let total = st.total
@@ -122,13 +140,13 @@ fn cli_flagstat_text(st : FlagstatResult) -> String {
   sb.write_string(
     st.mapped.to_string() +
     " + 0 mapped (" +
-    cli_pct(st.mapped, total) +
+    cli_flagstat_pct(st.mapped, total) +
     " : N/A)\n",
   )
   sb.write_string(
     st.primary_mapped.to_string() +
     " + 0 primary mapped (" +
-    cli_pct(st.primary_mapped, total) +
+    cli_flagstat_pct(st.primary_mapped, total) +
     " : N/A)\n",
   )
   sb.write_string(st.paired.to_string() + " + 0 paired in sequencing\n")
@@ -137,7 +155,7 @@ fn cli_flagstat_text(st : FlagstatResult) -> String {
   sb.write_string(
     st.properly_paired.to_string() +
     " + 0 properly paired (" +
-    cli_pct(st.properly_paired, st.paired) +
+    cli_flagstat_pct(st.properly_paired, st.paired) +
     " : N/A)\n",
   )
   sb.write_string(
@@ -146,7 +164,7 @@ fn cli_flagstat_text(st : FlagstatResult) -> String {
   sb.write_string(
     st.singletons.to_string() +
     " + 0 singletons (" +
-    cli_pct(st.singletons, st.paired) +
+    cli_flagstat_pct(st.singletons, st.paired) +
     " : N/A)\n",
   )
   sb.write_string(
@@ -802,31 +820,66 @@ pub fn bcftools_run(
     let s = vcf_stats(vcf)
     let samples = cli_vcf_samples(vcf).length()
     let indels = s.insertions + s.deletions
-    // vcf_stats.snps counts only biallelic SNPs; bcftools also counts
-    // multiallelic SNP sites (every ALT a single-base substitution).
+    // vcf_stats counts only biallelic SNPs/types; bcftools reports the full SN
+    // set, so compute the remaining counters (and multiallelic SNPs) here.
     let mut snps = s.snps
+    let mut no_alts = 0
+    let mut others = 0
+    let mut multi_sites = 0
+    let mut multi_snp_sites = 0
     for rec in vcf.records {
-      if rec.alt.length() > 1 && rec.ref_seq.length() == 1 {
-        let mut all_single = true
-        for i = 0; i < rec.alt.length(); i = i + 1 {
-          let a = rec.alt[i]
-          if a.length() != 1 || a == "." {
-            all_single = false
-          }
+      let n_alt = rec.alt.length()
+      let ref_only = n_alt == 0 ||
+        (n_alt == 1 && (rec.alt[0] == "." || rec.alt[0] == rec.ref_seq))
+      if ref_only {
+        no_alts = no_alts + 1
+      }
+      let mut all_single = n_alt > 0
+      for i = 0; i < n_alt; i = i + 1 {
+        let a = rec.alt[i]
+        if a.length() != 1 || a == "." || a == rec.ref_seq {
+          all_single = false
         }
-        if all_single {
+      }
+      let is_snp_like = rec.ref_seq.length() == 1 && all_single
+      let is_mnp_like = !is_snp_like &&
+        rec.ref_seq.length() > 1 &&
+        n_alt > 0 &&
+        rec.alt[0].length() == rec.ref_seq.length() &&
+        rec.alt[0] != rec.ref_seq
+      if n_alt > 1 {
+        multi_sites = multi_sites + 1
+        if is_snp_like {
+          multi_snp_sites = multi_snp_sites + 1
           snps = snps + 1
         }
       }
+      if !ref_only &&
+        !is_snp_like &&
+        !is_mnp_like &&
+        !rec.is_insertion() &&
+        !rec.is_deletion() {
+        others = others + 1
+      }
     }
     let sb = StringBuilder()
+    sb.write_string("SN\t0\tnumber of samples:\t" + samples.to_string() + "\n")
     sb.write_string(
       "SN\t0\tnumber of records:\t" + s.total_records.to_string() + "\n",
     )
+    sb.write_string("SN\t0\tnumber of no-ALTs:\t" + no_alts.to_string() + "\n")
     sb.write_string("SN\t0\tnumber of SNPs:\t" + snps.to_string() + "\n")
-    sb.write_string("SN\t0\tnumber of indels:\t" + indels.to_string() + "\n")
     sb.write_string("SN\t0\tnumber of MNPs:\t" + s.mnps.to_string() + "\n")
-    sb.write_string("SN\t0\tnumber of samples:\t" + samples.to_string() + "\n")
+    sb.write_string("SN\t0\tnumber of indels:\t" + indels.to_string() + "\n")
+    sb.write_string("SN\t0\tnumber of others:\t" + others.to_string() + "\n")
+    sb.write_string(
+      "SN\t0\tnumber of multiallelic sites:\t" + multi_sites.to_string() + "\n",
+    )
+    sb.write_string(
+      "SN\t0\tnumber of multiallelic SNP sites:\t" +
+      multi_snp_sites.to_string() +
+      "\n",
+    )
     sb.write_string(
       "SN\t0\tnumber of PASS:\t" + s.pass_records.to_string() + "\n",
     )
