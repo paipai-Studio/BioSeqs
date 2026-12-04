@@ -1177,7 +1177,7 @@ fn cram_series_external(
 /// arrays, zero-bit-length HUFFMAN constants and BETA bit-packed values; the
 /// full huffman prefix decoder and rANS blocks land with the columnar
 /// decoder).
-fn cram_decode_int_encoding(
+pub fn cram_decode_int_encoding(
   codec : Int32,
   params : String,
   key : String,
@@ -1203,6 +1203,9 @@ fn cram_decode_int_encoding(
     if p2 != params.length() {
       raise CramError("trailing huffman parameters")
     }
+    if lengths.length() != symbols.length() {
+      raise CramError("huffman symbol/length count mismatch")
+    }
     if lengths.length() == 1 && lengths[0] == 0 {
       let mut i = 0
       while i < count {
@@ -1211,9 +1214,72 @@ fn cram_decode_int_encoding(
       }
       out
     } else {
-      raise CramError(
-        "huffman decoding with non-zero bit lengths is not supported yet",
-      )
+      // Canonical Huffman: sort by (bit-length, symbol), assign increasing
+      // codewords (shifting left when the length grows) and decode bit by
+      // bit against the codeword table.
+      let order_idx : Array[Int32] = []
+      for i = 0; i < symbols.length(); i = i + 1 {
+        order_idx.push(i)
+      }
+      let mut a = 1
+      while a < order_idx.length() {
+        let key = order_idx[a]
+        let mut b = a - 1
+        while b >= 0 &&
+              (
+                lengths[order_idx[b]] > lengths[key] ||
+                (
+                  lengths[order_idx[b]] == lengths[key] &&
+                  symbols[order_idx[b]] > symbols[key]
+                )
+              ) {
+          order_idx[b + 1] = order_idx[b]
+          b = b - 1
+        }
+        order_idx[b + 1] = key
+        a = a + 1
+      }
+      let hsym : Array[Int32] = []
+      let hlen : Array[Int32] = []
+      let hcode : Array[Int32] = []
+      let mut code = 0
+      let mut prev_len = 0
+      let mut k = 0
+      while k < order_idx.length() {
+        let idx = order_idx[k]
+        if k > 0 {
+          code = (code + 1) << (lengths[idx] - prev_len)
+        }
+        hsym.push(symbols[idx])
+        hlen.push(lengths[idx])
+        hcode.push(code)
+        prev_len = lengths[idx]
+        k = k + 1
+      }
+      let br = CramBitReader::{ data: core, bit_pos: 0, }
+      let mut i = 0
+      while i < count {
+        let mut cur = 0
+        let mut ln = 0
+        let mut hit = -1
+        while hit < 0 {
+          cur = (cur << 1) | cram_bit_read(br, 1)
+          ln = ln + 1
+          if ln > prev_len {
+            raise CramError("huffman codeword not found in bitstream")
+          }
+          let mut k = 0
+          while k < hlen.length() {
+            if hlen[k] == ln && hcode[k] == cur {
+              hit = hsym[k]
+            }
+            k = k + 1
+          }
+        }
+        out.push(hit)
+        i = i + 1
+      }
+      out
     }
   } else if codec == 6 {
     let (offset, p1) = cram_expect_itf8(params, 0)
@@ -1284,26 +1350,20 @@ fn cram_split_encoding(
 /// size, an RLE+ITF8 frequency table, 4 little-endian interleaved states and
 /// the reverse-order data bytes. Order-1 streams and rANS4x16 are not
 /// supported yet.
-pub fn cram_rans_decode(payload : String) -> String raise CramError {
-  if payload.length() < 10 {
-    raise CramError("truncated rANS block")
-  }
-  let order = payload.unsafe_get(0).to_int() & 0xFF
-  if order != 0 {
-    raise CramError("rANS order \{order} is not supported yet")
-  }
-  let out_len = cram_read_u32_le(payload, 5)
-  if out_len < 0 {
-    raise CramError("rANS data size too large")
-  }
-  // Order-0 frequency table. Repeat-until semantics: the first byte is the
-  // first symbol (even 0), each symbol is followed by its ITF8 frequency and
-  // consecutive symbols trigger a run-length counter.
-  let mut p : Int32 = 9
+
+///|
+/// Read one Order-0 frequency table (RLE symbols with ITF8 frequencies)
+/// starting at `pos`. Returns (frequencies, cumulative frequencies, position
+/// after the terminating nul byte).
+fn cram_rans_freqs0(
+  payload : String,
+  pos : Int32,
+) -> (Array[Int32], Array[Int32], Int32) raise CramError {
   let freqs : Array[Int32] = []
   for i = 0; i < 256; i = i + 1 {
     freqs.push(0)
   }
+  let mut p = pos
   let mut s = payload.unsafe_get(p).to_int() & 0xFF
   p = p + 1
   let mut last = s
@@ -1346,7 +1406,79 @@ pub fn cram_rans_decode(payload : String) -> String raise CramError {
   for i = 0; i < 256; i = i + 1 {
     cums[i + 1] = cums[i] + freqs[i]
   }
+  (freqs, cums, p)
+}
+
+///|
+/// rANS 4x8 (CRAM 3.0) entropy decoder supporting Order-0 and Order-1. The
+/// payload is the block data laid out as order byte, uint32 compressed size,
+/// uint32 data size, the frequency table(s), 4 little-endian interleaved
+/// states and the reverse-order data bytes. rANS4x16 is not supported yet.
+pub fn cram_rans_decode(payload : String) -> String raise CramError {
+  if payload.length() < 10 {
+    raise CramError("truncated rANS block")
+  }
+  let order = payload.unsafe_get(0).to_int() & 0xFF
+  if order != 0 && order != 1 {
+    raise CramError("rANS order \{order} is not supported yet")
+  }
+  let out_len = cram_read_u32_le(payload, 5)
+  if out_len < 0 {
+    raise CramError("rANS data size too large")
+  }
   let mask12 : Int64 = (0xFFF).to_int64()
+  let min_state : Int64 = (0x800000).to_int64()
+  // Outer context list: each entry names a context byte whose Order-0 table
+  // follows. Context 0 is always first; the list ends at a nul byte.
+  let tables_f : Array[Array[Int32]] = []
+  let tables_c : Array[Array[Int32]] = []
+  let ctx_map : Array[Int32] = []
+  for i = 0; i < 256; i = i + 1 {
+    ctx_map.push(-1)
+  }
+  let mut p : Int32 = 9
+  if order == 0 {
+    // Order-0: a single frequency table, no outer context list.
+    let (f0, c0, p2) = cram_rans_freqs0(payload, 9)
+    tables_f.push(f0)
+    tables_c.push(c0)
+    p = p2
+  } else {
+    let mut sym = payload.unsafe_get(p).to_int() & 0xFF
+    p = p + 1
+    let mut last = sym
+    let mut rle = 0
+    let mut freq_guard = 0
+    while true {
+      ctx_map[sym] = tables_f.length()
+      let (f0, c0, p2) = cram_rans_freqs0(payload, p)
+      tables_f.push(f0)
+      tables_c.push(c0)
+      p = p2
+      if rle > 0 {
+        rle = rle - 1
+        sym = sym + 1
+      } else {
+        sym = payload.unsafe_get(p).to_int() & 0xFF
+        p = p + 1
+        if sym == last + 1 {
+          if p >= payload.length() {
+            raise CramError("truncated rANS frequency table RLE")
+          }
+          rle = payload.unsafe_get(p).to_int() & 0xFF
+          p = p + 1
+        }
+      }
+      last = sym
+      if sym == 0 {
+        break
+      }
+      freq_guard = freq_guard + 1
+      if freq_guard > 512 {
+        raise CramError("rANS frequency table too long")
+      }
+    }
+  }
   if p + 16 > payload.length() {
     raise CramError("truncated rANS states")
   }
@@ -1358,35 +1490,106 @@ pub fn cram_rans_decode(payload : String) -> String raise CramError {
   let blob = payload[p:].to_owned()
   let blen = blob.length()
   let mut bpos = 0
-  let sb = StringBuilder()
-  let mut i = 0
-  while i < out_len {
-    let j = i % 4
-    let f = (states[j] & mask12).to_int()
-    let mut sym = 0
-    while f >= cums[sym + 1] {
-      sym = sym + 1
-    }
-    sb.write_char(sym.to_uint16().unsafe_to_char())
-    states[j] = freqs[sym].to_int64() * (states[j] >> 12) +
-      (states[j] & mask12) -
-      cums[sym].to_int64()
-    while states[j] < (0x800000).to_int64() {
-      if bpos >= blen {
-        raise CramError("rANS blob exhausted")
+  let out : Array[Int32] = []
+  for i = 0; i < out_len; i = i + 1 {
+    out.push(0)
+  }
+  if order == 0 {
+    let mut i = 0
+    while i < out_len {
+      let j = i % 4
+      let f = (states[j] & mask12).to_int()
+      let mut s = 0
+      while f >= tables_c[0][s + 1] {
+        s = s + 1
       }
-      states[j] = (states[j] << 8) +
-        (blob.unsafe_get(bpos).to_int() & 0xFF).to_int64()
-      bpos = bpos + 1
+      out[i] = s
+      states[j] = tables_f[0][s].to_int64() * (states[j] >> 12) +
+        (states[j] & mask12) -
+        tables_c[0][s].to_int64()
+      while states[j] < min_state {
+        if bpos >= blen {
+          raise CramError("rANS blob exhausted")
+        }
+        states[j] = (states[j] << 8) +
+          (blob.unsafe_get(bpos).to_int() & 0xFF).to_int64()
+        bpos = bpos + 1
+      }
+      i = i + 1
     }
-    i = i + 1
+  } else {
+    // Order-1: four independent fragments, each decoded with the previous
+    // output byte as the context; the tail uses state 3 exclusively.
+    let seg = out_len / 4
+    let last_sym : Array[Int32] = []
+    for j = 0; j < 4; j = j + 1 {
+      last_sym.push(0)
+    }
+    let mut i = 0
+    while i < seg {
+      let mut j = 0
+      while j < 4 {
+        let t = ctx_map[last_sym[j]]
+        if t < 0 {
+          raise CramError(
+            "rANS order-1 context \{last_sym[j]} missing from frequency table",
+          )
+        }
+        let f = (states[j] & mask12).to_int()
+        let mut s = 0
+        while f >= tables_c[t][s + 1] {
+          s = s + 1
+        }
+        out[i + j * seg] = s
+        states[j] = tables_f[t][s].to_int64() * (states[j] >> 12) +
+          (states[j] & mask12) -
+          tables_c[t][s].to_int64()
+        while states[j] < min_state {
+          if bpos >= blen {
+            raise CramError("rANS blob exhausted")
+          }
+          states[j] = (states[j] << 8) +
+            (blob.unsafe_get(bpos).to_int() & 0xFF).to_int64()
+          bpos = bpos + 1
+        }
+        last_sym[j] = s
+        j = j + 1
+      }
+      i = i + 1
+    }
+    while out.length() < out_len {
+      let f = (states[3] & mask12).to_int()
+      let t = ctx_map[last_sym[3]]
+      if t < 0 {
+        raise CramError(
+          "rANS order-1 context \{last_sym[3]} missing from frequency table",
+        )
+      }
+      let mut s = 0
+      while f >= tables_c[t][s + 1] {
+        s = s + 1
+      }
+      out.push(s)
+      states[3] = tables_f[t][s].to_int64() * (states[3] >> 12) +
+        (states[3] & mask12) -
+        tables_c[t][s].to_int64()
+      while states[3] < min_state {
+        if bpos >= blen {
+          raise CramError("rANS blob exhausted")
+        }
+        states[3] = (states[3] << 8) +
+          (blob.unsafe_get(bpos).to_int() & 0xFF).to_int64()
+        bpos = bpos + 1
+      }
+      last_sym[3] = s
+    }
+  }
+  let sb = StringBuilder()
+  for i = 0; i < out.length(); i = i + 1 {
+    sb.write_char(out[i].to_uint16().unsafe_to_char())
   }
   sb.to_string()
 }
-
-///|
-/// Decode `count` values of a byte data series. Only BYTE_ARRAY_STOP (used by
-/// samtools for the RN read-name series) is implemented here.
 
 ///|
 /// Decode `count` values of a byte data series: BYTE_ARRAY_STOP (used by
@@ -1489,4 +1692,158 @@ pub fn cram_decode_byte_series(
   } else {
     raise CramError("unsupported byte codec \{enc.codec} for series \{key}")
   }
+}
+
+///|
+fn cram_series_lookup(
+  comp : CramV3CompressionHeader,
+  key : String,
+) -> CramV3Encoding? {
+  let mut found : CramV3Encoding? = None
+  for (k, e) in comp.data_series {
+    if k == key {
+      found = Some(e)
+    }
+  }
+  found
+}
+
+///|
+/// Decode an integer data series, falling back to a constant default when the
+/// series is absent from the encoding map.
+fn cram_decode_series_default(
+  comp : CramV3CompressionHeader,
+  key : String,
+  count : Int32,
+  core : String,
+  external : Array[(Int32, String)],
+  default_value : Int32,
+) -> Array[Int32] raise CramError {
+  match cram_series_lookup(comp, key) {
+    Some(e) =>
+      cram_decode_int_encoding(e.codec, e.params, key, count, core, external)
+    None => {
+      let z : Array[Int32] = []
+      let mut i = 0
+      while i < count {
+        z.push(default_value)
+        i = i + 1
+      }
+      z
+    }
+  }
+}
+
+///|
+/// One decoded CRAM alignment record. Core fields only: SEQ/QUAL feature
+/// recovery (the BA/QS/BS/FP interplay with the reference) is not implemented
+/// yet.
+pub struct CramV3Record {
+  name : String
+  flag : Int32
+  pos : Int32
+  len : Int32
+  mapq : Int32
+  ri : Int32
+}
+
+///|
+/// Walk every data container of a CRAM payload and assemble alignment
+/// records from the decoded data series (BF/CF/RL/AP/RG/RI/MQ and RN where
+/// present). AP deltas accumulate against the slice alignment-start when the
+/// preservation map sets the AP flag; series missing from the encoding map
+/// fall back to their defaults.
+pub fn parse_cram_v3_records(
+  data : String,
+) -> Array[CramV3Record] raise CramError {
+  let containers = parse_cram_v3_containers(data)
+  let records : Array[CramV3Record] = []
+  for c in containers {
+    if c.num_records == 0 {
+      continue
+    }
+    let mut chb : CramBlockInfo? = None
+    for b in c.blocks {
+      if b.content_type == 1 {
+        chb = Some(b)
+      }
+    }
+    let ch_block = match chb {
+      Some(b) => b
+      None =>
+        raise CramError("data container without a compression header block")
+    }
+    let ch = parse_cram_v3_compression_header(
+      cram_block_payload(data, ch_block),
+    )
+    // Per-slice decode: landmark i covers the slice header block plus the
+    // data blocks until the next landmark (or the end of the container).
+    let blocks_end = c.blocks_offset + c.length
+    let mut li = 0
+    while li < c.landmarks.length() {
+      let lm_start = c.blocks_offset + c.landmarks[li]
+      let lm_end = if li + 1 < c.landmarks.length() {
+        c.blocks_offset + c.landmarks[li + 1]
+      } else {
+        blocks_end
+      }
+      let mut sh : CramBlockInfo? = None
+      let mut core = ""
+      let ext : Array[(Int32, String)] = []
+      for b in c.blocks {
+        if b.block_offset >= lm_start && b.block_offset < lm_end {
+          if b.content_type == 2 {
+            sh = Some(b)
+          } else if b.content_type == 5 {
+            core = cram_block_payload(data, b)
+          } else if b.content_type == 4 {
+            ext.push((b.content_id, cram_block_payload(data, b)))
+          }
+        }
+      }
+      let sh_block = match sh {
+        Some(b) => b
+        None =>
+          raise CramError("landmark \{li} does not match a slice header block")
+      }
+      let slice = parse_cram_v3_slice_header(cram_block_payload(data, sh_block))
+      let count = slice.num_records
+      let flags = cram_decode_series_default(ch, "BF", count, core, ext, 0)
+      let lens = cram_decode_series_default(ch, "RL", count, core, ext, 0)
+      let mapqs = cram_decode_series_default(ch, "MQ", count, core, ext, 0)
+      let ris = cram_decode_series_default(ch, "RI", count, core, ext, 0)
+      let aps = cram_decode_series_default(ch, "AP", count, core, ext, 0)
+      let names : Array[String] = match cram_series_lookup(ch, "RN") {
+        Some(_) => cram_decode_byte_series(ch, "RN", count, core, ext)
+        None => {
+          let z : Array[String] = []
+          let mut i = 0
+          while i < count {
+            z.push("")
+            i = i + 1
+          }
+          z
+        }
+      }
+      let mut acc = slice.alignment_start
+      let mut i = 0
+      while i < count {
+        let pos = if ch.ap_delta { acc + aps[i] } else { aps[i] }
+        if ch.ap_delta {
+          acc = pos
+        }
+        records.push(CramV3Record::{
+          name: names[i],
+          flag: flags[i],
+          pos,
+          len: lens[i],
+          mapq: mapqs[i],
+          ri: ris[i],
+        })
+        i = i + 1
+      }
+      li = li + 1
+    }
+  }
+  records
 }
