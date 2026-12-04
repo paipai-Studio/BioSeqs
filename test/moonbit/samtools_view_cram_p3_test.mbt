@@ -1064,3 +1064,156 @@ test "3c-2d: samtools consensus majority parity" {
   }
   assert_eq(out, ">chr1\nACGTTACGTA\n")
 }
+
+///|
+test "3c-2e: B base feature with interleaved QS qualities" {
+  // Synthetic container: 5 reads of 10bp, each with two features — one 'B'
+  // base feature at read position 1 and one 'X' substitution at position 4.
+  // QS stream = 5 feature quality bytes first, then 5x10 main qualities
+  // (spec DecodeMappedRead order). BB is BYTE_ARRAY_LEN with per-record
+  // elements; FC is BYTE_ARRAY_STOP; BS is EXTERNAL (code 0 -> row A 'C').
+  let reference = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+  let ch_payload = cram_test_bytes([
+    0x12, 0x04, 0x52, 0x4E, 0x01, 0x41, 0x50, 0x01, 0x54, 0x44, 0x01, 0x00, 0x53,
+    0x4D, 0x1B, 0x87, 0x4B, 0x93, 0x1B, 0x52, 0x0C, 0x46, 0x4E, 0x01, 0x01, 0x1A,
+    0x46, 0x50, 0x01, 0x01, 0x1C, 0x46, 0x43, 0x05, 0x02, 0x00, 0x0B, 0x42, 0x53,
+    0x01, 0x01, 0x1F, 0x42, 0x42, 0x04, 0x06, 0x01, 0x01, 0x2A, 0x01, 0x01, 0x25,
+    0x51, 0x53, 0x01, 0x01, 0x0C, 0x41, 0x50, 0x01, 0x01, 0x11, 0x42, 0x46, 0x03,
+    0x04, 0x01, 0x00, 0x01, 0x00, 0x43, 0x46, 0x03, 0x04, 0x01, 0x03, 0x01, 0x00,
+    0x52, 0x4C, 0x03, 0x04, 0x01, 0x0A, 0x01, 0x00, 0x4D, 0x51, 0x03, 0x04, 0x01,
+    0x3C, 0x01, 0x00, 0x52, 0x49, 0x03, 0x04, 0x01, 0x00, 0x01, 0x00, 0x01, 0x00,
+  ])
+  let blocks = StringBuilder()
+  let b1 = cram_test_block(
+    blocks,
+    0,
+    1,
+    0,
+    ch_payload.length(),
+    ch_payload.length(),
+    ch_payload,
+  )
+  let sh_sb = StringBuilder()
+  cram_test_u8(sh_sb, 0)
+  cram_test_itf8(sh_sb, 1)
+  cram_test_itf8(sh_sb, 14)
+  cram_test_itf8(sh_sb, 5)
+  cram_test_u8(sh_sb, 0)
+  cram_test_itf8(sh_sb, 8)
+  cram_test_itf8(sh_sb, 26)
+  cram_test_itf8(sh_sb, 28)
+  cram_test_itf8(sh_sb, 11)
+  cram_test_itf8(sh_sb, 31)
+  cram_test_itf8(sh_sb, 42)
+  cram_test_itf8(sh_sb, 37)
+  cram_test_itf8(sh_sb, 12)
+  cram_test_itf8(sh_sb, 17)
+  cram_test_itf8(sh_sb, -1)
+  for i = 0; i < 16; i = i + 1 {
+    cram_test_u8(sh_sb, 0)
+  }
+  let sh_payload = sh_sb.to_string()
+  let b2 = cram_test_block(
+    blocks,
+    0,
+    2,
+    0,
+    sh_payload.length(),
+    sh_payload.length(),
+    sh_payload,
+  )
+  let fn_payload = cram_test_bytes([0x02, 0x02, 0x02, 0x02, 0x02])
+  let b3 = cram_test_block(blocks, 0, 4, 26, fn_payload.length(), 5, fn_payload)
+  let fp_payload = cram_test_bytes([
+    0x01, 0x03, 0x01, 0x03, 0x01, 0x03, 0x01, 0x03, 0x01, 0x03,
+  ])
+  let b4 = cram_test_block(
+    blocks,
+    0,
+    4,
+    28,
+    fp_payload.length(),
+    10,
+    fp_payload,
+  )
+  let fc_payload = cram_test_bytes([
+    0x42, 0x58, 0x42, 0x58, 0x42, 0x58, 0x42, 0x58, 0x42, 0x58, 0x00,
+  ])
+  let b5 = cram_test_block(
+    blocks,
+    0,
+    4,
+    11,
+    fc_payload.length(),
+    10,
+    fc_payload,
+  )
+  let bs_payload = cram_test_bytes([0x00, 0x00, 0x00, 0x00, 0x00])
+  let b6 = cram_test_block(blocks, 0, 4, 31, bs_payload.length(), 5, bs_payload)
+  let bb_len = cram_test_bytes([0x01, 0x01, 0x01, 0x01, 0x01])
+  let bb_val = cram_test_bytes([0x47, 0x47, 0x47, 0x47, 0x47])
+  let b7 = cram_test_block(blocks, 0, 4, 42, bb_len.length(), 5, bb_len)
+  let b8 = cram_test_block(blocks, 0, 4, 37, bb_val.length(), 5, bb_val)
+  let qs_payload = cram_test_bytes([
+    49, 50, 51, 52, 53, 65, 65, 65, 65, 65, 66, 66, 66, 66, 66, 67, 67, 67, 67, 67,
+    68, 68, 68, 68, 68, 69, 69, 69, 69, 69, 70, 70, 70, 70, 70, 71, 71, 71, 71, 71,
+    72, 72, 72, 72, 72, 73, 73, 73, 73, 73, 74, 74, 74, 74, 74,
+  ])
+  let b9 = cram_test_block(
+    blocks,
+    0,
+    4,
+    12,
+    qs_payload.length(),
+    55,
+    qs_payload,
+  )
+  let ap_payload = cram_test_bytes([0x00, 0x00, 0x00, 0x00, 0x00])
+  let b10 = cram_test_block(
+    blocks,
+    0,
+    4,
+    17,
+    ap_payload.length(),
+    5,
+    ap_payload,
+  )
+  let sb = StringBuilder()
+  sb.write_string("CRAM")
+  cram_test_u8(sb, 3)
+  cram_test_u8(sb, 0)
+  for _ in 0..<20 {
+    cram_test_u8(sb, 0)
+  }
+  cram_test_u32(sb, b1 + b2 + b3 + b4 + b5 + b6 + b7 + b8 + b9 + b10)
+  cram_test_itf8(sb, 0)
+  cram_test_itf8(sb, 1)
+  cram_test_itf8(sb, 14)
+  cram_test_itf8(sb, 5)
+  cram_test_u8(sb, 0)
+  cram_test_itf8(sb, 55)
+  cram_test_itf8(sb, 10)
+  cram_test_itf8(sb, 1)
+  cram_test_itf8(sb, b1)
+  cram_test_u32(sb, 0)
+  sb.write_string(blocks.to_string())
+  let recs = @src.parse_cram_v3_records(sb.to_string(), reference) catch {
+    @src.CramError(msg) => {
+      println("RECORDS_ERR=" + msg)
+      let z : Array[@src.CramV3Record] = []
+      z
+    }
+  }
+  assert_eq(recs.length(), 5)
+  assert_eq(recs[0].pos, 1)
+  assert_eq(recs[4].pos, 1)
+  // B base feature: explicit base 'G' (0x47) at read position 1.
+  assert_eq(recs[0].seq.unsafe_get(0).to_int() & 0xFF, 71)
+  // X substitution: ref 'A' bs 0 -> 'C' (row A "CGTN") at read position 4.
+  assert_eq(recs[0].seq.unsafe_get(3).to_int() & 0xFF, 67)
+  // B feature quality (49) overrides the main quality at that position.
+  assert_eq(recs[0].qual.unsafe_get(0).to_int() & 0xFF, 82)
+  // Main quality for read 0 starts after all 5 feature quality bytes (65+33).
+  assert_eq(recs[0].qual.unsafe_get(1).to_int() & 0xFF, 98)
+  assert_eq(recs[4].qual.unsafe_get(9).to_int() & 0xFF, 107)
+}

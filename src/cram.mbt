@@ -1876,7 +1876,14 @@ pub fn parse_cram_v3_records(
       }
       let fpv = cram_decode_series_default(ch, "FP", nf, core, ext, 0)
       let fcl = match cram_series_lookup(ch, "FC") {
-        Some(_) => cram_decode_byte_series(ch, "FC", nf, core, ext)[0]
+        Some(e) =>
+          if e.codec == 5 {
+            // BYTE_ARRAY_STOP: a single concatenated element.
+            cram_decode_byte_series(ch, "FC", 1, core, ext)[0]
+          } else {
+            // HUFFMAN constants expand to one code per feature.
+            cram_decode_byte_series(ch, "FC", nf, core, ext)[0]
+          }
         None => ""
       }
       let bsl = match cram_series_lookup(ch, "BS") {
@@ -1891,6 +1898,12 @@ pub fn parse_cram_v3_records(
       // collect AP positions. The substitution matrix rows are matched
       // against samtools 1.21 output (row bytes: A->CGTN, C->GTAN, G->CATN,
       // T->GCAN, N->ACGT).
+      let bbl = match cram_series_lookup(ch, "BB") {
+        Some(_) => cram_decode_byte_series(ch, "BB", count, core, ext)
+        None => []
+      }
+      let b_marks : Array[(Int32, Int32, Int32)] = []
+      let mut qpos = 0
       let seqs : Array[String] = []
       let pos_arr : Array[Int32] = []
       let mut fppos = 0
@@ -1911,6 +1924,7 @@ pub fn parse_cram_v3_records(
           seqb.push(reference.unsafe_get(pos - 1 + j).to_int() & 0xFF)
           j = j + 1
         }
+        let mut bcur = 0
         let mut fp = 0
         let mut f = 0
         while f < fnv[r] {
@@ -1933,6 +1947,15 @@ pub fn parse_cram_v3_records(
               _ => "ACGT"
             }
             seqb[ip] = row[bs].to_int() & 0xFF
+          } else if code == 0x42 {
+            // B base feature: explicit read base with its own quality byte.
+            // The QS stream stores feature qualities first and the main
+            // per-record qualities after them (spec DecodeMappedRead order).
+            let base_byte = bbl[r].unsafe_get(bcur).to_int() & 0xFF
+            bcur = bcur + 1
+            seqb[ip] = base_byte
+            b_marks.push((r, ip, qsl[qpos].to_int() & 0xFF))
+            qpos = qpos + 1
           } else {
             raise CramError("read feature code \{code} is not supported yet")
           }
@@ -1947,10 +1970,9 @@ pub fn parse_cram_v3_records(
         seqs.push(sq.to_string())
         r = r + 1
       }
-      // Second pass: QUAL = the QS stream cut per read length. 'B' base
-      // feature qualities are not supported, so the whole stream holds the
-      // main per-record qualities here.
-      let mut qoff = 0
+      // Main per-record qualities live after all feature qualities in the QS
+      // stream (spec DecodeMappedRead order).
+      let mut qoff = qpos
       let mut r = 0
       while r < count {
         let rl = lens[r]
@@ -1958,9 +1980,15 @@ pub fn parse_cram_v3_records(
           let zb = StringBuilder()
           let mut k = 0
           while k < rl {
-            zb.write_char(
-              (((qsl[qoff + k].to_int() & 0xFF) + 33) & 0xFFFF).unsafe_to_char(),
-            )
+            let mut qc = ((qsl[qoff + k].to_int() & 0xFF) + 33) & 0xFFFF
+            let mut m2 = 0
+            while m2 < b_marks.length() {
+              if b_marks[m2].0 == r && b_marks[m2].1 == k {
+                qc = ((b_marks[m2].2 & 0xFF) + 33) & 0xFFFF
+              }
+              m2 = m2 + 1
+            }
+            zb.write_char(qc.unsafe_to_char())
             k = k + 1
           }
           zb.to_string()
