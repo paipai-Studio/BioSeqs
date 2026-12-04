@@ -170,3 +170,35 @@ test "cram record flag helpers" {
   assert_false(rec.is_unmapped())
   assert_false(rec.is_reverse())
 }
+
+///|
+test "itf8 negative values round trip" {
+  let buf : Array[Int32] = []
+  @src.itf8_encode(-1, buf)
+  assert_eq(buf.length(), 5)
+  assert_eq(buf[0], 0xFF)
+  assert_eq(buf[1], 0xFF)
+  assert_eq(buf[2], 0xFF)
+  assert_eq(buf[3], 0xFF)
+  assert_eq(buf[4], 0x0F)
+  let sb = StringBuilder()
+  for b in buf {
+    sb.write_char(b.to_uint16().unsafe_to_char())
+  }
+  let (v, p) = @src.itf8_decode(sb.to_string(), 0)
+  assert_eq(v, -1)
+  assert_eq(p, 5)
+  // -2 = 0xFFFFFFFE -> 5-byte FF FF FF FF 0E
+  let buf2 : Array[Int32] = []
+  @src.itf8_encode(-2, buf2)
+  assert_eq(buf2.length(), 5)
+  assert_eq(buf2[0], 0xFF)
+  assert_eq(buf2[4], 0x0E)
+  let sb2 = StringBuilder()
+  for b in buf2 {
+    sb2.write_char(b.to_uint16().unsafe_to_char())
+  }
+  let (v2, p2) = @src.itf8_decode(sb2.to_string(), 0)
+  assert_eq(v2, -2)
+  assert_eq(p2, 5)
+}

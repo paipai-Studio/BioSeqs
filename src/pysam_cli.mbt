@@ -363,11 +363,16 @@ pub fn samtools_run(
     }
     // samtools merge performs a k-way coordinate merge; records from all inputs
     // are returned in coordinate order (unlike `samtools cat`, plain concat).
+    // Header/reference consistency is validated like the real samtools.
     let bams : Array[BamFile] = Array(capacity=payloads.length())
     for p in payloads {
       bams.push(cli_bam(p))
     }
-    return bam_to_sam_text(bam_merge_sorted(bams))
+    return bam_to_sam_text(
+      bam_merge_sorted_safe(bams) catch {
+        BamError(msg) => raise PysamCliError(msg)
+      },
+    )
   }
   if cmd == "cat" {
     let payloads = match inputs {

@@ -20,27 +20,29 @@
 /// - `1110xxxx xxxxxxxx xxxxxxxx xxxxxxxx` → 4 bytes
 /// - `11110xxx xxxxxxxx xxxxxxxx xxxxxxxx xxxxxxxx` → 5 bytes
 pub fn itf8_encode(value : Int32, buf : Array[Int32]) -> Unit {
-  let v = value & 0xFFFFFFFF
-  if v <= 0x7F {
-    buf.push(v)
-  } else if v <= 0x3FFF {
-    buf.push(0x80 | ((v >> 8) & 0x3F))
-    buf.push(v & 0xFF)
-  } else if v <= 0x1FFFFF {
-    buf.push(0xC0 | ((v >> 16) & 0x1F))
-    buf.push((v >> 8) & 0xFF)
-    buf.push(v & 0xFF)
-  } else if v <= 0xFFFFFFF {
-    buf.push(0xE0 | ((v >> 24) & 0x0F))
-    buf.push((v >> 16) & 0xFF)
-    buf.push((v >> 8) & 0xFF)
-    buf.push(v & 0xFF)
+  // Int32 is signed: negative values are bit patterns with bit31 set and must
+  // take the 5-byte branch. Masking after the arithmetic shifts drops the sign
+  // fill bits, so the extracted bytes still match the unsigned bit pattern.
+  if value >= 0 && value <= 0x7F {
+    buf.push(value)
+  } else if value >= 0 && value <= 0x3FFF {
+    buf.push(0x80 | ((value >> 8) & 0x3F))
+    buf.push(value & 0xFF)
+  } else if value >= 0 && value <= 0x1FFFFF {
+    buf.push(0xC0 | ((value >> 16) & 0x1F))
+    buf.push((value >> 8) & 0xFF)
+    buf.push(value & 0xFF)
+  } else if value >= 0 && value <= 0xFFFFFFF {
+    buf.push(0xE0 | ((value >> 24) & 0x0F))
+    buf.push((value >> 16) & 0xFF)
+    buf.push((value >> 8) & 0xFF)
+    buf.push(value & 0xFF)
   } else {
-    buf.push(0xF0 | ((v >> 28) & 0x0F))
-    buf.push((v >> 20) & 0xFF)
-    buf.push((v >> 12) & 0xFF)
-    buf.push((v >> 4) & 0xFF)
-    buf.push(v & 0x0F)
+    buf.push(0xF0 | ((value >> 28) & 0x0F))
+    buf.push((value >> 20) & 0xFF)
+    buf.push((value >> 12) & 0xFF)
+    buf.push((value >> 4) & 0xFF)
+    buf.push(value & 0x0F)
   }
 }
 

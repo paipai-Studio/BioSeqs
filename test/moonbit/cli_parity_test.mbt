@@ -266,3 +266,18 @@ test "2b: samtools depth -a parity" {
   }
   assert_eq(out, sb.to_string())
 }
+
+///|
+test "2b: samtools merge header mismatch raises" {
+  let a = "@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:100\n" +
+    "ra\t0\tchr1\t10\t60\t4M\t*\t0\t0\tACGT\tIIII\n"
+  let b = "@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr2\tLN:80\n" +
+    "rb\t0\tchr2\t10\t60\t4M\t*\t0\t0\tTGCA\tIIII\n"
+  let raised = try {
+    ignore(@src.samtools_run(["merge"], a, inputs=[a, b]))
+    false
+  } catch {
+    @src.PysamCliError(_) => true
+  }
+  assert_true(raised)
+}
