@@ -216,17 +216,46 @@ pub fn sam_to_bam(sam_text : String) -> BamFile {
   let ref_lengths : Array[Int32] = Array(capacity=0)
   let header_text = StringBuilder()
   for h in sam.headers {
-    if h.header_type is SQ {
-      let name = h.tags.get("SN").unwrap_or("")
-      let ln = parse_int(h.tags.get("LN").unwrap_or("0"))
-      if name != "" {
-        ref_names.push(name)
-        ref_lengths.push(ln)
+    match h.header_type {
+      SQ => {
+        let name = h.tags.get("SN").unwrap_or("")
+        let ln = parse_int(h.tags.get("LN").unwrap_or("0"))
+        if name != "" {
+          ref_names.push(name)
+          ref_lengths.push(ln)
+        }
+        // @SQ lines are regenerated from `refs` by flags_to_sam_string.
+      }
+      HD => {
+        header_text.write_string("@HD")
+        match h.tags.get("VN") {
+          Some(v) => {
+            header_text.write_string("\tVN:")
+            header_text.write_string(v)
+          }
+          None => ()
+        }
+        match h.tags.get("SO") {
+          Some(v) => {
+            header_text.write_string("\tSO:")
+            header_text.write_string(v)
+          }
+          None => ()
+        }
+        header_text.write_char('\n')
+      }
+      _ => {
+        header_text.write_char('@')
+        header_text.write_string(bam_pp_header_type_name(h.header_type))
+        for (k, v) in h.tags {
+          header_text.write_char('\t')
+          header_text.write_string(k)
+          header_text.write_char(':')
+          header_text.write_string(v)
+        }
+        header_text.write_char('\n')
       }
     }
-    header_text.write_string("@")
-    header_text.write_string(bam_pp_header_type_name(h.header_type))
-    header_text.write_char('\n')
   }
   let refs : FixedArray[BamReference] = FixedArray::make(ref_names.length(), BamReference::{
     name: "",

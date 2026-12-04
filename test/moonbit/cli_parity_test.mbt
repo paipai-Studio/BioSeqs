@@ -108,3 +108,89 @@ test "5: bcftools view -i QUAL filter parity" {
   assert_eq(p[0], "10")
   assert_eq(p[1], "30")
 }
+
+///|
+test "3: samtools view -H header parity" {
+  let out = @src.samtools_run(["view", "-H"], y_sam) catch {
+    _ => abort("view -H")
+  }
+  // Real samtools keeps @HD fields and a single @SQ; our header now matches.
+  assert_true(out.contains("@HD\tVN:1.6\tSO:coordinate"))
+  assert_true(out.contains("@SQ\tSN:chr1\tLN:1000"))
+}
+
+///|
+test "2: samtools merge coord-sorted parity" {
+  let a = "@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:100\n" +
+    "ra\t0\tchr1\t30\t60\t4M\t*\t0\t0\tACGT\tIIII\n"
+  let b = "@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:100\n" +
+    "rb\t0\tchr1\t10\t60\t4M\t*\t0\t0\tTGCA\tIIII\n"
+  let out = @src.samtools_run(["merge"], a, inputs=[a, b]) catch {
+    _ => abort("merge")
+  }
+  // Golden from `samtools merge --no-PG -O SAM` (1.21): records are returned
+  // in coordinate order (rb@10 then ra@30), not input order.
+  let recs : Array[String] = []
+  for line in out.split("\n") {
+    let s = line.to_owned()
+    if s.length() > 0 && s.unsafe_get(0).unsafe_to_char() != '@' {
+      recs.push(s)
+    }
+  }
+  assert_eq(recs.length(), 2)
+  assert_eq(recs[0], "rb\t0\tchr1\t10\t60\t4M\t*\t0\t0\tTGCA\tIIII")
+  assert_eq(recs[1], "ra\t0\tchr1\t30\t60\t4M\t*\t0\t0\tACGT\tIIII")
+}
+
+///|
+test "2: bcftools consensus parity" {
+  let vcf = "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=20>\n" +
+    "##FORMAT=<ID=GT,Number=1,Type=String,Description=\"Genotype\">\n" +
+    "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\ts1\n" +
+    "chr1\t5\t.\tA\tG\t50\tPASS\t.\tGT\t1/1\n"
+  let fa = ">chr1\nACGTACGTACGTACGTACGT\n"
+  let out = @src.bcftools_run(["consensus"], vcf, reference=fa) catch {
+    _ => abort("consensus")
+  }
+  // Golden from `bcftools consensus -f ref.fa` (1.21): pos5 A>G (hom 1/1).
+  assert_eq(out, ">chr1\nACGTGCGTACGTACGTACGT\n")
+}
+
+///|
+test "2: bcftools stats SNP/indel/MNP parity" {
+  let vcf = "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=100>\n" +
+    "##FORMAT=<ID=GT,Number=1,Type=String,Description=\"Genotype\">\n" +
+    "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\ts1\ts2\n" +
+    "chr1\t10\t.\tA\tG\t50\tPASS\t.\tGT\t0/1\t1/1\n" +
+    "chr1\t20\t.\tAT\tA\t40\tPASS\t.\tGT\t0/1\t0/0\n" +
+    "chr1\t30\t.\tC\tT,G\t30\tPASS\t.\tGT\t1/2\t0/1\n" +
+    "chr1\t40\t.\tAC\tGT\t20\tPASS\t.\tGT\t0/1\t0/1\n"
+  let out = @src.bcftools_run(["stats"], vcf) catch { _ => abort("stats") }
+  // Golden `bcftools stats` (1.21) SN lines for this VCF: records 4, SNPs 2
+  // (pos10 A>G and multiallelic pos30 C>T,G), MNPs 1, indels 1, samples 2.
+  assert_true(out.contains("SN\t0\tnumber of records:\t4"))
+  assert_true(out.contains("SN\t0\tnumber of SNPs:\t2"))
+  assert_true(out.contains("SN\t0\tnumber of MNPs:\t1"))
+  assert_true(out.contains("SN\t0\tnumber of indels:\t1"))
+  assert_true(out.contains("SN\t0\tnumber of samples:\t2"))
+}
+
+///|
+test "2: bcftools annotate INFO parity" {
+  let target = "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=100>\n" +
+    "##INFO=<ID=ANN,Number=1,Type=String,Description=\"ann\">\n" +
+    "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n" +
+    "chr1\t15\t.\tA\tG\t50\tPASS\t.\n" +
+    "chr1\t25\t.\tC\tT\t40\tPASS\t.\n"
+  let src = "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=100>\n" +
+    "##INFO=<ID=ANN,Number=1,Type=String,Description=\"ann\">\n" +
+    "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n" +
+    "chr1\t15\t.\tA\tG\t50\tPASS\tANN=foo\n" +
+    "chr1\t25\t.\tC\tT\t40\tPASS\tANN=bar\n"
+  let out = @src.bcftools_run(["annotate"], target, second=src) catch {
+    _ => abort("annotate")
+  }
+  // Golden from `bcftools annotate -a src.vcf.gz -c INFO/ANN` (1.21).
+  assert_true(out.contains("chr1\t15\t.\tA\tG\t50\tPASS\tANN=foo"))
+  assert_true(out.contains("chr1\t25\t.\tC\tT\t40\tPASS\tANN=bar"))
+}

@@ -343,7 +343,13 @@ pub fn samtools_run(
           "merge requires multiple payloads (pass inputs=...)",
         )
     }
-    return samtools_merge_inputs(payloads)
+    // samtools merge performs a k-way coordinate merge; records from all inputs
+    // are returned in coordinate order (unlike `samtools cat`, plain concat).
+    let bams : Array[BamFile] = Array(capacity=payloads.length())
+    for p in payloads {
+      bams.push(cli_bam(p))
+    }
+    return bam_to_sam_text(bam_merge_sorted(bams))
   }
   if cmd == "cat" {
     let payloads = match inputs {
@@ -796,11 +802,28 @@ pub fn bcftools_run(
     let s = vcf_stats(vcf)
     let samples = cli_vcf_samples(vcf).length()
     let indels = s.insertions + s.deletions
+    // vcf_stats.snps counts only biallelic SNPs; bcftools also counts
+    // multiallelic SNP sites (every ALT a single-base substitution).
+    let mut snps = s.snps
+    for rec in vcf.records {
+      if rec.alt.length() > 1 && rec.ref_seq.length() == 1 {
+        let mut all_single = true
+        for i = 0; i < rec.alt.length(); i = i + 1 {
+          let a = rec.alt[i]
+          if a.length() != 1 || a == "." {
+            all_single = false
+          }
+        }
+        if all_single {
+          snps = snps + 1
+        }
+      }
+    }
     let sb = StringBuilder()
     sb.write_string(
       "SN\t0\tnumber of records:\t" + s.total_records.to_string() + "\n",
     )
-    sb.write_string("SN\t0\tnumber of SNPs:\t" + s.snps.to_string() + "\n")
+    sb.write_string("SN\t0\tnumber of SNPs:\t" + snps.to_string() + "\n")
     sb.write_string("SN\t0\tnumber of indels:\t" + indels.to_string() + "\n")
     sb.write_string("SN\t0\tnumber of MNPs:\t" + s.mnps.to_string() + "\n")
     sb.write_string("SN\t0\tnumber of samples:\t" + samples.to_string() + "\n")
