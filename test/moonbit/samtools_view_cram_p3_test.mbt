@@ -913,10 +913,18 @@ test "3c-2c: parse_cram_v3_records assembles real rANS AP positions" {
   cram_test_itf8(sb, b1)
   cram_test_u32(sb, 0)
   sb.write_string(blocks.to_string())
-  let recs = @src.parse_cram_v3_records(sb.to_string()) catch {
+  let reference = StringBuilder()
+  for i = 0; i < 2200; i = i + 1 {
+    reference.write_char('A')
+  }
+  let recs = @src.parse_cram_v3_records(sb.to_string(), reference.to_string()) catch {
     _ => abort("records")
   }
   assert_eq(recs.length(), 2000)
+  assert_eq(recs[0].seq.length(), 100)
+  assert_eq(recs[0].seq.unsafe_get(0).to_int() & 0xFF, 65)
+  assert_eq(recs[0].qual.length(), 100)
+  assert_eq(recs[0].qual.unsafe_get(0).to_int() & 0xFF, 63)
   assert_eq(recs[0].pos, 1)
   assert_eq(recs[1].pos, 2)
   assert_eq(recs[999].pos, 1000)
@@ -927,4 +935,132 @@ test "3c-2c: parse_cram_v3_records assembles real rANS AP positions" {
   assert_eq(recs[1999].mapq, 60)
   assert_eq(recs[0].ri, 0)
   assert_eq(recs[0].name, "")
+}
+
+///|
+test "3c-2d: SEQ/QUAL recovery against samtools golden" {
+  // Real blocks extracted from a samtools 1.21 CRAM (10 reads, 100M, random
+  // quality 63-72): AP (raw, 10B), FP (rANS, 136B/736), BS (rANS, 179B/736),
+  // QS (gzip, 533B/1000). FC is a zero-bit HUFFMAN constant 'X'.
+  let ap = @src.base64_decode("AAEBAQEBAQEBAQ==")
+  let fp = @src.base64_decode(
+    "AH8AAADgAgAAAYt6AgKDgIDkIQCN76Irg+8eAVsomQRFmI93mht/gP15Aq5WKr34tQfBhHXEsYqiueIlM3LMdBn7u6l6tf37Qm5kI/ZbPC682sDr/p1BGAekGd7H90CSgPH695TosGB2CQJ9l19m2Mbs8PFy967HEfo/oG58xDIylNtPVGqqcA==",
+  )
+  let bs = @src.base64_decode(
+    "AKoAAADgAgAAAIU3AQGFnIUsABLWnAU+hUoFe9tAC73LPgOjW/ZKfugorH5oKYFSNbMPgjqYljF7+1SiI0SmYmmJSn58kzPBzShL1NWBKg0XvAj1mi1SVp57tELeZ6t987rKG8WYj/RK4SHXYo0MRwdGZ8XoNfszrd8ITrA4EE7dbGv27oEsQRxWTUU4j9gpdgwZem/UzznPmZrDnIzpXjb2kHT667yX+GPsQRDQ0rNF+5I=",
+  )
+  let qs = @src.base64_decode(
+    "H4sIAAAAAAAC/wXBBwEAMAgDMAnAOOX6t7mEr09AawlxIbW7WTp79YptcOvZcvdWZuScpM/mfGp7nso0+9LGe3thurPvUT03XR61gte2PjU7sMjzln7sbgint+432bQ36UGm43vr6MbkvXjqQW5V4y0bJwk6zyzictkQUrcXZgOYN8w6VPVxP+PGtLzXoZ2DVN6nz0SpIUoEbamd4KXUiDAh3eBlD84qEplUfozxzMk3gJzGdTBVzmtREJzfHgfXSlwrWn0jXkD8XaJPlnVm3W6gS9q6mRUrgTDDwONsX7/0t+M6QWktfGrt8mRwBpyu6G2M9tpwsMzb6vIdGI+TgsOqS9O3jOsF5cEuX3FtXGs5C5EG84Z7s7mVmtQF8zI7d9sIKAErdtsa32vSVOPEk4q3bAvj0Xzji9nMKlBebSuJ9uiZkaykzBTLVMTkZNRdVqVtmQRHlI4mGVgjiGyVa5cz4ZGYPoqbrGcZEAqeW2tGCb2OAFLMzo63y0aE9DZ6ZToi6Zj0raATzqNPmZ7XZDDvRYIK+VrUKe2lSxXDGMAA5BtUbtpkw/ZGO15qXzyW5ZDr4Km1smZAT1e6r0vG8PiNvAkypMVA8pjVuwM+vslixREFk9tBpYw4zinxDMqOGOhmJQu7jcFGXsJBRNI2gZA8iF2aePZqGhaITo0ls2JPnevtogytmczXlPEBLaTXkugDAAA=",
+  )
+  let reference = "AAGCCCAATAAACCACTCTGACTGGCCGAATAGGGATATAGGCAACGACATGTGCGGCGACCCTTGCGACAGTGACGCTTTCGCCGTTGCCTAAACCTATTTGAAGGAGTCTAGCAGCCGCAGTAAGGCACAATACCTCGTCCGTGTTACCAGACCAAACAAGACGTCCTCTTCAATGTTTAAATGACCCTCTCGTCATA"
+  let ch_payload = cram_test_bytes([
+    0x12, 0x04, 0x52, 0x4E, 0x01, 0x41, 0x50, 0x01, 0x54, 0x44, 0x01, 0x00, 0x53,
+    0x4D, 0x1B, 0x87, 0x4B, 0x93, 0x1B, 0x4A, 0x0B, 0x46, 0x4E, 0x01, 0x01, 0x1A,
+    0x46, 0x50, 0x01, 0x01, 0x1C, 0x46, 0x43, 0x03, 0x04, 0x01, 0x58, 0x01, 0x00,
+    0x42, 0x53, 0x01, 0x01, 0x1F, 0x51, 0x53, 0x01, 0x01, 0x0C, 0x41, 0x50, 0x01,
+    0x01, 0x11, 0x42, 0x46, 0x03, 0x04, 0x01, 0x00, 0x01, 0x00, 0x43, 0x46, 0x03,
+    0x04, 0x01, 0x03, 0x01, 0x00, 0x52, 0x4C, 0x03, 0x04, 0x01, 0x64, 0x01, 0x00,
+    0x4D, 0x51, 0x03, 0x04, 0x01, 0x3C, 0x01, 0x00, 0x52, 0x49, 0x03, 0x04, 0x01,
+    0x00, 0x01, 0x00, 0x01, 0x00,
+  ])
+  let blocks = StringBuilder()
+  let b1 = cram_test_block(
+    blocks,
+    0,
+    1,
+    0,
+    ch_payload.length(),
+    ch_payload.length(),
+    ch_payload,
+  )
+  let sh_sb = StringBuilder()
+  cram_test_u8(sh_sb, 0)
+  cram_test_itf8(sh_sb, 1)
+  cram_test_itf8(sh_sb, 109)
+  cram_test_itf8(sh_sb, 10)
+  cram_test_u8(sh_sb, 0)
+  cram_test_itf8(sh_sb, 5)
+  cram_test_itf8(sh_sb, 26)
+  cram_test_itf8(sh_sb, 17)
+  cram_test_itf8(sh_sb, 28)
+  cram_test_itf8(sh_sb, 31)
+  cram_test_itf8(sh_sb, 12)
+  cram_test_itf8(sh_sb, -1)
+  for i = 0; i < 16; i = i + 1 {
+    cram_test_u8(sh_sb, 0)
+  }
+  let sh_payload = sh_sb.to_string()
+  let b2 = cram_test_block(
+    blocks,
+    0,
+    2,
+    0,
+    sh_payload.length(),
+    sh_payload.length(),
+    sh_payload,
+  )
+  let fn_payload = cram_test_bytes([
+    0x4B, 0x4D, 0x48, 0x46, 0x49, 0x53, 0x4A, 0x44, 0x4A, 0x46,
+  ])
+  let b3 = cram_test_block(
+    blocks,
+    0,
+    4,
+    26,
+    fn_payload.length(),
+    10,
+    fn_payload,
+  )
+  let b4 = cram_test_block(blocks, 0, 4, 0x11, ap.length(), 10, ap)
+  let b5 = cram_test_block(blocks, 4, 4, 0x1C, fp.length(), 736, fp)
+  let b6 = cram_test_block(blocks, 4, 4, 0x1F, bs.length(), 736, bs)
+  let b7 = cram_test_block(blocks, 1, 4, 0x0C, qs.length(), 1000, qs)
+  let sb = StringBuilder()
+  sb.write_string("CRAM")
+  cram_test_u8(sb, 3)
+  cram_test_u8(sb, 0)
+  for _ in 0..<20 {
+    cram_test_u8(sb, 0)
+  }
+  cram_test_u32(sb, b1 + b2 + b3 + b4 + b5 + b6 + b7)
+  cram_test_itf8(sb, 0)
+  cram_test_itf8(sb, 1)
+  cram_test_itf8(sb, 109)
+  cram_test_itf8(sb, 10)
+  cram_test_u8(sb, 0)
+  cram_test_itf8(sb, 1000)
+  cram_test_itf8(sb, 7)
+  cram_test_itf8(sb, 1)
+  cram_test_itf8(sb, b1)
+  cram_test_u32(sb, 0)
+  sb.write_string(blocks.to_string())
+  let recs = @src.parse_cram_v3_records(sb.to_string(), reference) catch {
+    @src.CramError(msg) => {
+      println("RECORDS_ERR=" + msg)
+      let z : Array[@src.CramV3Record] = []
+      z
+    }
+  }
+  assert_eq(recs.length(), 10)
+  assert_eq(recs[0].pos, 1)
+  assert_eq(recs[9].pos, 10)
+  assert_eq(recs[0].len, 100)
+  assert_eq(recs[0].mapq, 60)
+  let r1seq = "AAACCTTTCTACTATGTGTTCCGCAAGAATCAACAACTACAATGGCGCGTCGTGAATAACGCGACGGCTGAGACGAACGGCGCGTGAATGAAGCGCTTAA"
+  let r1qual = "1>;>280=598262045>><=0>53:3:15<8>=69;2>>3=2<<2>602;>5<>6<:=;<342<;16=0=733=>754=<=330:3654=1<45:86:="
+  assert_eq(recs[0].seq, r1seq)
+  assert_eq(recs[0].qual, r1qual)
+}
+
+///|
+test "3c-2d: samtools consensus majority parity" {
+  let sam = "@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:40\n" +
+    "r1\t0\tchr1\t1\t60\t10M\t*\t0\t0\tACGTTACGTA\tIIIIIIIIII\n" +
+    "r2\t0\tchr1\t1\t60\t10M\t*\t0\t0\tACGTTACGTA\tIIIIIIIIII\n" +
+    "r3\t0\tchr1\t1\t60\t10M\t*\t0\t0\tACGTTACGTA\tIIIIIIIIII\n" +
+    "r4\t0\tchr1\t1\t60\t10M\t*\t0\t0\tACGTTACGTA\tIIIIIIIIII\n"
+  let out = @src.samtools_run(["consensus"], sam) catch {
+    _ => abort("consensus")
+  }
+  assert_eq(out, ">chr1\nACGTTACGTA\n")
 }

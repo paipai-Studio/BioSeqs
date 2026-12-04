@@ -178,6 +178,117 @@ fn cli_flagstat_text(st : FlagstatResult) -> String {
 }
 
 ///|
+/// `samtools consensus` simplified subset: majority base per covered
+/// reference position (one vote per read base with QUAL >= 5), one FASTA
+/// entry per contig. Insertions are not folded into the consensus yet.
+pub fn samtools_consensus_fasta(bam : BamFile) -> String {
+  let out = StringBuilder()
+  let nref = bam.header.references.length()
+  let mut ci = 0
+  while ci < nref {
+    let contig = bam.header.references[ci]
+    let ln = contig.length
+    let ca : Array[Int32] = []
+    let cc : Array[Int32] = []
+    let cg : Array[Int32] = []
+    let ct : Array[Int32] = []
+    let mut i = 0
+    while i < ln {
+      ca.push(0)
+      cc.push(0)
+      cg.push(0)
+      ct.push(0)
+      i = i + 1
+    }
+    let mut right = 0
+    for r in bam.records {
+      if r.ref_id == ci && !r.is_unmapped() {
+        let mut rp = r.pos
+        let mut qp = 0
+        let mut k = 0
+        while k < r.cigar.length() {
+          let e = r.cigar[k]
+          let l = e.length
+          if e.op == BamCigarOp::Match ||
+            e.op == BamCigarOp::Equal ||
+            e.op == BamCigarOp::Diff {
+            let mut z = 0
+            while z < l {
+              let rp_idx = rp + z
+              let qp_idx = qp + z
+              if rp_idx >= 0 && rp_idx < ln && rp_idx + 1 > right {
+                right = rp_idx + 1
+              }
+              if rp_idx >= 0 &&
+                rp_idx < ln &&
+                qp_idx < r.qual.length() &&
+                r.qual.unsafe_get(qp_idx).to_int() - 33 >= 5 {
+                let b = r.seq.unsafe_get(qp_idx).to_int() & 0xFF
+                if b == 65 {
+                  ca[rp_idx] = ca[rp_idx] + 1
+                } else if b == 67 {
+                  cc[rp_idx] = cc[rp_idx] + 1
+                } else if b == 71 {
+                  cg[rp_idx] = cg[rp_idx] + 1
+                } else if b == 84 {
+                  ct[rp_idx] = ct[rp_idx] + 1
+                }
+              }
+              z = z + 1
+            }
+            rp = rp + l
+            qp = qp + l
+          } else if e.op == BamCigarOp::Insert {
+            qp = qp + l
+          } else if e.op == BamCigarOp::Delete || e.op == BamCigarOp::Skip {
+            rp = rp + l
+          } else if e.op == BamCigarOp::SoftClip {
+            qp = qp + l
+          }
+          k = k + 1
+        }
+      }
+    }
+    out.write_string(">")
+    out.write_string(contig.name)
+    out.write_string("\n")
+    let seq = StringBuilder()
+    let mut i = 0
+    while i < right {
+      let cov = ca[i] + cc[i] + cg[i] + ct[i]
+      if cov == 0 {
+        seq.write_char('N')
+      } else {
+        let mut best = -1
+        let mut bb = 78
+        if ca[i] > best {
+          best = ca[i]
+          bb = 65
+        }
+        if cc[i] > best {
+          best = cc[i]
+          bb = 67
+        }
+        if cg[i] > best {
+          best = cg[i]
+          bb = 71
+        }
+        if ct[i] > best {
+          best = ct[i]
+          bb = 84
+        }
+        seq.write_char(bb.to_uint16().unsafe_to_char())
+      }
+      i = i + 1
+    }
+    out.write_string(seq.to_string())
+    out.write_string("\n")
+    ci = ci + 1
+  }
+  out.to_string()
+}
+
+///|
 fn cli_vcf_samples(vcf : VcfFile) -> Array[String] {
   match vcf.fixed_header {
     Some(h) => {
@@ -494,6 +605,9 @@ pub fn samtools_run(
       return bam_to_sam_text(out_bam)
     }
     return bam_to_sam_records_text(out_bam)
+  }
+  if cmd == "consensus" {
+    return samtools_consensus_fasta(cli_bam(input))
   }
   if cmd == "flagstat" {
     return cli_flagstat_text(cli_bam(input).flagstat())

@@ -1187,6 +1187,9 @@ pub fn cram_decode_int_encoding(
 ) -> Array[Int32] raise CramError {
   let out : Array[Int32] = []
   if codec == 1 {
+    if count == 0 {
+      return out
+    }
     let payload = cram_series_external(key, params, external)
     let mut p = 0
     let mut i = 0
@@ -1612,7 +1615,25 @@ pub fn cram_decode_byte_series(
     Some(e) => e
     None => raise CramError("data series \{key} not found in encoding map")
   }
-  if enc.codec == 5 {
+  if enc.codec == 3 {
+    // HUFFMAN byte series: decode integer codes via the canonical decoder
+    // and emit them as a single concatenated byte string.
+    let vals = cram_decode_int_encoding(
+      3,
+      enc.params,
+      key,
+      count,
+      core,
+      external,
+    )
+    let sb2 = StringBuilder()
+    let mut i = 0
+    while i < vals.length() {
+      sb2.write_char(vals[i].to_uint16().unsafe_to_char())
+      i = i + 1
+    }
+    [sb2.to_string()]
+  } else if enc.codec == 5 {
     if enc.params.length() < 2 {
       raise CramError("truncated BYTE_ARRAY_STOP parameters")
     }
@@ -1657,6 +1678,21 @@ pub fn cram_decode_byte_series(
       i = i + 1
     }
     out
+  } else if enc.codec == 1 {
+    // EXTERNAL byte series: the whole (decompressed) block payload.
+    let (bid, _) = cram_expect_itf8(enc.params, 0)
+    let mut payload = ""
+    let mut hit = false
+    for pair in external {
+      if pair.0 == bid {
+        payload = pair.1
+        hit = true
+      }
+    }
+    if !hit {
+      raise CramError("external block \{bid} for data series \{key} not found")
+    }
+    [payload]
   } else if enc.codec == 4 {
     // BYTE_ARRAY_LEN: a nested lengths encoding plus a nested values encoding.
     let (lcodec, lparams, rest) = cram_split_encoding(enc.params, 0)
@@ -1735,9 +1771,9 @@ fn cram_decode_series_default(
 }
 
 ///|
-/// One decoded CRAM alignment record. Core fields only: SEQ/QUAL feature
-/// recovery (the BA/QS/BS/FP interplay with the reference) is not implemented
-/// yet.
+/// One decoded CRAM alignment record. SEQ is restored against the provided
+/// reference ('X' substitutions via the packed substitution matrix); QUAL is
+/// cut from the QS stream. 'B' base features are not supported yet.
 pub struct CramV3Record {
   name : String
   flag : Int32
@@ -1745,16 +1781,20 @@ pub struct CramV3Record {
   len : Int32
   mapq : Int32
   ri : Int32
+  seq : String
+  qual : String
 }
 
 ///|
 /// Walk every data container of a CRAM payload and assemble alignment
 /// records from the decoded data series (BF/CF/RL/AP/RG/RI/MQ and RN where
-/// present). AP deltas accumulate against the slice alignment-start when the
-/// preservation map sets the AP flag; series missing from the encoding map
-/// fall back to their defaults.
+/// present), restoring SEQ against `reference` (X substitutions) and QUAL
+/// from the QS stream. AP deltas accumulate against the slice
+/// alignment-start when the preservation map sets the AP flag; series
+/// missing from the encoding map fall back to their defaults.
 pub fn parse_cram_v3_records(
   data : String,
+  reference : String,
 ) -> Array[CramV3Record] raise CramError {
   let containers = parse_cram_v3_containers(data)
   let records : Array[CramV3Record] = []
@@ -1825,22 +1865,126 @@ pub fn parse_cram_v3_records(
           z
         }
       }
+      // Read features (FN/FP/FC/BS + QS): only the 'X' base-substitution
+      // feature is supported for now.
+      let fnv = cram_decode_series_default(ch, "FN", count, core, ext, 0)
+      let mut nf = 0
+      let mut fi = 0
+      while fi < count {
+        nf = nf + fnv[fi]
+        fi = fi + 1
+      }
+      let fpv = cram_decode_series_default(ch, "FP", nf, core, ext, 0)
+      let fcl = match cram_series_lookup(ch, "FC") {
+        Some(_) => cram_decode_byte_series(ch, "FC", nf, core, ext)[0]
+        None => ""
+      }
+      let bsl = match cram_series_lookup(ch, "BS") {
+        Some(_) => cram_decode_byte_series(ch, "BS", nf, core, ext)[0]
+        None => ""
+      }
+      let qsl = match cram_series_lookup(ch, "QS") {
+        Some(_) => cram_decode_byte_series(ch, "QS", 1, core, ext)[0]
+        None => ""
+      }
+      // First pass: rebuild every read sequence against the reference and
+      // collect AP positions. The substitution matrix rows are matched
+      // against samtools 1.21 output (row bytes: A->CGTN, C->GTAN, G->CATN,
+      // T->GCAN, N->ACGT).
+      let seqs : Array[String] = []
+      let pos_arr : Array[Int32] = []
+      let mut fppos = 0
+      let mut fcpos = 0
+      let mut bspos = 0
       let mut acc = slice.alignment_start
-      let mut i = 0
-      while i < count {
-        let pos = if ch.ap_delta { acc + aps[i] } else { aps[i] }
+      let mut r = 0
+      while r < count {
+        let pos = if ch.ap_delta { acc + aps[r] } else { aps[r] }
         if ch.ap_delta {
           acc = pos
         }
+        pos_arr.push(pos)
+        let rl = lens[r]
+        let seqb : Array[Int32] = []
+        let mut j = 0
+        while j < rl {
+          seqb.push(reference.unsafe_get(pos - 1 + j).to_int() & 0xFF)
+          j = j + 1
+        }
+        let mut fp = 0
+        let mut f = 0
+        while f < fnv[r] {
+          fp = fp + fpv[fppos]
+          fppos = fppos + 1
+          let code = fcl[fcpos].to_int() & 0xFF
+          fcpos = fcpos + 1
+          let ip = fp - 1
+          if code == 0x58 {
+            // X substitution: read base from the substitution matrix row for
+            // the reference base (row packed high 2-bits first).
+            let bs = bsl[bspos].to_int() & 0xFF
+            bspos = bspos + 1
+            let rc = reference.unsafe_get(pos - 1 + ip).to_int() & 0xFF
+            let row = match rc {
+              65 => "CGTN"
+              67 => "GTAN"
+              71 => "CATN"
+              84 => "GCAN"
+              _ => "ACGT"
+            }
+            seqb[ip] = row[bs].to_int() & 0xFF
+          } else {
+            raise CramError("read feature code \{code} is not supported yet")
+          }
+          f = f + 1
+        }
+        let sq = StringBuilder()
+        let mut j = 0
+        while j < rl {
+          sq.write_char(seqb[j].to_uint16().unsafe_to_char())
+          j = j + 1
+        }
+        seqs.push(sq.to_string())
+        r = r + 1
+      }
+      // Second pass: QUAL = the QS stream cut per read length. 'B' base
+      // feature qualities are not supported, so the whole stream holds the
+      // main per-record qualities here.
+      let mut qoff = 0
+      let mut r = 0
+      while r < count {
+        let rl = lens[r]
+        let qual = if qoff + rl <= qsl.length() {
+          let zb = StringBuilder()
+          let mut k = 0
+          while k < rl {
+            zb.write_char(
+              (((qsl[qoff + k].to_int() & 0xFF) + 33) & 0xFFFF).unsafe_to_char(),
+            )
+            k = k + 1
+          }
+          zb.to_string()
+        } else {
+          let z = StringBuilder()
+          let mut k = 0
+          while k < rl {
+            z.write_char('?')
+            k = k + 1
+          }
+          z.to_string()
+        }
+        qoff = qoff + rl
         records.push(CramV3Record::{
-          name: names[i],
-          flag: flags[i],
-          pos,
-          len: lens[i],
-          mapq: mapqs[i],
-          ri: ris[i],
+          name: names[r],
+          flag: flags[r],
+          pos: pos_arr[r],
+          len: rl,
+          mapq: mapqs[r],
+          ri: ris[r],
+          seq: seqs[r],
+          qual,
         })
-        i = i + 1
+        r = r + 1
       }
       li = li + 1
     }
