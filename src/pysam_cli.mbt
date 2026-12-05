@@ -178,9 +178,13 @@ fn cli_flagstat_text(st : FlagstatResult) -> String {
 }
 
 ///|
-/// `samtools consensus` simplified subset: majority base per covered
-/// reference position (one vote per read base with QUAL >= 5), one FASTA
-/// entry per contig. Insertions are not folded into the consensus yet.
+/// `samtools consensus -m simple` subset: per covered reference position the
+/// dominant base (A/C/G/T votes, N bases excluded) is called when it reaches
+/// the 75%% call fraction (`-c 0.75`), otherwise N. Soft-clipped bases are
+/// ignored, insertions are shown inline (default `--show-ins yes`), deletions
+/// are not rendered (`--show-del no`), reference skips stay N and reverse-
+/// strand reads contribute their SEQ bytes unchanged. Each FASTA entry spans
+/// from the first covered position to the last one of its contig.
 pub fn samtools_consensus_fasta(bam : BamFile) -> String {
   let out = StringBuilder()
   let nref = bam.header.references.length()
@@ -200,9 +204,20 @@ pub fn samtools_consensus_fasta(bam : BamFile) -> String {
       ct.push(0)
       i = i + 1
     }
+    // Inserted bases keyed by the reference index they follow (0-based, the
+    // rp value right after the preceding M run).
+    let ins_at : Array[(Int32, String)] = []
+    // Deletion votes per reference position: they dilute the call fraction
+    // at positions other reads still cover, and a deletion with no base
+    // votes at all is not rendered at all (--show-del no).
+    let del_at : Array[(Int32, Int32)] = []
     let mut right = 0
+    let mut left = -1
     for r in bam.records {
       if r.ref_id == ci && !r.is_unmapped() {
+        if left < 0 || r.pos < left {
+          left = r.pos
+        }
         let mut rp = r.pos
         let mut qp = 0
         let mut k = 0
@@ -239,8 +254,24 @@ pub fn samtools_consensus_fasta(bam : BamFile) -> String {
             rp = rp + l
             qp = qp + l
           } else if e.op == BamCigarOp::Insert {
+            let sb = StringBuilder()
+            let mut z = 0
+            while z < l {
+              sb.write_char(r.seq.unsafe_get(qp + z).unsafe_to_char())
+              z = z + 1
+            }
+            ins_at.push((rp, sb.to_string()))
             qp = qp + l
-          } else if e.op == BamCigarOp::Delete || e.op == BamCigarOp::Skip {
+          } else if e.op == BamCigarOp::Delete {
+            let mut z = 0
+            while z < l {
+              if rp + z < ln {
+                del_at.push((rp + z, 1))
+              }
+              z = z + 1
+            }
+            rp = rp + l
+          } else if e.op == BamCigarOp::Skip {
             rp = rp + l
           } else if e.op == BamCigarOp::SoftClip {
             qp = qp + l
@@ -253,9 +284,24 @@ pub fn samtools_consensus_fasta(bam : BamFile) -> String {
     out.write_string(contig.name)
     out.write_string("\n")
     let seq = StringBuilder()
-    let mut i = 0
+    let mut ins_idx = 0
+    let mut del_idx = 0
+    let mut i = if left < 0 { 0 } else { left }
     while i < right {
-      let cov = ca[i] + cc[i] + cg[i] + ct[i]
+      let base_cov = ca[i] + cc[i] + cg[i] + ct[i]
+      let mut dels = 0
+      while del_idx < del_at.length() && del_at[del_idx].0 == i {
+        dels = dels + del_at[del_idx].1
+        del_idx = del_idx + 1
+      }
+      if base_cov == 0 && dels > 0 {
+        // Deletion with no base votes: not rendered (--show-del no).
+        // Inline insertions anchored right after a skipped deletion still
+        // belong to the following read position, so none are consumed here.
+        i = i + 1
+        continue
+      }
+      let cov = base_cov + dels
       if cov == 0 {
         seq.write_char('N')
       } else {
@@ -277,7 +323,18 @@ pub fn samtools_consensus_fasta(bam : BamFile) -> String {
           best = ct[i]
           bb = 84
         }
-        seq.write_char(bb.to_uint16().unsafe_to_char())
+        // Simple-mode call fraction (-c 0.75): the dominant base must hold
+        // at least three quarters of the votes (deletions dilute), else N.
+        if best * 4 >= cov * 3 {
+          seq.write_char(bb.to_uint16().unsafe_to_char())
+        } else {
+          seq.write_char('N')
+        }
+      }
+      // Inline insertions anchored after this reference position.
+      while ins_idx < ins_at.length() && ins_at[ins_idx].0 == i + 1 {
+        seq.write_string(ins_at[ins_idx].1)
+        ins_idx = ins_idx + 1
       }
       i = i + 1
     }

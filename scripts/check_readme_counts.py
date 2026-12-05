@@ -31,12 +31,19 @@ def count_examples() -> int:
 
 def count_test_cases() -> int:
     n = 0
-    for root in ("test/moonbit", "src"):
-        d = os.path.join(REPO, root)
-        for f in os.listdir(d):
+    for dirpath, _dirs, files in os.walk(os.path.join(REPO, "test")):
+        for f in files:
             if not f.endswith(".mbt"):
                 continue
-            with open(os.path.join(d, f), encoding="utf-8") as fh:
+            with open(os.path.join(dirpath, f), encoding="utf-8") as fh:
+                for line in fh:
+                    if line.startswith('test "'):
+                        n += 1
+    for dirpath, _dirs, files in os.walk(os.path.join(REPO, "src")):
+        for f in files:
+            if not f.endswith(".mbt"):
+                continue
+            with open(os.path.join(dirpath, f), encoding="utf-8") as fh:
                 for line in fh:
                     if line.startswith('test "'):
                         n += 1
@@ -47,7 +54,7 @@ def actual_counts() -> dict:
     return {
         "modules": count_files("src", ".mbt"),
         "examples": count_examples(),
-        "test_files": count_files("test/moonbit", ".mbt"),
+        "test_files": sum(count_files(d, ".mbt") for d in ["test"] if os.path.isdir(os.path.join(REPO, d))),
         "test_cases": count_test_cases(),
     }
 

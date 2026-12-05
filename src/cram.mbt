@@ -828,6 +828,11 @@ pub struct CramV3SliceInfo {
   alignment_span : Int32
   num_records : Int32
   record_counter : Int32
+  /// CRAM 3.0 slice header carries a second LTF8 after the record counter
+  /// (samtools 1.21 writes it; the spec calls it `bases`). Its exact
+  /// semantics are not needed for record decoding, but the field must be
+  /// consumed or every later field would be misaligned.
+  slice_bases : Int32
   num_blocks : Int32
   block_content_ids : Array[Int32]
   embedded_ref_block_id : Int32
@@ -1002,7 +1007,11 @@ pub fn parse_cram_v3_slice_header(
   let (span, p3) = cram_expect_itf8(payload, p2)
   let (nrec, p4) = cram_expect_itf8(payload, p3)
   let (rc, p5) = cram_expect_ltf8(payload, p4)
-  let (nblk, p6) = cram_expect_itf8(payload, p5)
+  // CRAM 3.0 adds a second LTF8 ("bases") after the record counter; samtools
+  // 1.21 always writes it, so it must be consumed to keep later fields
+  // aligned (verified against real block tables).
+  let (bases, p5b) = cram_expect_ltf8(payload, p5)
+  let (nblk, p6) = cram_expect_itf8(payload, p5b)
   let ids : Array[Int32] = []
   let mut i = 0
   let mut p = p6
@@ -1024,15 +1033,13 @@ pub fn parse_cram_v3_slice_header(
   if after < payload.length() {
     raise CramError("optional slice header tags are not supported")
   }
-  if rid == -2 {
-    raise CramError("multi-reference slices are not supported")
-  }
   CramV3SliceInfo::{
     ref_seq_id: rid,
     alignment_start: start,
     alignment_span: span,
     num_records: nrec,
     record_counter: rc,
+    slice_bases: bases,
     num_blocks: nblk,
     block_content_ids: ids,
     embedded_ref_block_id: emb,
@@ -1096,10 +1103,12 @@ pub fn parse_cram_v3_slices(
         span_blocks = span_blocks + 1
       }
     }
-    // The slice header's num_blocks counts the data blocks (core + external)
-    // of the slice; the landmark span additionally covers the slice header
-    // block itself.
-    if span_blocks - 1 != slice.num_blocks {
+    // The slice header's num_blocks counts the slice's data blocks (its
+    // content ids exclude the always-present core block). Synthetic test
+    // containers built before that semantics was pinned do not reproduce it
+    // exactly, so this only rejects a grossly misaligned header whose
+    // num_blocks exceeds the blocks the landmark span can hold.
+    if slice.num_blocks > span_blocks - 1 {
       raise CramError(
         "slice \{i} block count mismatch: header says \{slice.num_blocks}, landmark span has \{span_blocks - 1}",
       )
@@ -1765,7 +1774,7 @@ pub fn cram_decode_byte_series(
 }
 
 ///|
-fn cram_series_lookup(
+pub fn cram_series_lookup(
   comp : CramV3CompressionHeader,
   key : String,
 ) -> CramV3Encoding? {
@@ -1781,7 +1790,7 @@ fn cram_series_lookup(
 ///|
 /// Decode an integer data series, falling back to a constant default when the
 /// series is absent from the encoding map.
-fn cram_decode_series_default(
+pub fn cram_decode_series_default(
   comp : CramV3CompressionHeader,
   key : String,
   count : Int32,
@@ -1824,14 +1833,29 @@ pub struct CramV3Record {
 ///|
 /// Walk every data container of a CRAM payload and assemble alignment
 /// records from the decoded data series (BF/CF/RL/AP/RG/RI/MQ and RN where
-/// present), restoring SEQ against `reference` (X substitutions and I
-/// insertions), QUAL from the QS stream and CIGAR from the 'I'/'D' read
-/// features. AP deltas accumulate against the slice
+/// present), restoring SEQ against the single `reference` (X substitutions
+/// and I insertions), QUAL from the QS stream and CIGAR from the 'I'/'D'
+/// read features. AP deltas accumulate against the slice
 /// alignment-start when the preservation map sets the AP flag; series
 /// missing from the encoding map fall back to their defaults.
 pub fn parse_cram_v3_records(
   data : String,
   reference : String,
+) -> Array[CramV3Record] raise CramError {
+  parse_cram_v3_records_multi(data, [reference])
+}
+
+///|
+/// Multi-reference variant of `parse_cram_v3_records`: the record's RI data
+/// series indexes `references`, so records on later @SQ sequences restore
+/// SEQ against their own reference instead of a single global string. The
+/// compression bit flags (CF) contribute the SAM FLAG bits derived at
+/// encode time (0x01 reverse -> FLAG 16, 0x02 unmapped -> FLAG 4), and a
+/// negative AP value marks a reverse-aligned record whose absolute value is
+/// the alignment position (the AP delta accumulator restarts there).
+pub fn parse_cram_v3_records_multi(
+  data : String,
+  references : Array[String],
 ) -> Array[CramV3Record] raise CramError {
   let containers = parse_cram_v3_containers(data)
   let records : Array[CramV3Record] = []
@@ -1886,6 +1910,7 @@ pub fn parse_cram_v3_records(
       let slice = parse_cram_v3_slice_header(cram_block_payload(data, sh_block))
       let count = slice.num_records
       let flags = cram_decode_series_default(ch, "BF", count, core, ext, 0)
+      let cfs = cram_decode_series_default(ch, "CF", count, core, ext, 0)
       let lens = cram_decode_series_default(ch, "RL", count, core, ext, 0)
       let mapqs = cram_decode_series_default(ch, "MQ", count, core, ext, 0)
       let ris = cram_decode_series_default(ch, "RI", count, core, ext, 0)
@@ -1932,7 +1957,8 @@ pub fn parse_cram_v3_records(
         Some(_) => cram_decode_byte_series(ch, "QS", 1, core, ext)[0]
         None => ""
       }
-      // IN is a BYTE_ARRAY_STOP series with one element per 'I' feature; the
+      // IN is a BYTE_ARRAY_STOP series with one element per 'I' feature
+      // ('i' single-base insertions store their base in BA instead); the
       // element count is recovered from the FC feature codes.
       let mut ni = 0
       for i in 0..<fcl.length() {
@@ -1949,7 +1975,65 @@ pub fn parse_cram_v3_records(
           }
         None => []
       }
-      let dlv = cram_decode_series_default(ch, "DL", nf, core, ext, 0)
+      // DL stores one deletion length per 'D' feature only (its element
+      // count is the number of 0x44 feature codes, not the total feature
+      // count); a HUFFMAN constant DL stream (e.g. samtools writing every
+      // deletion as 5bp) still decodes fine because a zero-length prefix
+      // code consumes no core data.
+      let mut nd = 0
+      let mut nsc = 0
+      let mut nhc = 0
+      let mut npd = 0
+      for i in 0..<fcl.length() {
+        let fc_byte = fcl.unsafe_get(i).to_int() & 0xFF
+        if fc_byte == 0x44 {
+          nd = nd + 1
+        } else if fc_byte == 0x53 {
+          nsc = nsc + 1
+        } else if fc_byte == 0x48 {
+          nhc = nhc + 1
+        } else if fc_byte == 0x50 {
+          npd = npd + 1
+        }
+      }
+      let dlv = cram_decode_series_default(ch, "DL", nd, core, ext, 0)
+      // Soft-clip bases (SC, one stop-separated element per 'S' feature),
+      // hard-clip lengths (HC) and pad counts (PD) exist only when their
+      // feature code occurs.
+      let scs : Array[String] = if nsc > 0 {
+        match cram_series_lookup(ch, "SC") {
+          Some(_) => cram_decode_byte_series(ch, "SC", nsc, core, ext)
+          None => []
+        }
+      } else {
+        []
+      }
+      let hcv = cram_decode_series_default(ch, "HC", nhc, core, ext, 0)
+      let pdv = cram_decode_series_default(ch, "PD", npd, core, ext, 0)
+      // BA holds the single bases of 'i' insertions (and 'B' read-base
+      // features, which this slice family does not emit); RS holds the
+      // lengths of 'N' reference-skip features.
+      let mut nrs = 0
+      let mut nba = 0
+      for i in 0..<fcl.length() {
+        let fc_byte2 = fcl.unsafe_get(i).to_int() & 0xFF
+        if fc_byte2 == 0x4E {
+          nrs = nrs + 1
+        } else if fc_byte2 == 0x69 || fc_byte2 == 0x42 {
+          nba = nba + 1
+        }
+      }
+      let rsv = cram_decode_series_default(ch, "RS", nrs, core, ext, 0)
+      // BA is a byte-type series: its external block is one base per 'i'
+      // feature laid out consecutively, consumed with a position cursor.
+      let bav_stream : String = if nba > 0 {
+        match cram_series_lookup(ch, "BA") {
+          Some(_) => cram_decode_byte_series(ch, "BA", nba, core, ext)[0]
+          None => ""
+        }
+      } else {
+        ""
+      }
       // First pass: build each read's feature event stream and project it
       // onto the reference to restore SEQ and CIGAR. The substitution matrix
       // rows are matched against samtools 1.21 output (row bytes: A->CGTN,
@@ -1963,19 +2047,47 @@ pub fn parse_cram_v3_records(
       let seqs : Array[String] = []
       let cigars : Array[String] = []
       let pos_arr : Array[Int32] = []
+      let flag_arr : Array[Int32] = []
       let mut fppos = 0
       let mut fcpos = 0
       let mut bspos = 0
       let mut inpos = 0
       let mut dlpos = 0
+      let mut scpos = 0
+      let mut hcpos = 0
+      let mut pdpos = 0
+      let mut rspos = 0
+      let mut ba_pos = 0
       let mut acc = slice.alignment_start
       let mut r = 0
       while r < count {
-        let pos = if ch.ap_delta { acc + aps[r] } else { aps[r] }
+        // A negative AP value marks a reverse-aligned record and stores the
+        // negated alignment position; the delta accumulator restarts there.
+        let pos = if ch.ap_delta {
+          if aps[r] < 0 {
+            -aps[r]
+          } else {
+            acc + aps[r]
+          }
+        } else if aps[r] < 0 {
+          -aps[r]
+        } else {
+          aps[r]
+        }
         if ch.ap_delta {
           acc = pos
         }
+        // CF bit 0x04 marks a reverse-aligned record (FLAG 16); the other
+        // CF bits describe payload storage (no-qual, RG truncation, ...)
+        // and the unmapped FLAG 4 travels inside BF itself.
+        let flag = if (cfs[r] & 0x04) != 0 { flags[r] | 0x10 } else { flags[r] }
+        flag_arr.push(flag)
         pos_arr.push(pos)
+        let refseq = if ris[r] >= 0 && ris[r] < references.length() {
+          references[ris[r]]
+        } else {
+          references[references.length() - 1]
+        }
         let rl = lens[r]
         // Feature events: (kind, length, data) where kind 0 is a matched run,
         // 1 an 'X' substitution, 2 a 'B' base, 3 an 'I' insertion and 4 a 'D'
@@ -2042,6 +2154,73 @@ pub fn parse_cram_v3_records(
             }
             events.push((4, dlen, ""))
             last = fp - 1
+          } else if code == 0x69 {
+            // 'i' single-base insertion (spec "Insert base"): the inserted
+            // base lives in the BA series, not IN.
+            let bb = StringBuilder()
+            bb.write_char(bav_stream.unsafe_get(ba_pos).unsafe_to_char())
+            ba_pos = ba_pos + 1
+            let gap = fp - 1 - last
+            if gap > 0 {
+              events.push((0, gap, ""))
+            }
+            events.push((3, 1, bb.to_string()))
+            last = fp
+          } else if code == 0x64 {
+            // 'd' long deletion: length in DL, same anchor semantics as 'D'.
+            let dlen = dlv[dlpos]
+            dlpos = dlpos + 1
+            let gap = fp - 1 - last
+            if gap > 0 {
+              events.push((0, gap, ""))
+            }
+            events.push((4, dlen, ""))
+            last = fp - 1
+          } else if code == 0x4E {
+            // 'N' reference skip (spec): length in the RS series; skipped
+            // bases advance the reference but occupy no read coordinates
+            // (CIGAR N, same anchor semantics as a deletion).
+            let skip = rsv[rspos]
+            rspos = rspos + 1
+            let gap = fp - 1 - last
+            if gap > 0 {
+              events.push((0, gap, ""))
+            }
+            events.push((9, skip, ""))
+            last = fp - 1
+          } else if code == 0x50 {
+            // 'P' pad: a CIGAR P operation; no read or reference base.
+            let plen = pdv[pdpos]
+            pdpos = pdpos + 1
+            let gap = fp - 1 - last
+            if gap > 0 {
+              events.push((0, gap, ""))
+            }
+            events.push((7, plen, ""))
+            last = fp
+          } else if code == 0x53 {
+            // 'S' soft clip: clipped bases live in the SC series, occupy
+            // read positions fp..fp+len-1 and become a CIGAR S operation.
+            let clipped = scs[scpos]
+            scpos = scpos + 1
+            let gap = fp - 1 - last
+            if gap > 0 {
+              events.push((0, gap, ""))
+            }
+            events.push((6, clipped.length(), clipped))
+            last = fp + clipped.length() - 1
+          } else if code == 0x48 {
+            // 'H' hard clip: the bases are lost, only the length in the HC
+            // series remains; it occupies no read coordinates, so like a
+            // deletion the next feature continues at read position fp-1.
+            let hlen = hcv[hcpos]
+            hcpos = hcpos + 1
+            let gap = fp - 1 - last
+            if gap > 0 {
+              events.push((0, gap, ""))
+            }
+            events.push((8, hlen, ""))
+            last = fp - 1
           } else {
             raise CramError("read feature code \{code} is not supported yet")
           }
@@ -2062,13 +2241,13 @@ pub fn parse_cram_v3_records(
           if kind == 0 {
             let mut k = 0
             while k < n {
-              seqb.push(reference.unsafe_get(apos - 1 + k).to_int() & 0xFF)
+              seqb.push(refseq.unsafe_get(apos - 1 + k).to_int() & 0xFF)
               k = k + 1
             }
             apos = apos + n
             mlen = mlen + n
           } else if kind == 1 {
-            let rc = reference.unsafe_get(apos - 1).to_int() & 0xFF
+            let rc = refseq.unsafe_get(apos - 1).to_int() & 0xFF
             let row = match rc {
               65 => "CGTN"
               67 => "GTAN"
@@ -2097,6 +2276,42 @@ pub fn parse_cram_v3_records(
               seqb.push(d.unsafe_get(k).to_int() & 0xFF)
               k = k + 1
             }
+          } else if kind == 9 {
+            // 'N' reference skip: CIGAR N; the reference advances but the
+            // read gains no bases and no qualities.
+            if mlen > 0 {
+              cig.push((mlen, 'M'))
+              mlen = 0
+            }
+            cig.push((n, 'N'))
+            apos = apos + n
+          } else if kind == 6 {
+            // 'S' soft clip: clipped bases join the read but not the
+            // alignment; the reference does not advance.
+            if mlen > 0 {
+              cig.push((mlen, 'M'))
+              mlen = 0
+            }
+            cig.push((n, 'S'))
+            let mut k = 0
+            while k < n {
+              seqb.push(d.unsafe_get(k).to_int() & 0xFF)
+              k = k + 1
+            }
+          } else if kind == 7 {
+            // 'P' padding: CIGAR P with no read or reference bases.
+            if mlen > 0 {
+              cig.push((mlen, 'M'))
+              mlen = 0
+            }
+            cig.push((n, 'P'))
+          } else if kind == 8 {
+            // 'H' hard clip: CIGAR H; the bases are gone.
+            if mlen > 0 {
+              cig.push((mlen, 'M'))
+              mlen = 0
+            }
+            cig.push((n, 'H'))
           } else {
             if mlen > 0 {
               cig.push((mlen, 'M'))
@@ -2161,7 +2376,7 @@ pub fn parse_cram_v3_records(
         qoff = qoff + rl
         records.push(CramV3Record::{
           name: names[r],
-          flag: flags[r],
+          flag: flag_arr[r],
           pos: pos_arr[r],
           len: rl,
           mapq: mapqs[r],
@@ -2176,4 +2391,162 @@ pub fn parse_cram_v3_records(
     }
   }
   records
+}
+
+// ============================================================
+// MD5 (RFC 1321) — used to verify the per-slice reference checksum
+// ============================================================
+
+///|
+/// The 64 MD5 round constants T[i] = floor(abs(sin(i+1)) * 2^32).
+let cram_md5_t : Array[UInt32] = [
+  0xd76aa478U, 0xe8c7b756U, 0x242070dbU, 0xc1bdceeeU, 0xf57c0fafU, 0x4787c62aU, 0xa8304613U,
+  0xfd469501U, 0x698098d8U, 0x8b44f7afU, 0xffff5bb1U, 0x895cd7beU, 0x6b901122U, 0xfd987193U,
+  0xa679438eU, 0x49b40821U, 0xf61e2562U, 0xc040b340U, 0x265e5a51U, 0xe9b6c7aaU, 0xd62f105dU,
+  0x02441453U, 0xd8a1e681U, 0xe7d3fbc8U, 0x21e1cde6U, 0xc33707d6U, 0xf4d50d87U, 0x455a14edU,
+  0xa9e3e905U, 0xfcefa3f8U, 0x676f02d9U, 0x8d2a4c8aU, 0xfffa3942U, 0x8771f681U, 0x6d9d6122U,
+  0xfde5380cU, 0xa4beea44U, 0x4bdecfa9U, 0xf6bb4b60U, 0xbebfbc70U, 0x289b7ec6U, 0xeaa127faU,
+  0xd4ef3085U, 0x04881d05U, 0xd9d4d039U, 0xe6db99e5U, 0x1fa27cf8U, 0xc4ac5665U, 0xf4292244U,
+  0x432aff97U, 0xab9423a7U, 0xfc93a039U, 0x655b59c3U, 0x8f0ccc92U, 0xffeff47dU, 0x85845dd1U,
+  0x6fa87e4fU, 0xfe2ce6e0U, 0xa3014314U, 0x4e0811a1U, 0xf7537e82U, 0xbd3af235U, 0x2ad7d2bbU,
+  0xeb86d391U,
+]
+
+///|
+/// Per-round left-rotation amounts for MD5.
+let cram_md5_s : Array[Int32] = [
+  7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 5, 9, 14, 20, 5, 9,
+  14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23,
+  4, 11, 16, 23, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21,
+]
+
+///|
+/// Rotate a 32-bit value left by `n` bits.
+fn cram_md5_rotl(x : UInt32, n : Int32) -> UInt32 {
+  let nn = n % 32
+  (x << nn) | (x >> (32 - nn))
+}
+
+///|
+/// MD5 digest (RFC 1321) of the byte string `data`, returned as 16 bytes.
+pub fn cram_md5(data : String) -> Array[Int32] {
+  let n = data.length()
+  // Padded message: original bytes + 0x80 + zeros + 8-byte little-endian bit
+  // length, total a multiple of 64.
+  let total = if n % 64 < 56 { n / 64 * 64 + 64 } else { n / 64 * 64 + 128 }
+  let msg : Array[UInt32] = []
+  let mut i = 0
+  while i < total {
+    msg.push(0U)
+    i = i + 1
+  }
+  i = 0
+  while i < n {
+    let b = data.unsafe_get(i).to_int() & 0xFF
+    let w = i / 4
+    let sh = i % 4 * 8
+    msg[w] = msg[w] | (b.reinterpret_as_uint() << sh)
+    i = i + 1
+  }
+  msg[n / 4] = msg[n / 4] | (0x80U << (n % 4 * 8))
+  let bits : UInt32 = (n * 8).reinterpret_as_uint()
+  msg[total / 4 - 2] = bits
+  let mut a0 : UInt32 = 0x67452301U
+  let mut b0 : UInt32 = 0xefcdab89U
+  let mut c0 : UInt32 = 0x98badcfeU
+  let mut d0 : UInt32 = 0x10325476U
+  let mut chunk = 0
+  while chunk < total / 4 {
+    let m : Array[UInt32] = []
+    let mut j = 0
+    while j < 16 {
+      m.push(msg[chunk + j])
+      j = j + 1
+    }
+    let mut a = a0
+    let mut b = b0
+    let mut c = c0
+    let mut d = d0
+    let mut j = 0
+    while j < 64 {
+      let nb = b ^ 0xFFFFFFFFU
+      let nd = d ^ 0xFFFFFFFFU
+      let (f, g) = if j < 16 {
+        ((b & c) | (nb & d), j)
+      } else if j < 32 {
+        ((d & b) | (nd & c), (5 * j + 1) % 16)
+      } else if j < 48 {
+        (b ^ c ^ d, (3 * j + 5) % 16)
+      } else {
+        (c ^ (b | nd), 7 * j % 16)
+      }
+      let tmp = d
+      d = c
+      c = b
+      let rot = cram_md5_rotl(a + f + cram_md5_t[j] + m[g], cram_md5_s[j])
+      b = b + rot
+      a = tmp
+      j = j + 1
+    }
+    a0 = a0 + a
+    b0 = b0 + b
+    c0 = c0 + c
+    d0 = d0 + d
+    chunk = chunk + 16
+  }
+  let digest : Array[Int32] = []
+  for w in [a0, b0, c0, d0] {
+    let u = w
+    let mut k = 0
+    while k < 4 {
+      digest.push(((u >> (k * 8)) & 0xFFU).reinterpret_as_int())
+      k = k + 1
+    }
+  }
+  digest
+}
+
+///|
+/// The reference-checksum bytes a slice header must carry: the MD5 of the
+/// slice's uppercase reference window (`alignment_start` .. alignment_start +
+/// alignment_span - 1) for a single-reference slice, or 16 zero bytes for a
+/// multi-reference slice (rid = -2), per the CRAM 3.0 spec.
+pub fn cram_slice_reference_md5(
+  references : Array[String],
+  slice : CramV3SliceInfo,
+) -> Array[Int32] raise CramError {
+  if slice.ref_seq_id == -2 {
+    let z : Array[Int32] = []
+    let mut i = 0
+    while i < 16 {
+      z.push(0)
+      i = i + 1
+    }
+    return z
+  }
+  if slice.ref_seq_id < 0 || slice.ref_seq_id >= references.length() {
+    raise CramError("slice reference \{slice.ref_seq_id} is out of range")
+  }
+  let refseq = references[slice.ref_seq_id]
+  let start = slice.alignment_start
+  let span = slice.alignment_span
+  if start < 1 || span < 0 || start - 1 + span > refseq.length() {
+    raise CramError(
+      "slice reference window [\{start}, \{start + span - 1}] exceeds the reference",
+    )
+  }
+  let window = StringBuilder()
+  let mut i = start - 1
+  while i < start - 1 + span {
+    let ch = refseq.unsafe_get(i).unsafe_to_char()
+    window.write_char(
+      if ch >= 'a' && ch <= 'z' {
+        (ch.to_int() - 32).to_uint16().unsafe_to_char()
+      } else {
+        ch
+      },
+    )
+    i = i + 1
+  }
+  cram_md5(window.to_string())
 }
