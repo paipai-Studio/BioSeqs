@@ -58,3 +58,26 @@ test "CRAM 3.0 write: rejects non-match reads (stage 1)" {
   }
   assert_true(raised)
 }
+
+///|
+/// Stage 1 encodes AP as a constant, so reads at different start positions
+/// must be rejected (otherwise they would all collapse to the slice start).
+test "CRAM 3.0 write: rejects reads at different positions (stage 1)" {
+  let refseq = "CCGTAATGCCTTTCCCTAACAGAGTTTTTCGAACTCGTGTTGTCGAGCGACGGAATTAGATCAGTTAAATGGCAGAAAACTGGCAGGGCTTTTAGTCGTG"
+  let sam = "@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:100\n" +
+    "p1\t0\tchr1\t1\t60\t10M\t*\t0\t0\t" +
+    refseq[0:10].to_owned() +
+    "\tIIIIIIIIII\n" +
+    "p2\t0\tchr1\t11\t60\t10M\t*\t0\t0\t" +
+    refseq[10:20].to_owned() +
+    "\tIIIIIIIIII\n"
+  let ref_fa = ">chr1\n" + refseq + "\n"
+  let bam = @src.sam_to_bam(sam)
+  let raised = try {
+    ignore(@src.bam_to_cram_v3(bam, reference=ref_fa))
+    false
+  } catch {
+    @src.CramError(_) => true
+  }
+  assert_true(raised)
+}

@@ -293,6 +293,7 @@ pub fn bam_to_cram_v3(
       let mut total_bases = 0
       let names = StringBuilder()
       let quals = StringBuilder()
+      let mut first_pos = -1
       for rec in reads {
         if !v3_cigar_all_match(rec) {
           raise CramError(
@@ -308,6 +309,16 @@ pub fn bam_to_cram_v3(
         }
         if rec.pos < 0 || rec.pos + rc > refseq.length() {
           raise CramError("bam_to_cram_v3: read outside reference")
+        }
+        // Stage 1 encodes AP as a HUFFMAN constant, so every read on this
+        // reference must share the same start position (otherwise positions
+        // would all collapse to the slice start). Require that explicitly.
+        if first_pos < 0 {
+          first_pos = rec.pos
+        } else if rec.pos != first_pos {
+          raise CramError(
+            "bam_to_cram_v3: stage 1 requires all reads at the same start position",
+          )
         }
         let mut k = 0
         while k < rc {
