@@ -21,18 +21,18 @@ fn v3_eof_marker() -> Array[Int32] {
 fn v3_ch_payload() -> Array[Int32] {
   [
     0x12, 0x04, 0x52, 0x4E, 0x01, 0x41, 0x50, 0x01, 0x54, 0x44, 0x01, 0x00, 0x53,
-    0x4D, 0x1B, 0x87, 0x4B, 0x93, 0x1B, 0x80, 0x92, 0x12, 0x42, 0x46, 0x03, 0x04,
+    0x4D, 0x1B, 0x87, 0x4B, 0x93, 0x1B, 0x80, 0x89, 0x12, 0x42, 0x46, 0x03, 0x04,
     0x01, 0x00, 0x01, 0x00, 0x43, 0x46, 0x03, 0x04, 0x01, 0x03, 0x01, 0x00, 0x52,
-    0x4C, 0x03, 0x04, 0x01, 0x0A, 0x01, 0x00, 0x41, 0x50, 0x03, 0x04, 0x01, 0x00,
-    0x01, 0x00, 0x52, 0x47, 0x03, 0x08, 0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0x0F, 0x01,
-    0x00, 0x4D, 0x46, 0x03, 0x04, 0x01, 0x00, 0x01, 0x00, 0x4E, 0x53, 0x03, 0x08,
-    0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0x0F, 0x01, 0x00, 0x4E, 0x50, 0x03, 0x04, 0x01,
-    0x00, 0x01, 0x00, 0x54, 0x53, 0x03, 0x04, 0x01, 0x00, 0x01, 0x00, 0x54, 0x4C,
-    0x03, 0x04, 0x01, 0x00, 0x01, 0x00, 0x46, 0x4E, 0x03, 0x04, 0x01, 0x00, 0x01,
-    0x00, 0x49, 0x4E, 0x05, 0x02, 0x00, 0x0D, 0x42, 0x42, 0x04, 0x06, 0x01, 0x01,
-    0x2A, 0x01, 0x01, 0x25, 0x4D, 0x51, 0x03, 0x04, 0x01, 0x3C, 0x01, 0x00, 0x52,
-    0x4E, 0x05, 0x02, 0x00, 0x0B, 0x51, 0x53, 0x01, 0x01, 0x0C, 0x52, 0x49, 0x03,
-    0x04, 0x01, 0x00, 0x01, 0x00, 0x53, 0x43, 0x05, 0x02, 0x00, 0x0E, 0x01, 0x00,
+    0x4C, 0x01, 0x01, 0x15, 0x41, 0x50, 0x01, 0x01, 0x17, 0x52, 0x47, 0x03, 0x08,
+    0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0x0F, 0x01, 0x00, 0x4D, 0x46, 0x03, 0x04, 0x01,
+    0x00, 0x01, 0x00, 0x4E, 0x53, 0x03, 0x08, 0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0x0F,
+    0x01, 0x00, 0x4E, 0x50, 0x03, 0x04, 0x01, 0x00, 0x01, 0x00, 0x54, 0x53, 0x03,
+    0x04, 0x01, 0x00, 0x01, 0x00, 0x54, 0x4C, 0x03, 0x04, 0x01, 0x00, 0x01, 0x00,
+    0x46, 0x4E, 0x03, 0x04, 0x01, 0x00, 0x01, 0x00, 0x49, 0x4E, 0x05, 0x02, 0x00,
+    0x0D, 0x42, 0x42, 0x04, 0x06, 0x01, 0x01, 0x2A, 0x01, 0x01, 0x25, 0x4D, 0x51,
+    0x01, 0x01, 0x16, 0x52, 0x4E, 0x05, 0x02, 0x00, 0x0B, 0x51, 0x53, 0x01, 0x01,
+    0x0C, 0x52, 0x49, 0x03, 0x04, 0x01, 0x00, 0x01, 0x00, 0x53, 0x43, 0x05, 0x02,
+    0x00, 0x0E, 0x01, 0x00,
   ]
 }
 
@@ -288,20 +288,26 @@ pub fn bam_to_cram_v3(
         None =>
           raise CramError("bam_to_cram_v3: reference \{refname} not provided")
       }
-      let mut mn = -1
-      let mut mx = -1
+      let mut mn0 = -1
+      let mut max_end = -1
       let mut total_bases = 0
+      let mut prev_pos0 = -1
       let names = StringBuilder()
       let quals = StringBuilder()
-      let mut first_pos = -1
+      let rl_vals = StringBuilder()
+      let mq_vals = StringBuilder()
+      let ap_vals = StringBuilder()
       for rec in reads {
-        if !v3_cigar_all_match(rec) {
+        if rec.flag != 0 {
           raise CramError(
-            "bam_to_cram_v3: only M-only reads supported (stage 1)",
+            "bam_to_cram_v3: only flag==0 (forward mapped) reads supported",
           )
         }
+        if !v3_cigar_all_match(rec) {
+          raise CramError("bam_to_cram_v3: only M-only reads supported")
+        }
         if rec.tags.length() > 0 {
-          raise CramError("bam_to_cram_v3: tags not supported yet (stage 1)")
+          raise CramError("bam_to_cram_v3: tags not supported yet")
         }
         let rc = v3_ref_consumed(rec)
         if rc != rec.seq.length() {
@@ -310,36 +316,33 @@ pub fn bam_to_cram_v3(
         if rec.pos < 0 || rec.pos + rc > refseq.length() {
           raise CramError("bam_to_cram_v3: read outside reference")
         }
-        // Stage 1 encodes AP as a HUFFMAN constant, so every read on this
-        // reference must share the same start position (otherwise positions
-        // would all collapse to the slice start). Require that explicitly.
-        if first_pos < 0 {
-          first_pos = rec.pos
-        } else if rec.pos != first_pos {
-          raise CramError(
-            "bam_to_cram_v3: stage 1 requires all reads at the same start position",
-          )
-        }
         let mut k = 0
         while k < rc {
           let rb = refseq.unsafe_get(rec.pos + k).to_int() & 0xFF
           let sb_ = rec.seq.unsafe_get(k).to_int() & 0xFF
           if (rb | 0x20) != (sb_ | 0x20) {
             raise CramError(
-              "bam_to_cram_v3: read SEQ differs from reference (feature unsupported in stage 1)",
+              "bam_to_cram_v3: read SEQ differs from reference (feature unsupported)",
             )
           }
           k = k + 1
         }
-        let p1 = rec.pos + 1
-        if mn < 0 || p1 < mn {
-          mn = p1
+        if prev_pos0 >= 0 && rec.pos < prev_pos0 {
+          raise CramError("bam_to_cram_v3: reads must be coordinate-sorted")
         }
-        let endp = rec.pos + rc
-        if endp > mx {
-          mx = endp
+        if mn0 < 0 {
+          mn0 = rec.pos
+        }
+        let end1 = rec.pos + rc
+        if end1 > max_end {
+          max_end = end1
         }
         total_bases = total_bases + rc
+        let ap = if prev_pos0 < 0 { rec.pos - mn0 } else { rec.pos - prev_pos0 }
+        v3_itf8(ap_vals, ap)
+        prev_pos0 = rec.pos
+        v3_itf8(rl_vals, rc)
+        v3_itf8(mq_vals, rec.mapq)
         names.write_string(rec.qname)
         v3_u8(names, 0)
         let mut q = 0
@@ -349,8 +352,8 @@ pub fn bam_to_cram_v3(
           q = q + 1
         }
       }
-      let start = mn
-      let span = mx - mn + 1
+      let start = mn0 + 1
+      let span = max_end - start + 1
       let md5 = v3_slice_md5(refseq, start, span)
       let sh = StringBuilder()
       v3_itf8(sh, rid)
@@ -358,8 +361,11 @@ pub fn bam_to_cram_v3(
       v3_itf8(sh, span)
       v3_itf8(sh, reads.length())
       v3_ltf8(sh, 0)
-      v3_ltf8(sh, 3)
-      v3_itf8(sh, 2)
+      v3_itf8(sh, 6)
+      v3_itf8(sh, 5)
+      v3_itf8(sh, 21)
+      v3_itf8(sh, 22)
+      v3_itf8(sh, 23)
       v3_itf8(sh, 11)
       v3_itf8(sh, 12)
       v3_u8(sh, 0xFF)
@@ -371,11 +377,24 @@ pub fn bam_to_cram_v3(
       let sh_str = sh.to_string()
       let sh_block = v3_block(0, 2, 0, sh_str, sh_str.length())
       let core_block = v3_block(0, 5, 0, "", 0)
+      let rl_str = rl_vals.to_string()
+      let mq_str = mq_vals.to_string()
+      let ap_str = ap_vals.to_string()
       let rn_str = names.to_string()
       let qs_str = quals.to_string()
+      let rl_block = v3_block(0, 4, 21, rl_str, rl_str.length())
+      let mq_block = v3_block(0, 4, 22, mq_str, mq_str.length())
+      let ap_block = v3_block(0, 4, 23, ap_str, ap_str.length())
       let rn_block = v3_block(0, 4, 11, rn_str, rn_str.length())
       let qs_block = v3_block(0, 4, 12, qs_str, qs_str.length())
-      let blocks = ch_block + sh_block + core_block + rn_block + qs_block
+      let blocks = ch_block +
+        sh_block +
+        core_block +
+        rl_block +
+        mq_block +
+        ap_block +
+        rn_block +
+        qs_block
       out.write_string(
         v3_container_header(
           blocks.length(),
@@ -385,7 +404,7 @@ pub fn bam_to_cram_v3(
           reads.length(),
           0,
           total_bases,
-          5,
+          8,
           [ch_block.length()],
         ),
       )
