@@ -411,8 +411,11 @@ test "CRAM 3.0 write: RG:Z goes through the RG series when @RG exists" {
       0x4E, 0x4D, 0x43, 0x41, 0x53, 0x43, 0x63, 0x46, 0x43, 0x00,
     ]),
   )
-  // RG series block (content id 34) carries itf8(0).
-  assert_true(v3_contains(cram, [0x00, 0x04, 0x22, 0x01, 0x01, 0x00]))
+  // A single distinct RG id across all records uses a constant single-symbol
+  // HUFFMAN code (RG entry, no external block): ncodes=1, symbol=0, len=0.
+  assert_true(
+    v3_contains(cram, [0x52, 0x47, 0x03, 0x04, 0x01, 0x00, 0x01, 0x00]),
+  )
   let containers = @src.parse_cram_v3_containers(cram)
   assert_eq(containers.length(), 3)
 }

@@ -54,7 +54,6 @@ fn v3_ch_payload_dynamic(
   need_hc : Bool,
   need_pd : Bool,
   need_rs : Bool,
-  need_rg : Bool,
   rg_single_id : Int32,
 ) -> Array[Int32] {
   let has_tags = true // tag_keys always contains "cFC" (cF=3 injection)
@@ -98,9 +97,9 @@ fn v3_ch_payload_dynamic(
   v3_append_bytes(rmap, [0x43, 0x46, 0x03, 0x04, 0x01, 0x03, 0x01, 0x00]) // CF
   v3_rmap_entry(rmap, [0x52, 0x4C], [0x15]) // RL -> EXTERNAL 21
   v3_rmap_entry(rmap, [0x41, 0x50], [0x17]) // AP -> EXTERNAL 23
-  if need_rg && rg_single_id < 0 {
+  if rg_single_id == -2 {
     v3_rmap_entry(rmap, [0x52, 0x47], [0x22]) // RG -> EXTERNAL 34
-  } else if need_rg {
+  } else {
     // Constant single-symbol HUFFMAN with a zero-bit code: every record
     // decodes to the same dictionary id without touching the core block.
     let params = StringBuilder()
@@ -116,10 +115,6 @@ fn v3_ch_payload_dynamic(
     v3_u8(rmap, 0x52)
     v3_u8(rmap, 0x47)
     rmap.write_string(kp.to_string())
-  } else {
-    v3_append_bytes(rmap, [
-      0x52, 0x47, 0x03, 0x08, 0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0x0F, 0x01, 0x00,
-    ]) // RG -> HUFFMAN(-1)
   }
   v3_append_bytes(rmap, [0x4D, 0x46, 0x03, 0x04, 0x01, 0x00, 0x01, 0x00]) // MF
   v3_append_bytes(rmap, [
@@ -757,7 +752,8 @@ pub fn bam_to_cram_v3(
         // single-symbol HUFFMAN code with no external block (samtools does
         // the same for constant int series); several ids need an EXTERNAL
         // series with one itf8 id per record.
-        let mut rg_first : Int32 = -1
+        let mut rg_first : Int32 = 0
+        let mut rg_any = false
         let mut rg_multi = false
         // Read-feature series for soft/hard clips, ref skips and pads.
         let sc_vals = StringBuilder()
@@ -832,11 +828,6 @@ pub fn bam_to_cram_v3(
           tl_values.push(idx)
           ri = ri + 1
         }
-        let rg_single_id : Int32 = if need_rg && !rg_multi {
-          rg_first
-        } else {
-          -2
-        }
         let mut mn0 = -1
         let mut max_end = -1
         let mut total_bases = 0
@@ -872,15 +863,16 @@ pub fn bam_to_cram_v3(
           // TL (tag combination index) and tag values, in pass-1 order. The
           // "cFC" value 3 (bits 0+1) tells the CRAM decoder not to auto-generate
           // MD/NM; the decoder strips the cF tag itself on read-back.
-          if rg_id >= 0 {
-            need_rg = true
-            if rg_first == -1 {
-              rg_first = rg_id
-            } else if rg_first != rg_id {
-              rg_multi = true
-            }
-            v3_itf8(rg_vals, rg_id)
+          // Every record contributes one RG dictionary id (records without
+          // an RG:Z tag contribute -1, the decoder's "no read group" value).
+          if !rg_any {
+            rg_any = true
+            rg_first = rg_id
+          } else if rg_first != rg_id {
+            rg_multi = true
           }
+          need_rg = true
+          v3_itf8(rg_vals, rg_id)
           v3_itf8(tl_vals, tl_values[ri])
           for tag in rec.tags {
             if rg_id >= 0 && tag.name == "RG" && tag.type_code == 'Z' {
@@ -1100,8 +1092,11 @@ pub fn bam_to_cram_v3(
         }
         // The dictionary always contains at least the "cFC" combination.
         let td_str = td.to_string()
+        // -2 = EXTERNAL series; -1 or a dictionary id = constant single-symbol
+        // HUFFMAN (rg_first may be -1 for records without RG:Z tags).
+        let rg_single_id : Int32 = if !rg_multi { rg_first } else { -2 }
         let arr = v3_ch_payload_dynamic(
-          td_str, tag_keys, kinds, need_hc, need_pd, need_rs, need_rg, rg_single_id,
+          td_str, tag_keys, kinds, need_hc, need_pd, need_rs, rg_single_id,
         )
         let sb2 = StringBuilder()
         v3_append_bytes(sb2, arr)
@@ -1112,7 +1107,7 @@ pub fn bam_to_cram_v3(
         // slice header: 1 core block + 12 external series (+ TL, tag value
         // blocks and per-tag length series when tags are present)
         let mut n_extra : Int32 = 1 // TL series
-        if need_rg && rg_single_id < 0 {
+        if rg_single_id == -2 {
           n_extra = n_extra + 1 // RG series (EXTERNAL form only)
         }
         for key in tag_keys {
@@ -1168,7 +1163,7 @@ pub fn bam_to_cram_v3(
         if need_rs {
           v3_itf8(sh, 33) // RS series
         }
-        if need_rg && rg_single_id < 0 {
+        if rg_single_id == -2 {
           v3_itf8(sh, 34) // RG series (EXTERNAL form only)
         }
         v3_itf8(sh, 30) // TL values
@@ -1243,7 +1238,7 @@ pub fn bam_to_cram_v3(
           let rs_str = rs_vals.to_string()
           blocks = blocks + v3_cdata_block(33, rs_str, compression_level)
         }
-        if need_rg && rg_single_id < 0 {
+        if rg_single_id == -2 {
           let rg_str = rg_vals.to_string()
           blocks = blocks + v3_cdata_block(34, rg_str, compression_level)
         }
