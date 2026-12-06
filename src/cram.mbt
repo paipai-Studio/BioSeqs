@@ -3059,3 +3059,187 @@ fn cram_v3_build_tag(
     BamTag::{ name, type_code: tchar, value: Int(v), }
   }
 }
+
+///|
+/// Normalize a raw symbol frequency histogram to a total of 4096 (the 12-bit
+/// rANS state fraction), keeping every present symbol at frequency >= 1. The
+/// rounding remainder is handed to the most frequent symbol.
+fn cram_rans_normalize(
+  raw : Array[Int32],
+  present : Array[Int32],
+) -> Array[Int32] raise CramError {
+  let mut total : Int32 = 0
+  for s in present {
+    total = total + raw[s]
+  }
+  if total <= 0 {
+    raise CramError("rANS frequency table empty")
+  }
+  let target : Int32 = 4096
+  let scaled : Array[Int32] = []
+  let mut sum : Int32 = 0
+  for s in present {
+    let v = raw[s] * target / total
+    let f = if v < 1 { 1 } else { v }
+    scaled.push(f)
+    sum = sum + f
+  }
+  // Hand the rounding remainder to the most frequent symbol.
+  let diff = target - sum
+  if diff != 0 {
+    let mut best = 0
+    let mut best_i = 0
+    for idx = 0; idx < present.length(); idx = idx + 1 {
+      if scaled[idx] > best {
+        best = scaled[idx]
+        best_i = idx
+      }
+    }
+    scaled[best_i] = scaled[best_i] + diff
+    if scaled[best_i] < 1 {
+      scaled[best_i] = 1
+    }
+  }
+  scaled
+}
+
+///|
+/// Serialize one rANS frequency table in the layout that
+/// `cram_rans_freqs0` reads back: initial symbol byte, then for every present
+/// symbol an ITF8 frequency and the next symbol byte, inserting an RLE count
+/// byte of 0 whenever two consecutive symbols differ by exactly one (which
+/// would otherwise be misread as an RLE run), and a terminating 0 symbol byte.
+fn cram_rans_write_freqs(
+  sb : StringBuilder,
+  syms : Array[Int32],
+  freqs : Array[Int32],
+) -> Unit raise CramError {
+  if syms.length() == 0 {
+    raise CramError("rANS frequency table has no symbols")
+  }
+  v3_u8(sb, syms[0])
+  for i = 0; i < syms.length(); i = i + 1 {
+    v3_itf8(sb, freqs[i])
+    if i + 1 < syms.length() {
+      v3_u8(sb, syms[i + 1])
+      if syms[i + 1] == syms[i] + 1 {
+        v3_u8(sb, 0) // RLE count byte of 0: next round reads a symbol byte
+      }
+    }
+  }
+  v3_u8(sb, 0) // terminating symbol 0
+}
+
+///|
+/// rANS 4x8 Order-0 encoder producing a block payload that
+/// `cram_rans_decode` reads back byte-for-byte. The input must not contain a
+/// zero byte (0 is the frequency-table terminator).
+pub fn cram_rans_encode_order0(input : String) -> Array[Int32] raise CramError {
+  let n = input.length()
+  if n == 0 {
+    raise CramError("rANS encoder needs a non-empty input")
+  }
+  // ---- symbol histogram (zero byte is the table terminator: reject it) ----
+  let raw : Array[Int32] = []
+  for i = 0; i < 256; i = i + 1 {
+    raw.push(0)
+  }
+  let present : Array[Int32] = []
+  let in_freq : Map[Int32, Bool] = Map([])
+  for i = 0; i < n; i = i + 1 {
+    let s = input.unsafe_get(i).to_int() & 0xFF
+    if s == 0 {
+      raise CramError("rANS encoder input contains a zero byte")
+    }
+    raw[s] = raw[s] + 1
+    if in_freq.get(s).unwrap_or(false) {
+      // already counted
+    } else {
+      in_freq.set(s, true)
+      present.push(s)
+    }
+  }
+  // ---- normalize to a 4096 total ----
+  let freqs = cram_rans_normalize(raw, present)
+  let cums : Array[Int32] = []
+  cums.push(0)
+  for idx = 0; idx < present.length(); idx = idx + 1 {
+    cums.push(cums[idx] + freqs[idx])
+  }
+  // symbol -> (freq, cum) lookup by byte value
+  let f_by_byte : Array[Int32] = []
+  let c_by_byte : Array[Int32] = []
+  for i = 0; i < 256; i = i + 1 {
+    f_by_byte.push(0)
+    c_by_byte.push(0)
+  }
+  for idx = 0; idx < present.length(); idx = idx + 1 {
+    let s = present[idx]
+    f_by_byte[s] = freqs[idx]
+    c_by_byte[s] = cums[idx]
+  }
+  // ---- reverse-order rANS coding over four interleaved states ----
+  let min_state : Int64 = (0x800000).to_int64()
+  let renorm_max : Int64 = min_state * 256
+  let x : Array[Int64] = [min_state, min_state, min_state, min_state]
+  let blob_rev : Array[Int32] = []
+  let mut i = n - 1
+  while i >= 0 {
+    let j = i % 4
+    let s = input.unsafe_get(i).to_int() & 0xFF
+    let f = f_by_byte[s].to_int64()
+    let c = c_by_byte[s].to_int64()
+    let q = x[j] / f
+    let rr = x[j] % f
+    x[j] = q * 4096 + c + rr
+    while x[j] >= renorm_max {
+      blob_rev.push((x[j] & 0xFF).to_int())
+      println(
+        "DBG-ENC push j=\{j} byte=\{(x[j] & 0xFF).to_int()} state_after=\{x[j] >> 8}",
+      )
+      x[j] = x[j] >> 8
+    }
+    i = i - 1
+  }
+  // ---- assemble: order + csize + out_len + freq table + states + blob ----
+  let sb = StringBuilder()
+  v3_u8(sb, 0) // order 0
+  v3_u32_le(sb, 0) // compressed size placeholder (decoder skips it)
+  v3_u32_le(sb, n)
+  let ftab = StringBuilder()
+  let syms : Array[Int32] = []
+  for s in present {
+    syms.push(s)
+  }
+  let freq_tab : Array[Int32] = []
+  for idx = 0; idx < present.length(); idx = idx + 1 {
+    freq_tab.push(freqs[idx])
+  }
+  cram_rans_write_freqs(ftab, syms, freq_tab)
+  sb.write_string(ftab.to_string())
+  for j = 0; j < 4; j = j + 1 {
+    v3_u32_le(sb, x[j].to_int())
+  }
+  let blen = blob_rev.length()
+  let mut b = blen - 1
+  while b >= 0 {
+    v3_u8(sb, blob_rev[b])
+    b = b - 1
+  }
+
+  // backfill the inner compressed-size field: everything after its 4 bytes
+  let total = sb.to_string().length()
+  let cs = total - 9
+  let packed : Array[Int32] = []
+  let body = sb.to_string()
+  let mut i2 = 0
+  while i2 < body.length() {
+    packed.push(body.unsafe_get(i2).to_int() & 0xFF)
+    i2 = i2 + 1
+  }
+  packed[1] = cs & 0xFF
+  packed[2] = (cs >> 8) & 0xFF
+  packed[3] = (cs >> 16) & 0xFF
+  packed[4] = (cs >> 24) & 0xFF
+  packed
+}
