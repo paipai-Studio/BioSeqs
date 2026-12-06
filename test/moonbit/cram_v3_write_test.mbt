@@ -353,3 +353,58 @@ test "CRAM 3.0 write: splits records into multiple data containers" {
   assert_eq(containers[2].start, 9)
   assert_eq(containers[3].length, 15) // EOF marker container
 }
+
+///|
+/// The reference table embedded in the CRAM SAM header (@SQ lines) maps the
+/// `ref_seq_id` used by data containers to reference names; verified against
+/// a two-reference stream and a multi-container split.
+test "CRAM 3.0 write: reference map associates containers with names" {
+  let ref1 = "CCGTAATGCCTTTCCCTAACAGAGTTTTTCGAACTCGTGTTGTCGAGCGACGGAATTAGATCAGTTAAATGGCAGAAAACTGGCAGGGCTTTTAGTCGTG"
+  let ref2 = "TTGACCTACAGGATCCTTAAGGCATTTCGGATCCGTAAGCTTACGGCATTGCCTAGGACCTTAAGGCGGATCCTTAGCATTGCCTAGGACCTTAAGC"
+  let sam = "@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:100\n@SQ\tSN:chr2\tLN:100\n" +
+    "a1\t0\tchr1\t1\t60\t10M\t*\t0\t0\t" +
+    ref1[0:10].to_owned() +
+    "\tIIIIIIIIII\n" +
+    "b1\t0\tchr2\t1\t60\t10M\t*\t0\t0\t" +
+    ref2[0:10].to_owned() +
+    "\tIIIIIIIIII\n"
+  let ref_fa = ">chr1\n" + ref1 + "\n>chr2\n" + ref2 + "\n"
+  let bam = @src.sam_to_bam(sam)
+  let cram = @src.bam_to_cram_v3(bam, reference=ref_fa)
+  let rmap = @src.parse_cram_v3_reference_map(cram)
+  assert_eq(rmap.get(0).unwrap_or(""), "chr1")
+  assert_eq(rmap.get(1).unwrap_or(""), "chr2")
+  let containers = @src.parse_cram_v3_containers(cram)
+  // two data containers, one per reference
+  assert_eq(containers.length(), 4) // SAM header + 2 data + EOF marker
+  assert_eq(containers[1].ref_seq_id, 0)
+  assert_eq(containers[2].ref_seq_id, 1)
+  // the data container for chr1 associates with its reference name
+  assert_eq(rmap.get(containers[1].ref_seq_id).unwrap_or(""), "chr1")
+}
+
+///|
+/// When an @RG dictionary exists and RG:Z is the record's last tag, the RG:Z
+/// tag is lifted into the RG data series (one itf8 dictionary id per record)
+/// and removed from the tag set; the decoder rebuilds it after all other tags
+/// from the @RG header. Verified out-of-tree with samtools.
+test "CRAM 3.0 write: RG:Z goes through the RG series when @RG exists" {
+  let refseq = "CCGTAATGCCTTTCCCTAACAGAGTTTTTCGAACTCGTGTTGTCGAGCGACGGAATTAGATCAGTTAAATGGCAGAAAACTGGCAGGGCTTTTAGTCGTG"
+  let sam = "@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:100\n@RG\tID:grp1\n" +
+    "rg\t0\tchr1\t1\t60\t10M\t*\t0\t0\t" +
+    refseq[0:10].to_owned() +
+    "\tIIIIIIIIII\tNM:i:0\tAS:i:20\tRG:Z:grp1\n"
+  let ref_fa = ">chr1\n" + refseq + "\n"
+  let bam = @src.sam_to_bam(sam)
+  let cram = @src.bam_to_cram_v3(bam, reference=ref_fa)
+  // TD dictionary must no longer carry "RGZ": combination is "NMC"+"ASC"+"cFC".
+  assert_true(
+    v3_contains(cram, [
+      0x4E, 0x4D, 0x43, 0x41, 0x53, 0x43, 0x63, 0x46, 0x43, 0x00,
+    ]),
+  )
+  // RG series block (content id 34) carries itf8(0).
+  assert_true(v3_contains(cram, [0x00, 0x04, 0x22, 0x01, 0x01, 0x00]))
+  let containers = @src.parse_cram_v3_containers(cram)
+  assert_eq(containers.length(), 3)
+}

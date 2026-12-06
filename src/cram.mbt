@@ -2550,3 +2550,58 @@ pub fn cram_slice_reference_md5(
   }
   cram_md5(window.to_string())
 }
+
+///|
+/// Parse the reference sequence table embedded in a CRAM 3.0 stream: the SAM
+/// header inside the file-definition container's first block carries one @SQ
+/// line per reference, in the same order as the `ref_seq_id` used by the data
+/// containers. Returns ref_seq_id -> reference name.
+pub fn parse_cram_v3_reference_map(
+  data : String,
+) -> Map[Int32, String] raise CramError {
+  let containers = parse_cram_v3_containers(data)
+  if containers.length() == 0 {
+    raise CramError("CRAM data has no containers")
+  }
+  // The file-definition container holds the gzip SAM header block followed
+  // by an all-zero blank padding block (also content_type 0); keep the first.
+  let mut hdr_block : CramBlockInfo? = None
+  for b in containers[0].blocks {
+    if b.content_type == 0 {
+      match hdr_block {
+        Some(_) => ()
+        None => hdr_block = Some(b)
+      }
+    }
+  }
+  let hb = match hdr_block {
+    Some(b) => b
+    None =>
+      raise CramError("CRAM file-definition container without a header block")
+  }
+  let payload = cram_block_payload(data, hb)
+  // The SAM header block stores an int32 length prefix before the text.
+  if payload.length() < 4 {
+    raise CramError("CRAM SAM header block too short")
+  }
+  let text = payload[4:payload.length()].to_owned()
+  let map : Map[Int32, String] = Map([])
+  let mut id : Int32 = 0
+  for line in text.split("\n").to_array() {
+    if line.has_prefix("@SQ") {
+      let mut name = ""
+      let mut seen = false
+      for field in line.split("\t").to_array() {
+        if field.has_prefix("SN:") {
+          name = field[3:field.length()].to_owned()
+          seen = true
+        }
+      }
+      if seen && name.length() > 0 {
+        map.set(id, name)
+      }
+      id = id + 1
+    }
+  }
+  map
+}

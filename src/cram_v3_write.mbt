@@ -54,6 +54,7 @@ fn v3_ch_payload_dynamic(
   need_hc : Bool,
   need_pd : Bool,
   need_rs : Bool,
+  need_rg : Bool,
 ) -> Array[Int32] {
   let has_tags = true // tag_keys always contains "cFC" (cF=3 injection)
   let sb = StringBuilder()
@@ -96,9 +97,13 @@ fn v3_ch_payload_dynamic(
   v3_append_bytes(rmap, [0x43, 0x46, 0x03, 0x04, 0x01, 0x03, 0x01, 0x00]) // CF
   v3_rmap_entry(rmap, [0x52, 0x4C], [0x15]) // RL -> EXTERNAL 21
   v3_rmap_entry(rmap, [0x41, 0x50], [0x17]) // AP -> EXTERNAL 23
-  v3_append_bytes(rmap, [
-    0x52, 0x47, 0x03, 0x08, 0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0x0F, 0x01, 0x00,
-  ]) // RG -> HUFFMAN(-1)
+  if need_rg {
+    v3_rmap_entry(rmap, [0x52, 0x47], [0x22]) // RG -> EXTERNAL 34
+  } else {
+    v3_append_bytes(rmap, [
+      0x52, 0x47, 0x03, 0x08, 0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0x0F, 0x01, 0x00,
+    ]) // RG -> HUFFMAN(-1)
+  }
   v3_append_bytes(rmap, [0x4D, 0x46, 0x03, 0x04, 0x01, 0x00, 0x01, 0x00]) // MF
   v3_append_bytes(rmap, [
     0x4E, 0x53, 0x03, 0x08, 0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0x0F, 0x01, 0x00,
@@ -141,6 +146,8 @@ fn v3_ch_payload_dynamic(
   if need_rs {
     n_entries = n_entries + 1
   }
+  // need_rg swaps the RG entry in place (HUFFMAN(-1) -> EXTERNAL 34), it does
+  // not add a new one.
   v3_itf8(sb, v3_itf8_len(n_entries) + rmap.to_string().length())
   v3_itf8(sb, n_entries)
   sb.write_string(rmap.to_string())
@@ -482,6 +489,20 @@ fn v3_block(
 }
 
 ///|
+/// Encode a data-series (EXTERNAL) block with gzip compression, falling back
+/// to RAW (stored) when the deflate stream does not actually shrink the
+/// payload (small blocks would only grow by the gzip framing). Mirrors
+/// htslib's cram_compress_block behaviour of keeping the smaller encoding.
+fn v3_cdata_block(content_id : Int32, payload : String) -> String {
+  let gz = gzip_compress(payload)
+  if gz.length() < payload.length() {
+    v3_block(1, 4, content_id, gz, payload.length())
+  } else {
+    v3_block(0, 4, content_id, payload, payload.length())
+  }
+}
+
+///|
 fn v3_container_header(
   length : Int32,
   ref_seq_id : Int32,
@@ -635,6 +656,19 @@ pub fn bam_to_cram_v3(
   out.write_string(b0)
   out.write_string(b1)
   // ---- data containers, one per reference id (per-container CH) ----
+  // Read-group dictionary from the @RG header lines (order = CRAM RG id).
+  let rg_ids : Map[String, Int32] = Map([])
+  let mut rg_next = 0
+  for line in bam.header.text.split("\n").to_array() {
+    if line.has_prefix("@RG") {
+      for field in line.split("\t").to_array() {
+        if field.has_prefix("ID:") {
+          rg_ids.set(field[3:field.length()].to_owned(), rg_next)
+          rg_next = rg_next + 1
+        }
+      }
+    }
+  }
   let nref = bam.header.references.length()
   let mut rid = 0
   while rid < nref {
@@ -683,6 +717,8 @@ pub fn bam_to_cram_v3(
         let tag_len_blocks : Map[String, StringBuilder] = Map([])
         let kinds : Map[String, Int32] = Map([])
         let tl_vals = StringBuilder()
+        let rg_vals = StringBuilder()
+        let mut need_rg = false
         // Read-feature series for soft/hard clips, ref skips and pads.
         let sc_vals = StringBuilder()
         let hc_vals = StringBuilder()
@@ -694,8 +730,28 @@ pub fn bam_to_cram_v3(
         let mut ri = 0
         while ri < reads.length() {
           let rec = reads[ri]
+          // RG:Z may be lifted out of the tag set into the RG data series
+          // when it is the record's last auxiliary tag and its value is
+          // present in the @RG dictionary; the decoder rebuilds it after all
+          // other tags, which matches the input only in that position.
+          let rg_id : Int32 = if rec.tags.length() > 0 {
+            let last = rec.tags[rec.tags.length() - 1]
+            if last.name == "RG" && last.type_code == 'Z' {
+              match last.value {
+                Str(v) => rg_ids.get(v).unwrap_or(-1)
+                _ => -1
+              }
+            } else {
+              -1
+            }
+          } else {
+            -1
+          }
           let combo = StringBuilder()
           for tag in rec.tags {
+            if rg_id >= 0 && tag.name == "RG" && tag.type_code == 'Z' {
+              continue
+            }
             let key = v3_tag_key(tag)
             combo.write_string(key)
             match tag_key_idx.get(key) {
@@ -755,11 +811,31 @@ pub fn bam_to_cram_v3(
         ri = 0
         while ri < reads.length() {
           let rec = reads[ri]
+          let rg_id : Int32 = if rec.tags.length() > 0 {
+            let last = rec.tags[rec.tags.length() - 1]
+            if last.name == "RG" && last.type_code == 'Z' {
+              match last.value {
+                Str(v) => rg_ids.get(v).unwrap_or(-1)
+                _ => -1
+              }
+            } else {
+              -1
+            }
+          } else {
+            -1
+          }
           // TL (tag combination index) and tag values, in pass-1 order. The
           // "cFC" value 3 (bits 0+1) tells the CRAM decoder not to auto-generate
           // MD/NM; the decoder strips the cF tag itself on read-back.
+          if rg_id >= 0 {
+            need_rg = true
+            v3_itf8(rg_vals, rg_id)
+          }
           v3_itf8(tl_vals, tl_values[ri])
           for tag in rec.tags {
+            if rg_id >= 0 && tag.name == "RG" && tag.type_code == 'Z' {
+              continue
+            }
             let tc = v3_cram_tag_type(tag)
             let key = v3_tag_key(tag)
             if tc == 'Z' || tc == 'H' {
@@ -975,7 +1051,7 @@ pub fn bam_to_cram_v3(
         // The dictionary always contains at least the "cFC" combination.
         let td_str = td.to_string()
         let arr = v3_ch_payload_dynamic(
-          td_str, tag_keys, kinds, need_hc, need_pd, need_rs,
+          td_str, tag_keys, kinds, need_hc, need_pd, need_rs, need_rg,
         )
         let sb2 = StringBuilder()
         v3_append_bytes(sb2, arr)
@@ -986,6 +1062,9 @@ pub fn bam_to_cram_v3(
         // slice header: 1 core block + 12 external series (+ TL, tag value
         // blocks and per-tag length series when tags are present)
         let mut n_extra : Int32 = 1 // TL series
+        if need_rg {
+          n_extra = n_extra + 1 // RG series
+        }
         for key in tag_keys {
           let k_extra : Int32 = if kinds.get(key).unwrap_or(0) == 1 {
             2
@@ -1039,6 +1118,9 @@ pub fn bam_to_cram_v3(
         if need_rs {
           v3_itf8(sh, 33) // RS series
         }
+        if need_rg {
+          v3_itf8(sh, 34) // RG series
+        }
         v3_itf8(sh, 30) // TL values
         for key in tag_keys {
           let kid = v3_key_int(key)
@@ -1068,18 +1150,18 @@ pub fn bam_to_cram_v3(
         let fp_str = fp_vals.to_string()
         let bs_str = bs_vals.to_string()
         let dl_str = dl_vals.to_string()
-        let rn_block = v3_block(0, 4, 11, rn_str, rn_str.length())
-        let qs_block = v3_block(0, 4, 12, qs_str, qs_str.length())
-        let in_block = v3_block(0, 4, 13, in_str, in_str.length())
-        let ap_block = v3_block(0, 4, 23, ap_str, ap_str.length())
-        let rl_block = v3_block(0, 4, 21, rl_str, rl_str.length())
-        let bf_block = v3_block(0, 4, 15, bf_str, bf_str.length())
-        let mq_block = v3_block(0, 4, 22, mq_str, mq_str.length())
-        let fn_block = v3_block(0, 4, 25, fn_str, fn_str.length())
-        let fc_block = v3_block(0, 4, 26, fc_str, fc_str.length())
-        let fp_block = v3_block(0, 4, 27, fp_str, fp_str.length())
-        let bs_block = v3_block(0, 4, 28, bs_str, bs_str.length())
-        let dl_block = v3_block(0, 4, 29, dl_str, dl_str.length())
+        let rn_block = v3_cdata_block(11, rn_str)
+        let qs_block = v3_cdata_block(12, qs_str)
+        let in_block = v3_cdata_block(13, in_str)
+        let ap_block = v3_cdata_block(23, ap_str)
+        let rl_block = v3_cdata_block(21, rl_str)
+        let bf_block = v3_cdata_block(15, bf_str)
+        let mq_block = v3_cdata_block(22, mq_str)
+        let fn_block = v3_cdata_block(25, fn_str)
+        let fc_block = v3_cdata_block(26, fc_str)
+        let fp_block = v3_cdata_block(27, fp_str)
+        let bs_block = v3_cdata_block(28, bs_str)
+        let dl_block = v3_cdata_block(29, dl_str)
         let mut blocks = ch_block +
           sh_block +
           core_block +
@@ -1097,30 +1179,33 @@ pub fn bam_to_cram_v3(
           dl_block
         if sc_vals.to_string().length() > 0 {
           let sc_str = sc_vals.to_string()
-          blocks = blocks + v3_block(0, 4, 14, sc_str, sc_str.length())
+          blocks = blocks + v3_cdata_block(14, sc_str)
         }
         if need_hc {
           let hc_str = hc_vals.to_string()
-          blocks = blocks + v3_block(0, 4, 31, hc_str, hc_str.length())
+          blocks = blocks + v3_cdata_block(31, hc_str)
         }
         if need_pd {
           let pd_str = pd_vals.to_string()
-          blocks = blocks + v3_block(0, 4, 32, pd_str, pd_str.length())
+          blocks = blocks + v3_cdata_block(32, pd_str)
         }
         if need_rs {
           let rs_str = rs_vals.to_string()
-          blocks = blocks + v3_block(0, 4, 33, rs_str, rs_str.length())
+          blocks = blocks + v3_cdata_block(33, rs_str)
+        }
+        if need_rg {
+          let rg_str = rg_vals.to_string()
+          blocks = blocks + v3_cdata_block(34, rg_str)
         }
         let tl_str = tl_vals.to_string()
-        blocks = blocks + v3_block(0, 4, 30, tl_str, tl_str.length())
+        blocks = blocks + v3_cdata_block(30, tl_str)
         for key in tag_keys {
           let kid = v3_key_int(key)
           if kinds.get(key).unwrap_or(0) == 1 {
             match tag_len_blocks.get(key) {
               Some(lb) => {
                 let ls = lb.to_string()
-                blocks = blocks +
-                  v3_block(0, 4, kid | 0x1000000, ls, ls.length())
+                blocks = blocks + v3_cdata_block(kid | 0x1000000, ls)
               }
               None => ()
             }
@@ -1128,7 +1213,7 @@ pub fn bam_to_cram_v3(
           match tag_val_blocks.get(key) {
             Some(sb) => {
               let vs = sb.to_string()
-              blocks = blocks + v3_block(0, 4, kid, vs, vs.length())
+              blocks = blocks + v3_cdata_block(kid, vs)
             }
             None => ()
           }
