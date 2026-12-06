@@ -123,9 +123,10 @@ test "CRAM 3.0 write: supports reverse-strand read with insertion" {
 }
 
 ///|
-/// Soft-clipped reads are outside the stage-2 subset (only M/=/X/I/D are
-/// supported); they must raise `CramError` rather than be silently mis-encoded.
-test "CRAM 3.0 write: rejects soft-clipped reads" {
+/// Soft-clipped reads are supported via the SC series (FC='S', clipped SEQ
+/// bytes NUL-terminated in the BYTE_ARRAY_STOP series); the full SEQ
+/// round-trips. Verified out-of-tree with samtools.
+test "CRAM 3.0 write: supports soft-clipped reads" {
   let refseq = "CCGTAATGCCTTTCCCTAACAGAGTTTTTCGAACTCGTGTTGTCGAGCGACGGAATTAGATCAGTTAAATGGCAGAAAACTGGCAGGGCTTTTAGTCGTG"
   // 3S7M : three soft-clipped bases then 7 matches
   let read = "AAA" + refseq[0:7].to_owned()
@@ -135,13 +136,11 @@ test "CRAM 3.0 write: rejects soft-clipped reads" {
     "\tIIIIIIIIII\n"
   let ref_fa = ">chr1\n" + refseq + "\n"
   let bam = @src.sam_to_bam(sam)
-  let raised = try {
-    ignore(@src.bam_to_cram_v3(bam, reference=ref_fa))
-    false
-  } catch {
-    @src.CramError(_) => true
-  }
-  assert_true(raised)
+  let cram = @src.bam_to_cram_v3(bam, reference=ref_fa)
+  // The repo-side parser does not consume the SC series yet; assert the
+  // structure instead (SC block, content id 14, with the clipped bases).
+  assert_true(v3_contains(cram, [0x00, 0x04, 0x0E, 0x04, 0x04]))
+  assert_true(v3_contains(cram, [0x41, 0x41, 0x41, 0x00])) // "AAA" + NUL
 }
 
 ///|
@@ -260,8 +259,10 @@ test "CRAM 3.0 write: supports auxiliary tags" {
 
 ///|
 /// Integer tag values cross the 8/16/32-bit boundaries (and negatives), each
-/// stored with the narrowest BAM aux type; the writer refuses B-array tags.
-test "CRAM 3.0 write: integer tag widths and unsupported tag kinds" {
+/// stored with the narrowest BAM aux type; B-array tags are encoded like
+/// samtools (BYTE_ARRAY_LEN with length and value interleaved in one series),
+/// verified out-of-tree with samtools.
+test "CRAM 3.0 write: integer tag widths and B-array tags" {
   let refseq = "CCGTAATGCCTTTCCCTAACAGAGTTTTTCGAACTCGTGTTGTCGAGCGACGGAATTAGATCAGTTAAATGGCAGAAAACTGGCAGGGCTTTTAGTCGTG"
   let sam = "@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:100\n" +
     "i1\t0\tchr1\t1\t60\t10M\t*\t0\t0\t" +
@@ -283,17 +284,72 @@ test "CRAM 3.0 write: integer tag widths and unsupported tag kinds" {
   )
   let recs = @src.parse_cram_v3_records(cram, refseq)
   assert_eq(recs.length(), 2)
-  // B-array tags must be rejected with a clear error.
-  let sam_bad = "@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:100\n" +
+  // B-array tag round-trips through the writer.
+  let sam_b = "@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:100\n" +
     "b1\t0\tchr1\t1\t60\t10M\t*\t0\t0\t" +
     refseq[0:10].to_owned() +
-    "\tIIIIIIIIII\tBC:B:i,1,2,3\n"
-  let bam_bad = @src.sam_to_bam(sam_bad)
-  let raised = try {
-    ignore(@src.bam_to_cram_v3(bam_bad, reference=ref_fa))
-    false
-  } catch {
-    @src.CramError(_) => true
-  }
-  assert_true(raised)
+    "\tIIIIIIIIII\tBC:B:i,1,2,3\tZD:B:f,1.5,-2.0\n"
+  let bam_b = @src.sam_to_bam(sam_b)
+  let cram_b = @src.bam_to_cram_v3(bam_b, reference=ref_fa)
+  assert_true(
+    v3_contains(cram_b, [
+      0x42, 0x43, 0x42, 0x5A, 0x44, 0x42, 0x63, 0x46, 0x43, 0x00,
+    ]),
+  )
+  let recs_b = @src.parse_cram_v3_records(cram_b, refseq)
+  assert_eq(recs_b.length(), 1)
+}
+
+///|
+/// A (char) and f (float32) tags are stored verbatim with the BAM type code
+/// preserved; verified out-of-tree with samtools.
+test "CRAM 3.0 write: A and f tags" {
+  let refseq = "CCGTAATGCCTTTCCCTAACAGAGTTTTTCGAACTCGTGTTGTCGAGCGACGGAATTAGATCAGTTAAATGGCAGAAAACTGGCAGGGCTTTTAGTCGTG"
+  let sam = "@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:100\n" +
+    "af\t0\tchr1\t1\t60\t10M\t*\t0\t0\t" +
+    refseq[0:10].to_owned() +
+    "\tIIIIIIIIII\tXA:A:Z\tYF:f:1.5\n"
+  let ref_fa = ">chr1\n" + refseq + "\n"
+  let bam = @src.sam_to_bam(sam)
+  let cram = @src.bam_to_cram_v3(bam, reference=ref_fa)
+  assert_true(
+    v3_contains(cram, [
+      0x58, 0x41, 0x41, 0x59, 0x46, 0x66, 0x63, 0x46, 0x43, 0x00,
+    ]),
+  )
+  let recs = @src.parse_cram_v3_records(cram, refseq)
+  assert_eq(recs.length(), 1)
+}
+
+///|
+/// Records within one reference are split into multiple data containers of at
+/// most `records_per_slice` records (htslib's SEQS_PER_SLICE default is 10000);
+/// each container carries its own compression header, tag dictionary and slice.
+/// Verified out-of-tree with samtools (3 containers decoded record-for-record).
+test "CRAM 3.0 write: splits records into multiple data containers" {
+  let refseq = "CCGTAATGCCTTTCCCTAACAGAGTTTTTCGAACTCGTGTTGTCGAGCGACGGAATTAGATCAGTTAAATGGCAGAAAACTGGCAGGGCTTTTAGTCGTG"
+  let sam = "@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:100\n" +
+    "w1\t0\tchr1\t1\t60\t10M\t*\t0\t0\t" +
+    refseq[0:10].to_owned() +
+    "\tIIIIIIIIII\tAS:i:20\n" +
+    "w2\t0\tchr1\t5\t60\t10M\t*\t0\t0\t" +
+    refseq[4:14].to_owned() +
+    "\tIIIIIIIIII\tAS:i:18\n" +
+    "w3\t0\tchr1\t9\t60\t3S7M\t*\t0\t0\t" +
+    "AAA" +
+    refseq[8:15].to_owned() +
+    "\tIIIIIIIIII\n"
+  let ref_fa = ">chr1\n" + refseq + "\n"
+  let bam = @src.sam_to_bam(sam)
+  let cram = @src.bam_to_cram_v3(bam, reference=ref_fa, records_per_slice=2)
+  // file-definition header + 2 data containers (2 records, then 1 record)
+  let containers = @src.parse_cram_v3_containers(cram)
+  // The trailing EOF marker container is parsed as well.
+  assert_eq(containers.length(), 4)
+  assert_eq(containers[0].num_records, 0) // SAM header container
+  assert_eq(containers[1].num_records, 2)
+  assert_eq(containers[2].num_records, 1)
+  assert_eq(containers[1].start, 1)
+  assert_eq(containers[2].start, 9)
+  assert_eq(containers[3].length, 15) // EOF marker container
 }
