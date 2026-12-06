@@ -55,6 +55,7 @@ fn v3_ch_payload_dynamic(
   need_pd : Bool,
   need_rs : Bool,
   need_rg : Bool,
+  rg_single_id : Int32,
 ) -> Array[Int32] {
   let has_tags = true // tag_keys always contains "cFC" (cF=3 injection)
   let sb = StringBuilder()
@@ -97,8 +98,24 @@ fn v3_ch_payload_dynamic(
   v3_append_bytes(rmap, [0x43, 0x46, 0x03, 0x04, 0x01, 0x03, 0x01, 0x00]) // CF
   v3_rmap_entry(rmap, [0x52, 0x4C], [0x15]) // RL -> EXTERNAL 21
   v3_rmap_entry(rmap, [0x41, 0x50], [0x17]) // AP -> EXTERNAL 23
-  if need_rg {
+  if need_rg && rg_single_id < 0 {
     v3_rmap_entry(rmap, [0x52, 0x47], [0x22]) // RG -> EXTERNAL 34
+  } else if need_rg {
+    // Constant single-symbol HUFFMAN with a zero-bit code: every record
+    // decodes to the same dictionary id without touching the core block.
+    let params = StringBuilder()
+    v3_itf8(params, 1)
+    v3_itf8(params, rg_single_id)
+    v3_itf8(params, 1)
+    v3_itf8(params, 0)
+    let ps = params.to_string()
+    let kp = StringBuilder()
+    v3_u8(kp, 3) // encoding = HUFFMAN
+    v3_itf8(kp, ps.length())
+    kp.write_string(ps)
+    v3_u8(rmap, 0x52)
+    v3_u8(rmap, 0x47)
+    rmap.write_string(kp.to_string())
   } else {
     v3_append_bytes(rmap, [
       0x52, 0x47, 0x03, 0x08, 0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0x0F, 0x01, 0x00,
@@ -493,12 +510,21 @@ fn v3_block(
 /// to RAW (stored) when the deflate stream does not actually shrink the
 /// payload (small blocks would only grow by the gzip framing). Mirrors
 /// htslib's cram_compress_block behaviour of keeping the smaller encoding.
-fn v3_cdata_block(content_id : Int32, payload : String) -> String {
-  let gz = gzip_compress(payload)
-  if gz.length() < payload.length() {
-    v3_block(1, 4, content_id, gz, payload.length())
-  } else {
+fn v3_cdata_block(
+  content_id : Int32,
+  payload : String,
+  level : Int32,
+) -> String {
+  if level == 0 {
+    // Level 0 disables deflate for data-series blocks (kept stored).
     v3_block(0, 4, content_id, payload, payload.length())
+  } else {
+    let gz = gzip_compress(payload)
+    if gz.length() < payload.length() {
+      v3_block(1, 4, content_id, gz, payload.length())
+    } else {
+      v3_block(0, 4, content_id, payload, payload.length())
+    }
   }
 }
 
@@ -617,6 +643,7 @@ pub fn bam_to_cram_v3(
   bam : BamFile,
   reference~ : String,
   records_per_slice~ : Int32 = 10000,
+  compression_level~ : Int32 = 6,
 ) -> String raise CramError {
   let ref_seqs : Map[String, String] = Map([])
   for r in parse_fasta(reference) {
@@ -669,6 +696,13 @@ pub fn bam_to_cram_v3(
       }
     }
   }
+  let mut dbg_total_tags = 0
+  for rec0 in bam.records {
+    dbg_total_tags = dbg_total_tags + rec0.tags.length()
+  }
+  println(
+    "DBG-ENTR total tags across records: \{dbg_total_tags} records=\{bam.records.length()}",
+  )
   let nref = bam.header.references.length()
   let mut rid = 0
   while rid < nref {
@@ -719,6 +753,12 @@ pub fn bam_to_cram_v3(
         let tl_vals = StringBuilder()
         let rg_vals = StringBuilder()
         let mut need_rg = false
+        // A single distinct RG id lets the RG series use a constant
+        // single-symbol HUFFMAN code with no external block (samtools does
+        // the same for constant int series); several ids need an EXTERNAL
+        // series with one itf8 id per record.
+        let mut rg_first : Int32 = -1
+        let mut rg_multi = false
         // Read-feature series for soft/hard clips, ref skips and pads.
         let sc_vals = StringBuilder()
         let hc_vals = StringBuilder()
@@ -792,6 +832,11 @@ pub fn bam_to_cram_v3(
           tl_values.push(idx)
           ri = ri + 1
         }
+        let rg_single_id : Int32 = if need_rg && !rg_multi {
+          rg_first
+        } else {
+          -2
+        }
         let mut mn0 = -1
         let mut max_end = -1
         let mut total_bases = 0
@@ -829,6 +874,11 @@ pub fn bam_to_cram_v3(
           // MD/NM; the decoder strips the cF tag itself on read-back.
           if rg_id >= 0 {
             need_rg = true
+            if rg_first == -1 {
+              rg_first = rg_id
+            } else if rg_first != rg_id {
+              rg_multi = true
+            }
             v3_itf8(rg_vals, rg_id)
           }
           v3_itf8(tl_vals, tl_values[ri])
@@ -1051,7 +1101,7 @@ pub fn bam_to_cram_v3(
         // The dictionary always contains at least the "cFC" combination.
         let td_str = td.to_string()
         let arr = v3_ch_payload_dynamic(
-          td_str, tag_keys, kinds, need_hc, need_pd, need_rs, need_rg,
+          td_str, tag_keys, kinds, need_hc, need_pd, need_rs, need_rg, rg_single_id,
         )
         let sb2 = StringBuilder()
         v3_append_bytes(sb2, arr)
@@ -1062,8 +1112,8 @@ pub fn bam_to_cram_v3(
         // slice header: 1 core block + 12 external series (+ TL, tag value
         // blocks and per-tag length series when tags are present)
         let mut n_extra : Int32 = 1 // TL series
-        if need_rg {
-          n_extra = n_extra + 1 // RG series
+        if need_rg && rg_single_id < 0 {
+          n_extra = n_extra + 1 // RG series (EXTERNAL form only)
         }
         for key in tag_keys {
           let k_extra : Int32 = if kinds.get(key).unwrap_or(0) == 1 {
@@ -1118,8 +1168,8 @@ pub fn bam_to_cram_v3(
         if need_rs {
           v3_itf8(sh, 33) // RS series
         }
-        if need_rg {
-          v3_itf8(sh, 34) // RG series
+        if need_rg && rg_single_id < 0 {
+          v3_itf8(sh, 34) // RG series (EXTERNAL form only)
         }
         v3_itf8(sh, 30) // TL values
         for key in tag_keys {
@@ -1150,18 +1200,18 @@ pub fn bam_to_cram_v3(
         let fp_str = fp_vals.to_string()
         let bs_str = bs_vals.to_string()
         let dl_str = dl_vals.to_string()
-        let rn_block = v3_cdata_block(11, rn_str)
-        let qs_block = v3_cdata_block(12, qs_str)
-        let in_block = v3_cdata_block(13, in_str)
-        let ap_block = v3_cdata_block(23, ap_str)
-        let rl_block = v3_cdata_block(21, rl_str)
-        let bf_block = v3_cdata_block(15, bf_str)
-        let mq_block = v3_cdata_block(22, mq_str)
-        let fn_block = v3_cdata_block(25, fn_str)
-        let fc_block = v3_cdata_block(26, fc_str)
-        let fp_block = v3_cdata_block(27, fp_str)
-        let bs_block = v3_cdata_block(28, bs_str)
-        let dl_block = v3_cdata_block(29, dl_str)
+        let rn_block = v3_cdata_block(11, rn_str, compression_level)
+        let qs_block = v3_cdata_block(12, qs_str, compression_level)
+        let in_block = v3_cdata_block(13, in_str, compression_level)
+        let ap_block = v3_cdata_block(23, ap_str, compression_level)
+        let rl_block = v3_cdata_block(21, rl_str, compression_level)
+        let bf_block = v3_cdata_block(15, bf_str, compression_level)
+        let mq_block = v3_cdata_block(22, mq_str, compression_level)
+        let fn_block = v3_cdata_block(25, fn_str, compression_level)
+        let fc_block = v3_cdata_block(26, fc_str, compression_level)
+        let fp_block = v3_cdata_block(27, fp_str, compression_level)
+        let bs_block = v3_cdata_block(28, bs_str, compression_level)
+        let dl_block = v3_cdata_block(29, dl_str, compression_level)
         let mut blocks = ch_block +
           sh_block +
           core_block +
@@ -1179,33 +1229,37 @@ pub fn bam_to_cram_v3(
           dl_block
         if sc_vals.to_string().length() > 0 {
           let sc_str = sc_vals.to_string()
-          blocks = blocks + v3_cdata_block(14, sc_str)
+          blocks = blocks + v3_cdata_block(14, sc_str, compression_level)
         }
         if need_hc {
           let hc_str = hc_vals.to_string()
-          blocks = blocks + v3_cdata_block(31, hc_str)
+          blocks = blocks + v3_cdata_block(31, hc_str, compression_level)
         }
         if need_pd {
           let pd_str = pd_vals.to_string()
-          blocks = blocks + v3_cdata_block(32, pd_str)
+          blocks = blocks + v3_cdata_block(32, pd_str, compression_level)
         }
         if need_rs {
           let rs_str = rs_vals.to_string()
-          blocks = blocks + v3_cdata_block(33, rs_str)
+          blocks = blocks + v3_cdata_block(33, rs_str, compression_level)
         }
-        if need_rg {
+        if need_rg && rg_single_id < 0 {
           let rg_str = rg_vals.to_string()
-          blocks = blocks + v3_cdata_block(34, rg_str)
+          blocks = blocks + v3_cdata_block(34, rg_str, compression_level)
         }
         let tl_str = tl_vals.to_string()
-        blocks = blocks + v3_cdata_block(30, tl_str)
+        println(
+          "DBG-TLW tl_bytes=\{tl_str.length()} first=\{tl_str.unsafe_get(0).to_int() & 0xFF} nrec=\{reads.length()}",
+        )
+        blocks = blocks + v3_cdata_block(30, tl_str, compression_level)
         for key in tag_keys {
           let kid = v3_key_int(key)
           if kinds.get(key).unwrap_or(0) == 1 {
             match tag_len_blocks.get(key) {
               Some(lb) => {
                 let ls = lb.to_string()
-                blocks = blocks + v3_cdata_block(kid | 0x1000000, ls)
+                blocks = blocks +
+                  v3_cdata_block(kid | 0x1000000, ls, compression_level)
               }
               None => ()
             }
@@ -1213,7 +1267,7 @@ pub fn bam_to_cram_v3(
           match tag_val_blocks.get(key) {
             Some(sb) => {
               let vs = sb.to_string()
-              blocks = blocks + v3_cdata_block(kid, vs)
+              blocks = blocks + v3_cdata_block(kid, vs, compression_level)
             }
             None => ()
           }

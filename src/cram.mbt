@@ -781,7 +781,10 @@ fn cram_expect_itf8(
 ) -> (Int32, Int32) raise CramError {
   let (v, p) = itf8_decode(data, pos)
   if p == pos {
-    raise CramError("truncated or invalid ITF8 at offset \{pos}")
+    let dbg_end = if pos + 8 < data.length() { pos + 8 } else { data.length() }
+    raise CramError(
+      "truncated or invalid ITF8 at offset \{pos} bytes=\{data[pos:dbg_end].to_owned()} total=\{data.length()}",
+    )
   }
   (v, p)
 }
@@ -1828,6 +1831,9 @@ pub struct CramV3Record {
   seq : String
   qual : String
   cigar : String
+  /// Auxiliary tags decoded from the TL/TD/tag-encoding-map machinery plus
+  /// the RG series rebuild (may be empty for streams without tags).
+  tags : Array[BamTag]
 }
 
 ///|
@@ -1926,6 +1932,38 @@ pub fn parse_cram_v3_records_multi(
           }
           z
         }
+      }
+      // Auxiliary tags: TL combination per record + TD dictionary + per-key
+      // value cursors; the RG series rebuilds RG:Z from the @RG dictionary.
+      let tl_vals = tl_values_from_encoding(ch, count, core, ext)
+      let rec_tags = cram_v3_decode_record_tags(ch, tl_vals, count, core, ext)
+      // RG series rebuild: one dictionary id per record, reconstructed as an
+      // RG:Z tag appended after all other tags (decoder semantics).
+      match cram_series_lookup(ch, "RG") {
+        Some(rg_enc) => {
+          let rg_ids = cram_decode_int_encoding(
+            rg_enc.codec,
+            rg_enc.params,
+            "RG",
+            count,
+            core,
+            ext,
+          )
+          let rg_dict = cram_v3_rg_dictionary(data)
+          let mut r3 = 0
+          while r3 < count {
+            let gid = rg_ids[r3]
+            if gid >= 0 && gid < rg_dict.length() {
+              rec_tags[r3].push(BamTag::{
+                name: "RG",
+                type_code: 'Z',
+                value: Str(rg_dict[gid]),
+              })
+            }
+            r3 = r3 + 1
+          }
+        }
+        None => ()
       }
       // Read features (FN/FP/FC/BS/IN/DL + QS): 'X' substitutions, 'B' base
       // features, 'I' insertions and 'D' deletions; CIGAR strings are rebuilt
@@ -2384,6 +2422,7 @@ pub fn parse_cram_v3_records_multi(
           seq: seqs[r],
           qual,
           cigar: cigars[r],
+          tags: rec_tags[r],
         })
         r = r + 1
       }
@@ -2604,4 +2643,419 @@ pub fn parse_cram_v3_reference_map(
     }
   }
   map
+}
+
+///|
+/// Decode the auxiliary tags of every record in a slice: the TL series yields
+/// one tag-combination index per record, the TD dictionary maps that index to
+/// a concatenation of 3-byte tag keys ("name(2)+type(1)"), and each key pulls
+/// its per-record value from its tag-encoding codec cursor. The internal "cF"
+/// bookkeeping tag (injected by the writer to disable automatic MD/NM) is
+/// stripped here, matching cram_decode_aux in htslib.
+
+///|
+/// Decode the TL series (one tag-combination index per record) using the
+/// encoding declared in the compression header.
+fn tl_values_from_encoding(
+  comp : CramV3CompressionHeader,
+  count : Int32,
+  core : String,
+  ext : Array[(Int32, String)],
+) -> Array[Int32] raise CramError {
+  match cram_series_lookup(comp, "TL") {
+    Some(e) =>
+      cram_decode_int_encoding(e.codec, e.params, "TL", count, core, ext)
+    None => {
+      let z : Array[Int32] = []
+      let mut i = 0
+      while i < count {
+        z.push(0)
+        i = i + 1
+      }
+      z
+    }
+  }
+}
+
+///|
+/// The @RG read-group dictionary of a CRAM stream: the SAM header inside the
+/// file-definition container carries one @RG line per group in the order used
+/// as the CRAM RG id.
+fn cram_v3_rg_dictionary(data : String) -> Array[String] raise CramError {
+  let containers = parse_cram_v3_containers(data)
+  let mut hdr_block : CramBlockInfo? = None
+  if containers.length() > 0 {
+    for b in containers[0].blocks {
+      if b.content_type == 0 {
+        match hdr_block {
+          Some(_) => ()
+          None => hdr_block = Some(b)
+        }
+      }
+    }
+  }
+  let names : Array[String] = []
+  let hb = match hdr_block {
+    Some(b) => b
+    None => return names
+  }
+  let payload = cram_block_payload(data, hb)
+  if payload.length() < 4 {
+    return names
+  }
+  let text = payload[4:payload.length()].to_owned()
+  for line in text.split("\n").to_array() {
+    if line.has_prefix("@RG") {
+      for field in line.split("\t").to_array() {
+        if field.has_prefix("ID:") {
+          names.push(field[3:field.length()].to_owned())
+        }
+      }
+    }
+  }
+  names
+}
+
+///|
+fn cram_v3_decode_record_tags(
+  comp : CramV3CompressionHeader,
+  tl_values : Array[Int32],
+  count : Int32,
+  core : String,
+  ext : Array[(Int32, String)],
+) -> Array[Array[BamTag]] raise CramError {
+  // ---- TD dictionary: NUL-separated combination strings ----
+  let combos : Array[String] = []
+  {
+    let cur = StringBuilder()
+    let td = comp.tag_dictionary
+    let mut i = 0
+    while i < td.length() {
+      let b = td.unsafe_get(i).to_int() & 0xFF
+      if b == 0 {
+        combos.push(cur.to_string())
+        cur.reset()
+      } else {
+        cur.write_char(b.to_uint16().unsafe_to_char())
+      }
+      i = i + 1
+    }
+  }
+  // Streams without tags carry an empty dictionary; their TL values point
+  // nowhere, so every record decodes to an empty tag list.
+  let empty_tags : Array[Array[BamTag]] = []
+  if comp.tag_dictionary.length() == 0 {
+    let mut i = 0
+    while i < count {
+      empty_tags.push([])
+      i = i + 1
+    }
+    return empty_tags
+  }
+  // The caller already decoded the TL series (one combination index per
+  // record); reuse it here.
+  let tl = tl_values
+  // ---- count how many values each distinct tag key contributes ----
+  let counts : Map[Int32, Int32] = Map([])
+  let mut r = 0
+  while r < count {
+    let c = match combos.get(tl[r]) {
+      Some(s) => s
+      None => raise CramError("TL index out of tag dictionary range")
+    }
+    let mut i = 0
+    while i + 3 <= c.length() {
+      let kid = ((c.unsafe_get(i).to_int() & 0xFF) << 16) |
+        ((c.unsafe_get(i + 1).to_int() & 0xFF) << 8) |
+        (c.unsafe_get(i + 2).to_int() & 0xFF)
+      counts.set(kid, counts.get(kid).unwrap_or(0) + 1)
+      i = i + 3
+    }
+    r = r + 1
+  }
+  // ---- per-key cursors: pre-resolve each key's value pieces ----
+  // For BYTE_ARRAY_STOP the pieces are the stop-delimited runs; for
+  // BYTE_ARRAY_LEN with distinct length/value blocks they are the values cut
+  // by the decoded length series; when both nested encodings point at the
+  // same external block the lengths are interleaved with the values (the 'B'
+  // array form used by the writer).
+  let cursors : Map[Int32, Int32] = Map([])
+  let pieces : Map[Int32, Array[String]] = Map([])
+  for (kid, enc) in comp.tag_encodings {
+    if counts.get(kid).unwrap_or(0) == 0 {
+      continue
+    }
+    let key_id = kid.to_string()
+    if enc.codec == 5 {
+      let stop = enc.params.unsafe_get(0).to_int() & 0xFF
+      let (bid, _) = cram_expect_itf8(enc.params, 1)
+      let mut payload = ""
+      let mut hit = false
+      for pair in ext {
+        if pair.0 == bid {
+          payload = pair.1
+          hit = true
+        }
+      }
+      if !hit {
+        raise CramError("tag value block \{bid} not found")
+      }
+      let parts : Array[String] = []
+      let cur2 = StringBuilder()
+      let mut i = 0
+      while i < payload.length() {
+        let b = payload.unsafe_get(i).to_int() & 0xFF
+        if b == stop {
+          parts.push(cur2.to_string())
+          cur2.reset()
+        } else {
+          cur2.write_char(b.to_uint16().unsafe_to_char())
+        }
+        i = i + 1
+      }
+      // The writer ends every value with the stop byte, so the trailing
+      // remainder is empty; only a non-empty remainder is a real value.
+      if cur2.to_string().length() > 0 {
+        parts.push(cur2.to_string())
+      }
+      pieces.set(kid, parts)
+      cursors.set(kid, 0)
+    } else if enc.codec == 4 {
+      let (lcodec, lparams, rest) = cram_split_encoding(enc.params, 0)
+      let (vcodec, vparams, _tail) = cram_split_encoding(enc.params, rest)
+      if vcodec != 1 {
+        raise CramError(
+          "unsupported tag BYTE_ARRAY_LEN values encoding \{vcodec}",
+        )
+      }
+      let (vid, _) = cram_expect_itf8(vparams, 0)
+      let mut vpayload = ""
+      let mut vhit = false
+      for pair in ext {
+        if pair.0 == vid {
+          vpayload = pair.1
+          vhit = true
+        }
+      }
+      if !vhit {
+        raise CramError("tag value block \{vid} not found")
+      }
+      let need = counts.get(kid).unwrap_or(0)
+      let parts : Array[String] = []
+      if lcodec == 1 {
+        let (lid, _) = cram_expect_itf8(lparams, 0)
+        if lid == vid {
+          // Interleaved lengths and values in one block ('B' array form).
+          let mut idx = 0
+          let mut n = 0
+          while n < need && idx < vpayload.length() {
+            let (ln, p1) = itf8_decode(vpayload, idx)
+            let e = p1 + ln
+            if e > vpayload.length() {
+              raise CramError("tag interleaved value out of bounds")
+            }
+            parts.push(vpayload[p1:e].to_owned())
+            idx = e
+            n = n + 1
+          }
+        } else {
+          // Distinct length block: decode the per-record lengths, then cut the
+          // values out of the value payload.
+          let lens = cram_decode_int_encoding(
+            lcodec, lparams, key_id, need, core, ext,
+          )
+          let mut idx = 0
+          let mut n = 0
+          while n < need {
+            let ln = lens[n]
+            let e = idx + ln
+            if e > vpayload.length() {
+              raise CramError("tag value out of bounds")
+            }
+            parts.push(vpayload[idx:e].to_owned())
+            idx = e
+            n = n + 1
+          }
+        }
+      } else {
+        // HUFFMAN (or any int encoding) lengths: decode through the shared
+        // integer decoder, which handles HUFFMAN and EXTERNAL alike.
+        let lens = cram_decode_int_encoding(
+          lcodec, lparams, key_id, need, core, ext,
+        )
+        let mut idx = 0
+        let mut n = 0
+        while n < need {
+          let ln = lens[n]
+          let e = idx + ln
+          if e > vpayload.length() {
+            raise CramError("tag value out of bounds")
+          }
+          parts.push(vpayload[idx:e].to_owned())
+          idx = e
+          n = n + 1
+        }
+      }
+      pieces.set(kid, parts)
+      cursors.set(kid, 0)
+    } else {
+      raise CramError("unsupported tag value codec \{enc.codec}")
+    }
+  }
+  // ---- walk every record's combination and assemble its tags ----
+  let out : Array[Array[BamTag]] = []
+  let mut r2 = 0
+  while r2 < count {
+    let c = match combos.get(tl[r2]) {
+      Some(s) => s
+      None => raise CramError("TL index out of tag dictionary range")
+    }
+    let tags : Array[BamTag] = []
+    let mut i = 0
+    while i + 3 <= c.length() {
+      let b0 = c.unsafe_get(i).to_int() & 0xFF
+      let b1 = c.unsafe_get(i + 1).to_int() & 0xFF
+      let b2 = c.unsafe_get(i + 2).to_int() & 0xFF
+      let kid = (b0 << 16) | (b1 << 8) | b2
+      i = i + 3
+      // The writer injects "cF" with type 'C' as bookkeeping; the decoder
+      // strips it instead of emitting an auxiliary field.
+      if b0 == 99 && b1 == 70 && b2 == 67 {
+        cursors.set(kid, cursors.get(kid).unwrap_or(0) + 1)
+        continue
+      }
+      // The value cursor was pre-resolved per codec; presence in the map
+      // was already checked when the cursors were built.
+      let cur = cursors.get(kid).unwrap_or(0)
+      let pieces_k = match pieces.get(kid) {
+        Some(v) => v
+        None => raise CramError("tag key \{kid} has no value pieces")
+      }
+      if cur >= pieces_k.length() {
+        raise CramError("tag value cursor exhausted for key \{kid}")
+      }
+      let piece = pieces_k[cur]
+      cursors.set(kid, cur + 1)
+      let tname = c[i - 3:i - 1].to_owned()
+      let tchar = (b2 & 0xFF).to_uint16().unsafe_to_char()
+      let tag = cram_v3_build_tag(tname, tchar, b2, piece)
+      tags.push(tag)
+    }
+    out.push(tags)
+    r2 = r2 + 1
+  }
+  out
+}
+
+///|
+/// Turn one raw tag value piece into a BamTag by BAM aux type: strings keep
+/// their NUL terminator in the piece, integers are little-endian fixed width,
+/// 'A' is one character, 'f' a 4-byte float and 'B' a subtype-prefixed array.
+fn cram_v3_build_tag(
+  name : String,
+  tchar : Char,
+  b2 : Int32,
+  piece : String,
+) -> BamTag raise CramError {
+  if b2 == 90 || b2 == 72 {
+    // Z/H: piece keeps the NUL terminator, strip it for the string value.
+    let mut v = piece
+    if v.length() > 0 {
+      let last = v.unsafe_get(v.length() - 1).to_int() & 0xFF
+      if last == 0 {
+        v = v[0:v.length() - 1].to_owned()
+      }
+    }
+    BamTag::{ name, type_code: tchar, value: Str(v), }
+  } else if b2 == 65 {
+    BamTag::{
+      name,
+      type_code: tchar,
+      value: BamTagValue::Char(
+        (piece.unsafe_get(0).to_int() & 0xFF).to_uint16().unsafe_to_char(),
+      ),
+    }
+  } else if b2 == 102 {
+    let (v, _) = read_float32_le(piece, 0)
+    BamTag::{ name, type_code: tchar, value: Float(v), }
+  } else if b2 == 66 {
+    if piece.length() < 5 {
+      raise CramError("tag B array too short")
+    }
+    let sub = piece.unsafe_get(0).to_int() & 0xFF
+    let cnt = (piece.unsafe_get(1).to_int() & 0xFF) |
+      (
+        ((piece.unsafe_get(2).to_int() & 0xFF) << 8) |
+        ((piece.unsafe_get(3).to_int() & 0xFF) << 16)
+      ) |
+      ((piece.unsafe_get(4).to_int() & 0xFF) << 24)
+    let mut p = 5
+    if sub == 102 {
+      let arr : Array[Double] = []
+      let mut i = 0
+      while i < cnt {
+        let (v, np) = read_float32_le(piece, p)
+        arr.push(v)
+        p = np
+        i = i + 1
+      }
+      BamTag::{ name, type_code: tchar, value: FloatArray(arr), }
+    } else if sub == 99 || sub == 67 {
+      let arr : Array[Int32] = []
+      let mut i = 0
+      while i < cnt {
+        arr.push(piece.unsafe_get(p).to_int() & 0xFF)
+        p = p + 1
+        i = i + 1
+      }
+      if sub == 99 {
+        BamTag::{ name, type_code: tchar, value: Int8Array(arr), }
+      } else {
+        BamTag::{ name, type_code: tchar, value: UInt8Array(arr), }
+      }
+    } else if sub == 105 {
+      let arr : Array[Int32] = []
+      let mut i = 0
+      while i < cnt {
+        let b0 = piece.unsafe_get(p).to_int() & 0xFF
+        let b1 = piece.unsafe_get(p + 1).to_int() & 0xFF
+        let b2v = piece.unsafe_get(p + 2).to_int() & 0xFF
+        let b3v = piece.unsafe_get(p + 3).to_int() & 0xFF
+        arr.push(b0 | (b1 << 8) | (b2v << 16) | (b3v << 24))
+        p = p + 4
+        i = i + 1
+      }
+      BamTag::{ name, type_code: tchar, value: IntArray(arr), }
+    } else {
+      let arr : Array[Int32] = []
+      let mut i = 0
+      while i < cnt {
+        let b0 = piece.unsafe_get(p).to_int() & 0xFF
+        let b1 = piece.unsafe_get(p + 1).to_int() & 0xFF
+        arr.push(b0 | (b1 << 8))
+        p = p + 2
+        i = i + 1
+      }
+      if sub == 115 {
+        BamTag::{ name, type_code: tchar, value: Int16Array(arr), }
+      } else {
+        BamTag::{ name, type_code: tchar, value: UInt16Array(arr), }
+      }
+    }
+  } else {
+    let v : Int32 = if b2 == 67 || b2 == 99 {
+      piece.unsafe_get(0).to_int() & 0xFF
+    } else if b2 == 83 || b2 == 115 {
+      let b0 = piece.unsafe_get(0).to_int() & 0xFF
+      let b1 = piece.unsafe_get(1).to_int() & 0xFF
+      b0 | (b1 << 8)
+    } else {
+      let b0 = piece.unsafe_get(0).to_int() & 0xFF
+      let b1 = piece.unsafe_get(1).to_int() & 0xFF
+      let b2v = piece.unsafe_get(2).to_int() & 0xFF
+      let b3v = piece.unsafe_get(3).to_int() & 0xFF
+      b0 | (b1 << 8) | (b2v << 16) | (b3v << 24)
+    }
+    BamTag::{ name, type_code: tchar, value: Int(v), }
+  }
 }
