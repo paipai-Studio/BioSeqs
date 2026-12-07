@@ -501,10 +501,22 @@ fn v3_block(
 }
 
 ///|
-/// Encode a data-series (EXTERNAL) block with gzip compression, falling back
-/// to RAW (stored) when the deflate stream does not actually shrink the
-/// payload (small blocks would only grow by the gzip framing). Mirrors
-/// htslib's cram_compress_block behaviour of keeping the smaller encoding.
+/// Encode a data-series (EXTERNAL) block with the smallest of gzip, rANS 4x8
+/// Order-0 and rANS 4x8 Order-1, falling back to RAW (stored) when nothing
+/// actually shrinks the payload (small blocks would only grow by the framing).
+/// Mirrors htslib's cram_compress_block behaviour of keeping the smaller
+/// encoding; the CRAM 3.0 block compression method byte distinguishes them
+/// (1 = gzip, 4 = rANS 4x8). rANS rejects zero bytes, so series containing
+/// NUL (e.g. tag values ending NUL+TAB) silently drop out of the rANS race.
+fn v3_rans_to_string(arr : Array[Int32]) -> String {
+  let sb = StringBuilder()
+  for b in arr {
+    sb.write_char(b.to_uint16().unsafe_to_char())
+  }
+  sb.to_string()
+}
+
+///|
 fn v3_cdata_block(
   content_id : Int32,
   payload : String,
@@ -515,8 +527,26 @@ fn v3_cdata_block(
     v3_block(0, 4, content_id, payload, payload.length())
   } else {
     let gz = gzip_compress(payload)
-    if gz.length() < payload.length() {
-      v3_block(1, 4, content_id, gz, payload.length())
+    let mut best = gz
+    let mut comp_method = 1
+    let r0 = cram_rans_encode_order0(payload) catch { _ => [] }
+    if r0.length() > 0 {
+      let r0s = v3_rans_to_string(r0)
+      if r0s.length() < best.length() {
+        best = r0s
+        comp_method = 4
+      }
+    }
+    let r1 = cram_rans_encode_order1(payload) catch { _ => [] }
+    if r1.length() > 0 {
+      let r1s = v3_rans_to_string(r1)
+      if r1s.length() < best.length() {
+        best = r1s
+        comp_method = 4
+      }
+    }
+    if best.length() < payload.length() {
+      v3_block(comp_method, 4, content_id, best, payload.length())
     } else {
       v3_block(0, 4, content_id, payload, payload.length())
     }

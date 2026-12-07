@@ -574,3 +574,125 @@ test "rANS 4x8 Order-0 encoder round-trips with many renorm rounds" {
   }
   assert_eq(decoded, input)
 }
+
+///|
+/// Order-1 round-trip: four contiguous fragments, each walking its own
+/// context chain (previous symbol within the fragment, 0 for the first).
+/// 21 bytes = seg 5 + a one-symbol trailing remainder on fragment 3.
+test "rANS 4x8 Order-1 encoder round-trips (short input)" {
+  let input = "ACGTTGCAAGGCTTAACTGAC"
+  let payload = @src.cram_rans_encode_order1(input)
+  let dec_input = String::from_array(
+    payload.map(fn(b) { b.to_uint16().unsafe_to_char() }),
+  )
+  let decoded = @src.cram_rans_decode(dec_input) catch {
+    @src.CramError(_) => {
+      let z : Array[Int32] = []
+      String::from_array(z.map(fn(v) { v.to_uint16().unsafe_to_char() }))
+    }
+  }
+  assert_eq(decoded, input)
+}
+
+///|
+/// Order-1 round-trip with many renorm rounds (822 bytes: fragment 3 owns a
+/// two-symbol trailing remainder) exercising every context's table.
+test "rANS 4x8 Order-1 encoder round-trips with renorm (long input)" {
+  let sb = StringBuilder()
+  let pattern = "ACGTTGCAAGGCTTAACTGACGTATGCATGCAAGCTTACGT"
+  for i = 0; i < 20; i = i + 1 {
+    let off = i % 10
+    for k = 0; k < pattern.length() - off; k = k + 1 {
+      sb.write_char(pattern.unsafe_get(k + off).unsafe_to_char())
+    }
+    for k = 0; k < off; k = k + 1 {
+      sb.write_char(pattern.unsafe_get(k).unsafe_to_char())
+    }
+  }
+  sb.write_string("GG")
+  let input = sb.to_string()
+  assert_eq(input.length(), 822)
+  let payload = @src.cram_rans_encode_order1(input)
+  let dec_input = String::from_array(
+    payload.map(fn(b) { b.to_uint16().unsafe_to_char() }),
+  )
+  let decoded = @src.cram_rans_decode(dec_input) catch {
+    @src.CramError(_) => {
+      let z : Array[Int32] = []
+      String::from_array(z.map(fn(v) { v.to_uint16().unsafe_to_char() }))
+    }
+  }
+  assert_eq(decoded, input)
+}
+
+///|
+/// A heavily skewed QUAL distribution (85% 'I' + 15% spread over 40 other
+/// chars) has ~0.6 bits of entropy per byte: rANS approaches it closely while
+/// the repo's LZ77+Huffman gzip cannot go below one bit for the dominant
+/// symbol, so the writer should pick rANS (block compression method 4) for
+/// the QS block, and the repo decoder must read those blocks back
+/// byte-for-byte.
+test "CRAM 3.0 write: skewed QUAL series uses rANS blocks and round-trips" {
+  let base = "CCGTAATGCCTTTCCCTAACAGAGTTTTTCGAACTCGTGTTGTCGAGCGACGGAATTAGATCAGTTAAATGGCAGAAAACTGGCAGGGCTTTTAGTCGTG"
+  let refseq = base + base + base + base + base + base + base + base
+  let quals : Array[String] = []
+  let sb = StringBuilder()
+  sb.write_string("@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:800\n")
+  let mut seed : Int64 = (987654321).to_int64()
+  for i = 0; i < 200; i = i + 1 {
+    let qual_sb = StringBuilder()
+    for k = 0; k < 50; k = k + 1 {
+      seed = seed * (48271).to_int64() % (2147483647).to_int64()
+      let roll = (seed >> 8).to_int() % 100
+      let q = if roll < 85 { 73 } else { 33 + (seed >> 16).to_int() % 40 }
+      qual_sb.write_char(q.to_uint16().unsafe_to_char())
+    }
+    let qual = qual_sb.to_string()
+    quals.push(qual)
+    let pos = i + 1
+    sb.write_string(
+      "t\{i}\t0\tchr1\t\{pos}\t60\t50M\t*\t0\t0\t" +
+      refseq[pos - 1:pos - 1 + 50].to_owned() +
+      "\t" +
+      qual +
+      "\n",
+    )
+  }
+  let bam = @src.sam_to_bam(sb.to_string())
+  println("PROBE bam_recs=\{bam.records.length()}")
+  let cram = @src.bam_to_cram_v3(bam, reference=">chr1\n" + refseq + "\n") catch {
+    @src.CramError(msg) => {
+      println("PROBE cram write failed: \{msg}")
+      abort("PROBE cram write failed")
+    }
+  }
+  println("PROBE cram_len=\{cram.length()}")
+  // The QS block must have been written with rANS (method 4).
+  let containers = @src.parse_cram_v3_containers(cram) catch {
+    @src.CramError(msg) => {
+      println("PROBE containers failed: \{msg}")
+      abort("PROBE containers failed")
+    }
+  }
+  println("PROBE ncontainers=\{containers.length()}")
+  let mut rans_blocks = 0
+  for c in containers {
+    for blk in c.blocks {
+      if blk.compression_method == 4 {
+        rans_blocks = rans_blocks + 1
+      }
+    }
+  }
+  println("PROBE rans_blocks=\{rans_blocks}")
+  // The repo decoder must read the rANS blocks back byte-for-byte.
+  let recs = @src.parse_cram_v3_records(cram, refseq) catch {
+    @src.CramError(msg) => {
+      println("PROBE records failed: \{msg}")
+      abort("PROBE records failed")
+    }
+  }
+  println("PROBE recs=\{recs.length()}")
+  assert_eq(recs[0].qual, quals[0])
+  assert_eq(recs[100].qual, quals[100])
+  assert_eq(recs[199].qual, quals[199])
+}

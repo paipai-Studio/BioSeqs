@@ -1594,7 +1594,11 @@ pub fn cram_rans_decode(payload : String) -> String raise CramError {
       }
       i = i + 1
     }
-    while out.length() < out_len {
+    // The output array is pre-filled with out_len zeros, so the tail is
+    // tracked by its own counter rather than out.length() (which already
+    // equals out_len here and would make this loop dead).
+    let mut tw = 4 * seg
+    while tw < out_len {
       let f = (states[3] & mask12).to_int()
       let t = ctx_map[last_sym[3]]
       if t < 0 {
@@ -1606,7 +1610,7 @@ pub fn cram_rans_decode(payload : String) -> String raise CramError {
       while f >= tables_c[t][s + 1] {
         s = s + 1
       }
-      out.push(s)
+      out[tw] = s
       states[3] = tables_f[t][s].to_int64() * (states[3] >> 12) +
         (states[3] & mask12) -
         tables_c[t][s].to_int64()
@@ -1619,6 +1623,7 @@ pub fn cram_rans_decode(payload : String) -> String raise CramError {
         bpos = bpos + 1
       }
       last_sym[3] = s
+      tw = tw + 1
     }
   }
   let sb = StringBuilder()
@@ -3255,6 +3260,188 @@ pub fn cram_rans_encode_order0(input : String) -> Array[Int32] raise CramError {
     b = b - 1
   }
 
+  // backfill the inner compressed-size field: everything after its 4 bytes
+  let total = sb.to_string().length()
+  let cs = total - 9
+  let packed : Array[Int32] = []
+  let body = sb.to_string()
+  let mut i2 = 0
+  while i2 < body.length() {
+    packed.push(body.unsafe_get(i2).to_int() & 0xFF)
+    i2 = i2 + 1
+  }
+  packed[1] = cs & 0xFF
+  packed[2] = (cs >> 8) & 0xFF
+  packed[3] = (cs >> 16) & 0xFF
+  packed[4] = (cs >> 24) & 0xFF
+  packed
+}
+
+///|
+/// rANS 4x8 Order-1 encoder producing a block payload that the order-1
+/// branch of `cram_rans_decode` reads back byte-for-byte. The input must not
+/// contain a zero byte. Layout: the four states split the input into four
+/// contiguous fragments [j*seg, (j+1)*seg) (fragment 3 also owns the trailing
+/// remainder), each decoded with the previous fragment symbol as the context
+/// key (0 for the first symbol). The encoder walks the symbols in the exact
+/// reverse of the decoder's walk so that renorm pushes interleave into the
+/// blob in the order the decoder recovers them.
+pub fn cram_rans_encode_order1(input : String) -> Array[Int32] raise CramError {
+  let n = input.length()
+  if n == 0 {
+    raise CramError("rANS encoder needs a non-empty input")
+  }
+  let seg = n / 4
+  for i = 0; i < n; i = i + 1 {
+    if (input.unsafe_get(i).to_int() & 0xFF) == 0 {
+      raise CramError("rANS encoder input contains a zero byte")
+    }
+  }
+  // ---- per-context statistics: ctx_raw[ctx][sym] ----
+  // Context of position i is 0 when i is the first position of one of the
+  // four fragments (0, seg, 2*seg, 3*seg) and the previous input byte
+  // otherwise; the trailing remainder (>= 4*seg) continues fragment 3's
+  // context chain, so those positions are not fragment starts.
+  let ctx_raw : Array[Array[Int32]] = []
+  let ctx_used : Array[Bool] = []
+  for c = 0; c < 256; c = c + 1 {
+    let row : Array[Int32] = []
+    for k = 0; k < 256; k = k + 1 {
+      row.push(0)
+    }
+    ctx_raw.push(row)
+    ctx_used.push(false)
+  }
+  for i = 0; i < n; i = i + 1 {
+    let s = input.unsafe_get(i).to_int() & 0xFF
+    let is_start = i == 0 || i == seg || i == 2 * seg || i == 3 * seg
+    let ctx = if is_start { 0 } else { input.unsafe_get(i - 1).to_int() & 0xFF }
+    ctx_raw[ctx][s] = ctx_raw[ctx][s] + 1
+    ctx_used[ctx] = true
+  }
+  // ---- per-context normalize + cum tables (symbol-byte order) ----
+  let ctx_f : Array[Array[Int32]] = []
+  let ctx_c : Array[Array[Int32]] = []
+  let ctx_syms : Array[Array[Int32]] = []
+  let ctx_freqs : Array[Array[Int32]] = []
+  for c = 0; c < 256; c = c + 1 {
+    let frow : Array[Int32] = []
+    let crow : Array[Int32] = []
+    for k = 0; k < 256; k = k + 1 {
+      frow.push(0)
+      crow.push(0)
+    }
+    ctx_f.push(frow)
+    ctx_c.push(crow)
+    ctx_syms.push([])
+    ctx_freqs.push([])
+  }
+  for c = 0; c < 256; c = c + 1 {
+    if ctx_used[c] {
+      let present : Array[Int32] = []
+      for s = 0; s < 256; s = s + 1 {
+        if ctx_raw[c][s] > 0 {
+          present.push(s)
+        }
+      }
+      let freqs = cram_rans_normalize(ctx_raw[c], present)
+      let cums : Array[Int32] = []
+      cums.push(0)
+      for idx = 0; idx < present.length(); idx = idx + 1 {
+        cums.push(cums[idx] + freqs[idx])
+      }
+      let syms : Array[Int32] = []
+      let ftab : Array[Int32] = []
+      for idx = 0; idx < present.length(); idx = idx + 1 {
+        syms.push(present[idx])
+        ftab.push(freqs[idx])
+        ctx_f[c][present[idx]] = freqs[idx]
+        ctx_c[c][present[idx]] = cums[idx]
+      }
+      ctx_syms[c] = syms
+      ctx_freqs[c] = ftab
+    }
+  }
+  // ---- reverse-order rANS coding: trailing remainder first, then the four
+  // fragments with k descending and j descending. The decoder walks its
+  // fragments round-robin (j ascending within each round i), so this is the
+  // exact reverse and every renorm push lines up with one recovery byte. ----
+  let min_state : Int64 = (0x800000).to_int64()
+  let x : Array[Int64] = [min_state, min_state, min_state, min_state]
+  let blob_rev : Array[Int32] = []
+  // Fragment 3's tail (the remainder beyond 4*seg), in reverse.
+  let mut i = n - 1
+  while i >= 4 * seg {
+    let s = input.unsafe_get(i).to_int() & 0xFF
+    let is_start = i == 0 || i == seg || i == 2 * seg || i == 3 * seg
+    let ctx = if is_start { 0 } else { input.unsafe_get(i - 1).to_int() & 0xFF }
+    let f = ctx_f[ctx][s].to_int64()
+    let c = ctx_c[ctx][s].to_int64()
+    while x[3] >= f * 524288 {
+      blob_rev.push((x[3] & 0xFF).to_int())
+      x[3] = x[3] >> 8
+    }
+    let q = x[3] / f
+    let rr = x[3] % f
+    x[3] = q * 4096 + c + rr
+    i = i - 1
+  }
+  // The four fragments, k descending then j descending.
+  let mut k = seg - 1
+  while k >= 0 {
+    let mut j = 3
+    while j >= 0 {
+      let i = j * seg + k
+      let s = input.unsafe_get(i).to_int() & 0xFF
+      let ctx = if k == 0 { 0 } else { input.unsafe_get(i - 1).to_int() & 0xFF }
+      let f = ctx_f[ctx][s].to_int64()
+      let c = ctx_c[ctx][s].to_int64()
+      while x[j] >= f * 524288 {
+        blob_rev.push((x[j] & 0xFF).to_int())
+        x[j] = x[j] >> 8
+      }
+      let q = x[j] / f
+      let rr = x[j] % f
+      x[j] = q * 4096 + c + rr
+      j = j - 1
+    }
+    k = k - 1
+  }
+  // ---- assemble: order + csize + out_len + outer context list + states +
+  // blob ----
+  let sb = StringBuilder()
+  v3_u8(sb, 1) // order 1
+  v3_u32_le(sb, 0) // compressed size placeholder (decoder skips it)
+  v3_u32_le(sb, n)
+  let ctxs : Array[Int32] = []
+  for c = 0; c < 256; c = c + 1 {
+    if ctx_used[c] {
+      ctxs.push(c)
+    }
+  }
+  v3_u8(sb, ctxs[0])
+  for i = 0; i < ctxs.length(); i = i + 1 {
+    let c = ctxs[i]
+    let ftab = StringBuilder()
+    cram_rans_write_freqs(ftab, ctx_syms[c], ctx_freqs[c])
+    sb.write_string(ftab.to_string())
+    if i + 1 < ctxs.length() {
+      v3_u8(sb, ctxs[i + 1])
+      if ctxs[i + 1] == ctxs[i] + 1 {
+        v3_u8(sb, 0) // RLE guard byte: next round reads a context byte
+      }
+    }
+  }
+  v3_u8(sb, 0) // terminating context byte
+  for j = 0; j < 4; j = j + 1 {
+    v3_u32_le(sb, x[j].to_int())
+  }
+  let blen = blob_rev.length()
+  let mut b = blen - 1
+  while b >= 0 {
+    v3_u8(sb, blob_rev[b])
+    b = b - 1
+  }
   // backfill the inner compressed-size field: everything after its 4 bytes
   let total = sb.to_string().length()
   let cs = total - 9
