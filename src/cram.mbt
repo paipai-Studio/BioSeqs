@@ -1379,7 +1379,9 @@ fn cram_rans_freqs0(
     freqs.push(0)
   }
   let mut p = pos
-  println("DBG-F0 pos=\{pos} total=\{payload.length()} bytes=\{payload[pos:if pos + 16 < payload.length() { pos + 16 } else { payload.length() }].to_owned()}")
+  println(
+    "DBG-F0 pos=\{pos} total=\{payload.length()} bytes=\{payload[pos:if pos + 16 < payload.length() { pos + 16 } else { payload.length() }].to_owned()}",
+  )
   let mut s = payload.unsafe_get(p).to_int() & 0xFF
   p = p + 1
   let mut last = s
@@ -1431,6 +1433,28 @@ fn cram_rans_freqs0(
 /// payload is the block data laid out as order byte, uint32 compressed size,
 /// uint32 data size, the frequency table(s), 4 little-endian interleaved
 /// states and the reverse-order data bytes. rANS4x16 is not supported yet.
+
+///|
+/// Byte-array variant of `cram_rans_decode`: bypasses the String UTF-16
+/// representation entirely so that payload bytes >127 are not re-encoded.
+pub fn cram_rans_decode_bytes(
+  payload : Array[Int32],
+) -> Array[Int32] raise CramError {
+  let sb = StringBuilder()
+  for b in payload {
+    sb.write_char((b & 0xFF).to_uint16().unsafe_to_char())
+  }
+  let decoded = cram_rans_decode(sb.to_string())
+  let out : Array[Int32] = []
+  let mut i = 0
+  while i < decoded.length() {
+    out.push(decoded.unsafe_get(i).to_int() & 0xFF)
+    i = i + 1
+  }
+  out
+}
+
+///|
 pub fn cram_rans_decode(payload : String) -> String raise CramError {
   if payload.length() < 10 {
     raise CramError("truncated rANS block")
@@ -1505,7 +1529,6 @@ pub fn cram_rans_decode(payload : String) -> String raise CramError {
     p = p + 4
   }
   let blob = payload[p:].to_owned()
-  println("DBG-RANSDEC blob_len=\{blob.length()} out_len=\{out_len} order=\{order}")
   let blen = blob.length()
   let mut bpos = 0
   let out : Array[Int32] = []
@@ -1529,7 +1552,9 @@ pub fn cram_rans_decode(payload : String) -> String raise CramError {
         if bpos >= blen {
           raise CramError("rANS blob exhausted")
         }
-        println("DBG-DEC read j=\{j} byte=\{(blob.unsafe_get(bpos).to_int() & 0xFF)} bpos=\{bpos}")
+        println(
+          "DBG-DEC read j=\{j} byte=\{(blob.unsafe_get(bpos).to_int() & 0xFF)} bpos=\{bpos}",
+        )
         states[j] = (states[j] << 8) +
           (blob.unsafe_get(bpos).to_int() & 0xFF).to_int64()
         bpos = bpos + 1

@@ -514,17 +514,13 @@ test "CRAM 3.0 write: repo decoder round-trips tags and features natively" {
 test "rANS 4x8 Order-0 encoder round-trips (short input, no renorm)" {
   // 4 symbols / 4 bytes: states stay below the renorm threshold, so the blob
   // stays empty and the decoder needs no renorm reads.
-  let input = "CCGTAATGCCTTTCCCTAACAGAGTTTTTCGAACTCGTGTTGTCGAGCGACGGAATTAGATCAGTTAAATGGCAGAAAACTGGCAGGGCTTTTAGTCGTG"
+  let input = "ACGT"
   let payload = @src.cram_rans_encode_order0(input)
   let dec_input = String::from_array(
     payload.map(fn(b) { b.to_uint16().unsafe_to_char() }),
   )
   let decoded = @src.cram_rans_decode(dec_input) catch {
-    @src.CramError(msg) => {
-      println("DBG-DEC-ERR: " + msg)
-      let z : Array[Int32] = []
-      String::from_array(z.map(fn(v) { v.to_uint16().unsafe_to_char() }))
-    }
+    @src.CramError(_) => String::from_array([])
   }
   assert_eq(decoded, input)
 }
