@@ -717,22 +717,9 @@ test "CRAM 3.0 write: skewed QUAL series uses rANS blocks and round-trips" {
     )
   }
   let bam = @src.sam_to_bam(sb.to_string())
-  println("PROBE bam_recs=\{bam.records.length()}")
-  let cram = @src.bam_to_cram_v3(bam, reference=">chr1\n" + refseq + "\n") catch {
-    @src.CramError(msg) => {
-      println("PROBE cram write failed: \{msg}")
-      abort("PROBE cram write failed")
-    }
-  }
-  println("PROBE cram_len=\{cram.length()}")
+  let cram = @src.bam_to_cram_v3(bam, reference=">chr1\n" + refseq + "\n")
   // The QS block must have been written with rANS (method 4).
-  let containers = @src.parse_cram_v3_containers(cram) catch {
-    @src.CramError(msg) => {
-      println("PROBE containers failed: \{msg}")
-      abort("PROBE containers failed")
-    }
-  }
-  println("PROBE ncontainers=\{containers.length()}")
+  let containers = @src.parse_cram_v3_containers(cram)
   let mut rans_blocks = 0
   for c in containers {
     for blk in c.blocks {
@@ -741,16 +728,71 @@ test "CRAM 3.0 write: skewed QUAL series uses rANS blocks and round-trips" {
       }
     }
   }
-  println("PROBE rans_blocks=\{rans_blocks}")
+  assert_true(rans_blocks > 0)
   // The repo decoder must read the rANS blocks back byte-for-byte.
-  let recs = @src.parse_cram_v3_records(cram, refseq) catch {
-    @src.CramError(msg) => {
-      println("PROBE records failed: \{msg}")
-      abort("PROBE records failed")
-    }
-  }
-  println("PROBE recs=\{recs.length()}")
+  let recs = @src.parse_cram_v3_records(cram, refseq)
+  assert_eq(recs.length(), 200)
   assert_eq(recs[0].qual, quals[0])
   assert_eq(recs[100].qual, quals[100])
   assert_eq(recs[199].qual, quals[199])
+}
+
+///|
+/// The complement of the skewed probe above: a context-correlated
+/// random-walk QUAL stream (runs of adjacent PHRED values) is best under the
+/// repo's LZ77 gzip, so the QS block stays method 1 and the decoder still
+/// reads it back byte-for-byte. This pins the three-way choice picking the
+/// right codec per block rather than always reaching for rANS.
+test "CRAM 3.0 write: random-walk QUAL series stays gzip (method 1)" {
+  let base = "CCGTAATGCCTTTCCCTAACAGAGTTTTTCGAACTCGTGTTGTCGAGCGACGGAATTAGATCAGTTAAATGGCAGAAAACTGGCAGGGCTTTTAGTCGTG"
+  let refseq = base + base + base + base + base + base + base + base
+  let quals : Array[String] = []
+  let sb = StringBuilder()
+  sb.write_string("@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:800\n")
+  let mut seed : Int64 = (20261207).to_int64()
+  for i = 0; i < 100; i = i + 1 {
+    let qual_sb = StringBuilder()
+    let mut q : Int32 = 40
+    for k = 0; k < 50; k = k + 1 {
+      seed = seed * (48271).to_int64() % (2147483647).to_int64()
+      let step = (seed >> 8).to_int() % 7 - 3
+      q = q + step
+      if q > 40 {
+        q = 40
+      }
+      if q < 2 {
+        q = 2
+      }
+      // SAM QUAL holds PHRED+33 characters; writing the raw PHRED value as a
+      // code unit emits TAB (9) for PHRED 9 and corrupts the text layer.
+      qual_sb.write_char((q + 33).to_uint16().unsafe_to_char())
+    }
+    let qual = qual_sb.to_string()
+    quals.push(qual)
+    let pos = i + 1
+    sb.write_string(
+      "w\{i}\t0\tchr1\t\{pos}\t60\t50M\t*\t0\t0\t" +
+      refseq[pos - 1:pos - 1 + 50].to_owned() +
+      "\t" +
+      qual +
+      "\n",
+    )
+  }
+  let bam = @src.sam_to_bam(sb.to_string())
+  let cram = @src.bam_to_cram_v3(bam, reference=">chr1\n" + refseq + "\n")
+  let containers = @src.parse_cram_v3_containers(cram)
+  let mut qs_method = -1
+  for c in containers {
+    for blk in c.blocks {
+      if blk.content_id == 12 {
+        qs_method = blk.compression_method
+      }
+    }
+  }
+  assert_eq(qs_method, 1)
+  let recs = @src.parse_cram_v3_records(cram, refseq)
+  assert_eq(recs.length(), 100)
+  assert_eq(recs[0].qual, quals[0])
+  assert_eq(recs[49].qual, quals[49])
+  assert_eq(recs[99].qual, quals[99])
 }
