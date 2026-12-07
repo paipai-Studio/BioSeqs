@@ -607,6 +607,33 @@ test "rANS 4x8 Order-0 round-trips with symbol 0 (PHRED-like input)" {
 }
 
 ///|
+/// Symbol 0 round-trips through Order-1 rANS as well: a fragment start and a
+/// previous byte of 0 share the initial context-0 table, mirroring htslib's
+/// order-1 over PHRED data where SAM QUAL '!' maps to PHRED 0.
+test "rANS 4x8 Order-1 round-trips with symbol 0 (PHRED-like input)" {
+  let sb = StringBuilder()
+  let mut seed : Int64 = (777).to_int64()
+  for i = 0; i < 400; i = i + 1 {
+    seed = seed * (48271).to_int64() % (2147483647).to_int64()
+    let roll = (seed >> 8).to_int() % 100
+    let q = if roll < 85 { 40 } else { (seed >> 16).to_int() % 40 }
+    sb.write_char(q.to_uint16().unsafe_to_char())
+  }
+  let input = sb.to_string()
+  let payload = @src.cram_rans_encode_order1(input)
+  let dec_input = String::from_array(
+    payload.map(fn(b) { b.to_uint16().unsafe_to_char() }),
+  )
+  let decoded = @src.cram_rans_decode(dec_input) catch {
+    @src.CramError(_) => {
+      let z : Array[Int32] = []
+      String::from_array(z.map(fn(v) { v.to_uint16().unsafe_to_char() }))
+    }
+  }
+  assert_eq(decoded, input)
+}
+
+///|
 /// Order-1 round-trip: four contiguous fragments, each walking its own
 /// context chain (previous symbol within the fragment, 0 for the first).
 /// 21 bytes = seg 5 + a one-symbol trailing remainder on fragment 3.

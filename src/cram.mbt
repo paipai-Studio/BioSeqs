@@ -3291,16 +3291,15 @@ pub fn cram_rans_encode_order1(input : String) -> Array[Int32] raise CramError {
     raise CramError("rANS encoder needs a non-empty input")
   }
   let seg = n / 4
-  for i = 0; i < n; i = i + 1 {
-    if (input.unsafe_get(i).to_int() & 0xFF) == 0 {
-      raise CramError("rANS encoder input contains a zero byte")
-    }
-  }
   // ---- per-context statistics: ctx_raw[ctx][sym] ----
   // Context of position i is 0 when i is the first position of one of the
   // four fragments (0, seg, 2*seg, 3*seg) and the previous input byte
   // otherwise; the trailing remainder (>= 4*seg) continues fragment 3's
-  // context chain, so those positions are not fragment starts.
+  // context chain, so those positions are not fragment starts. Symbol 0 is
+  // allowed: it already shares the initial context-0 table (fragment starts
+  // have context 0 and a previous byte of 0 maps there too), so "first
+  // position of a fragment" and "previous byte was 0" simply use the same
+  // per-symbol statistics, exactly like htslib's order-1 over PHRED data.
   let ctx_raw : Array[Array[Int32]] = []
   let ctx_used : Array[Bool] = []
   for c = 0; c < 256; c = c + 1 {
