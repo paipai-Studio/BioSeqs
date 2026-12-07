@@ -1379,6 +1379,7 @@ fn cram_rans_freqs0(
     freqs.push(0)
   }
   let mut p = pos
+  println("DBG-F0 pos=\{pos} total=\{payload.length()} bytes=\{payload[pos:if pos + 16 < payload.length() { pos + 16 } else { payload.length() }].to_owned()}")
   let mut s = payload.unsafe_get(p).to_int() & 0xFF
   p = p + 1
   let mut last = s
@@ -1391,6 +1392,7 @@ fn cram_rans_freqs0(
     let (f, p2) = cram_expect_itf8(payload, p)
     p = p2
     freqs[s] = f
+    println("DBG-F0   s=\{s} f=\{f} p=\{p} rle=\{rle}")
     if rle > 0 {
       rle = rle - 1
       s = s + 1
