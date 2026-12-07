@@ -3159,14 +3159,16 @@ fn cram_rans_write_freqs(
 
 ///|
 /// rANS 4x8 Order-0 encoder producing a block payload that
-/// `cram_rans_decode` reads back byte-for-byte. The input must not contain a
-/// zero byte (0 is the frequency-table terminator).
+/// `cram_rans_decode` reads back byte-for-byte. The input may contain zero
+/// bytes: symbol 0 is just a regular table entry when it is not the
+/// terminating byte (the encoder sorts symbols in byte order, so 0 is always
+/// the first entry and the table terminator can never be confused with it).
 pub fn cram_rans_encode_order0(input : String) -> Array[Int32] raise CramError {
   let n = input.length()
   if n == 0 {
     raise CramError("rANS encoder needs a non-empty input")
   }
-  // ---- symbol histogram (zero byte is the table terminator: reject it) ----
+  // ---- symbol histogram ----
   let raw : Array[Int32] = []
   for i = 0; i < 256; i = i + 1 {
     raw.push(0)
@@ -3175,9 +3177,6 @@ pub fn cram_rans_encode_order0(input : String) -> Array[Int32] raise CramError {
   let in_freq : Map[Int32, Bool] = Map([])
   for i = 0; i < n; i = i + 1 {
     let s = input.unsafe_get(i).to_int() & 0xFF
-    if s == 0 {
-      raise CramError("rANS encoder input contains a zero byte")
-    }
     raw[s] = raw[s] + 1
     if in_freq.get(s).unwrap_or(false) {
       // already counted
