@@ -1503,6 +1503,7 @@ pub fn cram_rans_decode(payload : String) -> String raise CramError {
     p = p + 4
   }
   let blob = payload[p:].to_owned()
+  println("DBG-RANSDEC blob_len=\{blob.length()} out_len=\{out_len} order=\{order}")
   let blen = blob.length()
   let mut bpos = 0
   let out : Array[Int32] = []
@@ -1526,6 +1527,7 @@ pub fn cram_rans_decode(payload : String) -> String raise CramError {
         if bpos >= blen {
           raise CramError("rANS blob exhausted")
         }
+        println("DBG-DEC read j=\{j} byte=\{(blob.unsafe_get(bpos).to_int() & 0xFF)} bpos=\{bpos}")
         states[j] = (states[j] << 8) +
           (blob.unsafe_get(bpos).to_int() & 0xFF).to_int64()
         bpos = bpos + 1
