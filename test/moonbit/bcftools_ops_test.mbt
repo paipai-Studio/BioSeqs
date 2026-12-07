@@ -444,3 +444,32 @@ test "5: norm -m -any ADF/ADR (Number=R) parity" {
   assert_eq(b[2], "6,1")
   assert_eq(b[3], "4,1")
 }
+
+///|
+/// INFO fields with Number=R (e.g. AR) keep the [REF, target] subsequence on
+/// split — same rule bcftools norm -m -any applies to INFO as to FORMAT.
+test "6: norm -m -any INFO AR (Number=R) parity" {
+  let vcf = "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=100>\n" +
+    "##INFO=<ID=AC,Number=A,Type=Integer,Description=\"Allele count\">\n" +
+    "##INFO=<ID=AF,Number=A,Type=Float,Description=\"Allele frequency\">\n" +
+    "##INFO=<ID=AR,Number=R,Type=Integer,Description=\"Allele counts including ref\">\n" +
+    "##INFO=<ID=AN,Number=1,Type=Integer,Description=\"Allele number\">\n" +
+    "##INFO=<ID=DP,Number=1,Type=Integer,Description=\"Depth\">\n" +
+    "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n" +
+    "chr1\t10\t.\tA\tT,G\t50\tPASS\tAC=1,2;AF=0.1,0.2;AR=3,1,2;AN=6;DP=10\n"
+  let out = @src.vcf_norm_split(@src.parse_vcf(vcf))
+  // Golden from `bcftools norm -m -any in.vcf` (bcftools 1.21):
+  //   chr1 10 . A T 50 PASS AC=1;AF=0.1;AR=3,1;AN=6;DP=10
+  //   chr1 10 . A G 50 PASS AC=2;AF=0.2;AR=3,2;AN=6;DP=10
+  assert_eq(out.records.length(), 2)
+  assert_eq(out.records[0].info.get("AC").unwrap(), "1")
+  assert_eq(out.records[0].info.get("AF").unwrap(), "0.1")
+  assert_eq(out.records[0].info.get("AR").unwrap(), "3,1")
+  assert_eq(out.records[0].info.get("AN").unwrap(), "6")
+  assert_eq(out.records[0].info.get("DP").unwrap(), "10")
+  assert_eq(out.records[1].info.get("AC").unwrap(), "2")
+  assert_eq(out.records[1].info.get("AF").unwrap(), "0.2")
+  assert_eq(out.records[1].info.get("AR").unwrap(), "3,2")
+  assert_eq(out.records[1].info.get("AN").unwrap(), "6")
+  assert_eq(out.records[1].info.get("DP").unwrap(), "10")
+}

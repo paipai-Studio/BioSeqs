@@ -385,7 +385,8 @@ fn norm_info_numbers(file : VcfFile) -> Map[String, String] {
 
 ///|
 /// Remap INFO fields for a split record whose ALT is `target`: `Number=A`
-/// fields (e.g. AC/AF) keep the target allele's value; others are kept.
+/// fields (e.g. AC/AF) keep the target allele's value; `Number=R` fields
+/// (e.g. AR) keep `[REF, target]`; others are kept.
 fn norm_remap_info(
   info : Map[String, String],
   nums : Map[String, String],
@@ -404,6 +405,8 @@ fn norm_remap_info(
       } else {
         out.set(k, ".")
       }
+    } else if number == "R" {
+      out.set(k, norm_split_r(v, target))
     } else {
       out.set(k, v)
     }
