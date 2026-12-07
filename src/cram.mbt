@@ -746,9 +746,28 @@ pub fn parse_cram_v3_containers(
 }
 
 ///|
+/// CRAM 3.0 block compression method name per the spec: 0 RAW, 1 GZIP,
+/// 2 BZIP2, 3 LZMA, 4 rANS 4x8, 5 RANSPR (rANS 4x16), 6 ARITH, 7 FQZ,
+/// 8 TOK3. Used to make unsupported-codec errors self-describing.
+pub fn cram_block_method_name(m : Int32) -> String {
+  match m {
+    0 => "RAW"
+    1 => "GZIP"
+    2 => "BZIP2"
+    3 => "LZMA"
+    4 => "RANS 4x8"
+    5 => "RANSPR 4x16"
+    6 => "ARITH"
+    7 => "FQZ"
+    8 => "TOK3"
+    _ => "unknown"
+  }
+}
+
+///|
 /// Extract the (possibly compressed) data payload of a block. Slice header
 /// blocks are always raw; header blocks written by `samtools` are gzip; data
-/// blocks may be rANS (unsupported until the columnar decoder lands).
+/// blocks may be gzip or rANS 4x8 (order 0/1).
 pub fn cram_block_payload(
   data : String,
   block : CramBlockInfo,
@@ -769,7 +788,7 @@ pub fn cram_block_payload(
     4 => cram_rans_decode(payload)
     m =>
       raise CramError(
-        "unsupported CRAM block compression method \{m} (rANS4x16/LZMA pending)",
+        "unsupported CRAM block compression method \{m} (\{cram_block_method_name(m)}): the BZIP2/LZMA/RANSPR/ARITH/FQZ/TOK3 decoders are not implemented, and htslib 1.21 builds enable none of them so no sample CRAMs exist to develop against",
       )
   }
 }
