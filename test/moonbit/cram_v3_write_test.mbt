@@ -238,14 +238,12 @@ test "CRAM 3.0 write: supports auxiliary tags" {
   let ref_fa = ">chr1\n" + refseq + "\n"
   let bam = @src.sam_to_bam(sam)
   let cram = @src.bam_to_cram_v3(bam, reference=ref_fa)
-  let recs_dbg = @src.parse_cram_v3_records(cram, refseq) catch {
-    @src.CramError(msg) => {
-      println("DBG-ERR: " + msg)
+  let _recs = @src.parse_cram_v3_records(cram, refseq) catch {
+    @src.CramError(_) => {
       let z : Array[@src.CramV3Record] = []
       z
     }
   }
-  println("DBG-REC: " + recs_dbg.length().to_string())
   assert_eq(cram[0:4].to_owned(), "CRAM")
   // The TD dictionary ("NMC"+"ASC"+"RGZ"+"cFC") is stored verbatim inside the
   // (uncompressed) compression header block.
@@ -526,11 +524,11 @@ test "rANS 4x8 Order-0 encoder round-trips (short input, no renorm)" {
 }
 
 ///|
-/// KNOWN ISSUE: inputs long enough to trigger renorm (a state reaching
-/// 0x80000000) currently fail the round-trip with "rANS blob exhausted" — the
-/// interleaved renorm byte order between the four states needs
-/// re-verification. This test pins the current documented behaviour.
-test "rANS 4x8 Order-0 encoder: renorm scenario is a known issue" {
+/// The renorm scenario (states reaching the 1<<31 threshold, emitting bytes
+/// into the blob) round-trips byte-for-byte: renorm pushes happen before each
+/// put with a frequency-dependent threshold (f << 19), and each decoded
+/// recovery byte corresponds to one push in reverse order.
+test "rANS 4x8 Order-0 encoder round-trips with renorm (100-byte input)" {
   let input = "CCGTAATGCCTTTCCCTAACAGAGTTTTTCGAACTCGTGTTGTCGAGCGACGGAATTAGATCAGTTAAATGGCAGAAAACTGGCAGGGCTTTTAGTCGTG"
   let payload = @src.cram_rans_encode_order0(input)
   let dec_input = String::from_array(
@@ -538,9 +536,41 @@ test "rANS 4x8 Order-0 encoder: renorm scenario is a known issue" {
   )
   let decoded = @src.cram_rans_decode(dec_input) catch {
     @src.CramError(msg) => {
-      assert_true(msg.contains("blob exhausted"))
-      String::from_array([])
+      let z : Array[Int32] = []
+      let _ = msg
+      String::from_array(z.map(fn(v) { v.to_uint16().unsafe_to_char() }))
     }
   }
-  assert_eq(decoded.length(), 0)
+  assert_eq(decoded, input)
+}
+
+///|
+/// Long input (820 bytes) with a rotating pattern: forces many renorm pushes
+/// across all four interleaved states and exercises the reverse-order blob
+/// recovery repeatedly.
+test "rANS 4x8 Order-0 encoder round-trips with many renorm rounds" {
+  let sb = StringBuilder()
+  let pattern = "ACGTTGCAAGGCTTAACTGACGTATGCATGCAAGCTTACGT"
+  for i = 0; i < 20; i = i + 1 {
+    let off = i % 10
+    for k = 0; k < pattern.length() - off; k = k + 1 {
+      sb.write_char(pattern.unsafe_get(k + off).unsafe_to_char())
+    }
+    for k = 0; k < off; k = k + 1 {
+      sb.write_char(pattern.unsafe_get(k).unsafe_to_char())
+    }
+  }
+  let input = sb.to_string()
+  assert_eq(input.length(), 820)
+  let payload = @src.cram_rans_encode_order0(input)
+  let dec_input = String::from_array(
+    payload.map(fn(b) { b.to_uint16().unsafe_to_char() }),
+  )
+  let decoded = @src.cram_rans_decode(dec_input) catch {
+    @src.CramError(_) => {
+      let z : Array[Int32] = []
+      String::from_array(z.map(fn(v) { v.to_uint16().unsafe_to_char() }))
+    }
+  }
+  assert_eq(decoded, input)
 }

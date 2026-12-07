@@ -691,13 +691,6 @@ pub fn bam_to_cram_v3(
       }
     }
   }
-  let mut dbg_total_tags = 0
-  for rec0 in bam.records {
-    dbg_total_tags = dbg_total_tags + rec0.tags.length()
-  }
-  println(
-    "DBG-ENTR total tags across records: \{dbg_total_tags} records=\{bam.records.length()}",
-  )
   let nref = bam.header.references.length()
   let mut rid = 0
   while rid < nref {
@@ -1243,9 +1236,6 @@ pub fn bam_to_cram_v3(
           blocks = blocks + v3_cdata_block(34, rg_str, compression_level)
         }
         let tl_str = tl_vals.to_string()
-        println(
-          "DBG-TLW tl_bytes=\{tl_str.length()} first=\{tl_str.unsafe_get(0).to_int() & 0xFF} nrec=\{reads.length()}",
-        )
         blocks = blocks + v3_cdata_block(30, tl_str, compression_level)
         for key in tag_keys {
           let kid = v3_key_int(key)

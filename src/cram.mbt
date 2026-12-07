@@ -1379,9 +1379,6 @@ fn cram_rans_freqs0(
     freqs.push(0)
   }
   let mut p = pos
-  println(
-    "DBG-F0 pos=\{pos} total=\{payload.length()} bytes=\{payload[pos:if pos + 16 < payload.length() { pos + 16 } else { payload.length() }].to_owned()}",
-  )
   let mut s = payload.unsafe_get(p).to_int() & 0xFF
   p = p + 1
   let mut last = s
@@ -1394,7 +1391,6 @@ fn cram_rans_freqs0(
     let (f, p2) = cram_expect_itf8(payload, p)
     p = p2
     freqs[s] = f
-    println("DBG-F0   s=\{s} f=\{f} p=\{p} rle=\{rle}")
     if rle > 0 {
       rle = rle - 1
       s = s + 1
@@ -1552,9 +1548,6 @@ pub fn cram_rans_decode(payload : String) -> String raise CramError {
         if bpos >= blen {
           raise CramError("rANS blob exhausted")
         }
-        println(
-          "DBG-DEC read j=\{j} byte=\{(blob.unsafe_get(bpos).to_int() & 0xFF)} bpos=\{bpos}",
-        )
         states[j] = (states[j] << 8) +
           (blob.unsafe_get(bpos).to_int() & 0xFF).to_int64()
         bpos = bpos + 1
@@ -3188,6 +3181,11 @@ pub fn cram_rans_encode_order0(input : String) -> Array[Int32] raise CramError {
       present.push(s)
     }
   }
+  // Cumulative frequencies must be laid out in symbol-byte order: the decoder
+  // rebuilds its 256-entry cum table in the same order, so the slot lookup
+  // (which cum interval a 12-bit slot falls into) is consistent on both
+  // sides. First-appearance order would only agree by coincidence.
+  present.sort()
   // ---- normalize to a 4096 total ----
   let freqs = cram_rans_normalize(raw, present)
   let cums : Array[Int32] = []
@@ -3208,8 +3206,12 @@ pub fn cram_rans_encode_order0(input : String) -> Array[Int32] raise CramError {
     c_by_byte[s] = cums[idx]
   }
   // ---- reverse-order rANS coding over four interleaved states ----
+  // Renormalization happens BEFORE each put, with a frequency-dependent
+  // threshold x >= f << 19: that keeps the put result in [1<<23, 1<<31),
+  // which is exactly the invariant the decoder's "while state < 1<<23"
+  // recovery loop expects (each renorm push corresponds to one recovery
+  // byte, in reverse order).
   let min_state : Int64 = (0x800000).to_int64()
-  let renorm_max : Int64 = min_state * 256
   let x : Array[Int64] = [min_state, min_state, min_state, min_state]
   let blob_rev : Array[Int32] = []
   let mut i = n - 1
@@ -3218,16 +3220,13 @@ pub fn cram_rans_encode_order0(input : String) -> Array[Int32] raise CramError {
     let s = input.unsafe_get(i).to_int() & 0xFF
     let f = f_by_byte[s].to_int64()
     let c = c_by_byte[s].to_int64()
+    while x[j] >= f * 524288 {
+      blob_rev.push((x[j] & 0xFF).to_int())
+      x[j] = x[j] >> 8
+    }
     let q = x[j] / f
     let rr = x[j] % f
     x[j] = q * 4096 + c + rr
-    while x[j] >= renorm_max {
-      blob_rev.push((x[j] & 0xFF).to_int())
-      println(
-        "DBG-ENC push j=\{j} byte=\{(x[j] & 0xFF).to_int()} state_after=\{x[j] >> 8}",
-      )
-      x[j] = x[j] >> 8
-    }
     i = i - 1
   }
   // ---- assemble: order + csize + out_len + freq table + states + blob ----
