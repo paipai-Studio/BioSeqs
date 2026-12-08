@@ -319,3 +319,224 @@ test "3: samtools consensus -m simple deletion dilution parity" {
   }
   assert_eq(out, ">chr1\nACGTNNGNNNGGGGGG\n")
 }
+
+///|
+/// Golden `bcftools stats` (1.21) sections for a fixture mixing het SNVs,
+/// a multi-allelic SNP site, a missing GT, phased hets, indels and an
+/// equal-length MNV. All QUALs are missing, so one '.' QUAL row appears.
+let stats_parity_a_vcf : String = "##fileformat=VCFv4.2\n" +
+  "##contig=<ID=chr1,length=30>\n" +
+  "##FORMAT=<ID=GT,Number=1,Type=String,Description=\"Genotype\">\n" +
+  "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\ts1\ts2\n" +
+  "chr1\t3\t.\tC\tT\t.\tPASS\t.\tGT\t0/1\t1/1\n" +
+  "chr1\t5\t.\tG\tA\t.\tPASS\t.\tGT\t1/0\t0/1\n" +
+  "chr1\t7\t.\tC\tG\t.\tPASS\t.\tGT\t1/1\t0/1\n" +
+  "chr1\t9\t.\tA\tG,T\t.\tPASS\t.\tGT\t1/2\t0/1\n" +
+  "chr1\t12\t.\tT\tA\t.\tPASS\t.\tGT\t./.\t0/1\n" +
+  "chr1\t14\t.\tG\tT\t.\tPASS\t.\tGT\t0|1\t0/1\n" +
+  "chr1\t16\t.\tT\tA\t.\tPASS\t.\tGT\t1|0\t0/1\n" +
+  "chr1\t18\t.\tG\tGAA\t.\tPASS\t.\tGT\t0/1\t0/1\n" +
+  "chr1\t21\t.\tAG\tA\t.\tPASS\t.\tGT\t0/1\t1/1\n" +
+  "chr1\t24\t.\tTA\tGT\t.\tPASS\t.\tGT\t0/1\t0/1\n"
+
+///|
+let stats_parity_a_expected : String = "SN\t0\tnumber of samples:\t2\n" +
+  "SN\t0\tnumber of records:\t10\n" +
+  "SN\t0\tnumber of no-ALTs:\t0\n" +
+  "SN\t0\tnumber of SNPs:\t7\n" +
+  "SN\t0\tnumber of MNPs:\t1\n" +
+  "SN\t0\tnumber of indels:\t2\n" +
+  "SN\t0\tnumber of others:\t0\n" +
+  "SN\t0\tnumber of multiallelic sites:\t1\n" +
+  "SN\t0\tnumber of multiallelic SNP sites:\t1\n" +
+  "TSTV\t0\t3\t5\t0.60\t3\t4\t0.75\n" +
+  "SiS\t0\t1\t8\t3\t5\t2\t0\t0\t2\n" +
+  "AF\t0\t0.000000\t8\t3\t5\t2\t0\t0\t2\n" +
+  "QUAL\t0\t.\t7\t3\t4\t2\n" +
+  "IDD\t0\t-1\t1\t0\t.\n" +
+  "IDD\t0\t2\t1\t0\t.\n" +
+  "ST\t0\tA>C\t0\n" +
+  "ST\t0\tA>G\t1\n" +
+  "ST\t0\tA>T\t1\n" +
+  "ST\t0\tC>A\t0\n" +
+  "ST\t0\tC>G\t1\n" +
+  "ST\t0\tC>T\t1\n" +
+  "ST\t0\tG>A\t1\n" +
+  "ST\t0\tG>C\t0\n" +
+  "ST\t0\tG>T\t1\n" +
+  "ST\t0\tT>A\t2\n" +
+  "ST\t0\tT>C\t0\n" +
+  "ST\t0\tT>G\t0\n"
+
+///|
+test "2c: bcftools stats TSTV/SiS/AF/QUAL/IDD/ST parity" {
+  let out = @src.bcftools_run(["stats"], stats_parity_a_vcf) catch {
+    _ => abort("stats")
+  }
+  assert_eq(out, stats_parity_a_expected)
+}
+
+///|
+/// Rich fixture: per-QUAL buckets (including a 0.5 QUAL), FILTER variants,
+/// a multi-allelic indel site (first indel ALT feeds IDD), a no-ALT pair, a
+/// symbolic ALT and site INFO/DP depth rows.
+let stats_parity_b_vcf : String = "##fileformat=VCFv4.2\n" +
+  "##contig=<ID=chr1,length=200>\n" +
+  "##FILTER=<ID=q10,Description=\"Quality below 10\">\n" +
+  "##FILTER=<ID=s20,Description=\"Fewer than 20 samples\">\n" +
+  "##INFO=<ID=DP,Number=1,Type=Integer,Description=\"Total depth\">\n" +
+  "##FORMAT=<ID=GT,Number=1,Type=String,Description=\"Genotype\">\n" +
+  "##FORMAT=<ID=DP,Number=1,Type=Integer,Description=\"Read depth\">\n" +
+  "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\ts1\ts2\ts3\n" +
+  "chr1\t10\t.\tA\tG\t5\tq10\tDP=10\tGT:DP\t0/1:8\t1/1:10\t0/0:2\n" +
+  "chr1\t20\t.\tC\tT\t30\tPASS\tDP=20\tGT:DP\t0/1:12\t0/1:11\t0/1:9\n" +
+  "chr1\t30\t.\tA\tT\t100\tPASS\tDP=30\tGT:DP\t1/1:20\t0/0:5\t0/0:3\n" +
+  "chr1\t40\t.\tG\tC\t0.5\tPASS\tDP=40\tGT:DP\t0/1:15\t0/0:4\t0/0:2\n" +
+  "chr1\t50\t.\tAC\tGT\t50\tPASS\tDP=50\tGT:DP\t0/1:10\t0/1:10\t0/0:3\n" +
+  "chr1\t60\t.\tATT\tA\t50\tPASS\tDP=60\tGT:DP\t0/1:10\t0/1:9\t0/0:2\n" +
+  "chr1\t70\t.\tA\tATT\t50\tPASS\tDP=70\tGT:DP\t1/1:12\t0/0:2\t0/1:4\n" +
+  "chr1\t80\t.\tACTGG\tA\t50\tPASS\tDP=80\tGT:DP\t0/1:9\t0/1:8\t0/1:7\n" +
+  "chr1\t90\t.\tA\tATT,GG\t50\tPASS\tDP=90\tGT:DP\t1/2:11\t0/1:5\t0/0:2\n" +
+  "chr1\t100\t.\tC\tC\t50\tPASS\tDP=100\tGT:DP\t0/0:6\t0/0:6\t0/0:6\n" +
+  "chr1\t110\t.\tT\t.\t50\tPASS\tDP=110\tGT:DP\t0/0:5\t0/0:5\t0/0:5\n" +
+  "chr1\t120\t.\tC\t<DEL>\t50\tPASS\tDP=120\tGT:DP\t0/1:7\t0/0:3\t0/0:2\n" +
+  "chr1\t130\t.\tC\tT\t15\ts20\tDP=130\tGT:DP\t0/1:8\t0/1:8\t0/0:3\n" +
+  "chr1\t140\t.\tG\tA\t5\tq10\tDP=140\tGT:DP\t0/1:6\t0/0:2\t0/1:5\n"
+
+///|
+let stats_parity_b_expected : String = "SN\t0\tnumber of samples:\t3\n" +
+  "SN\t0\tnumber of records:\t14\n" +
+  "SN\t0\tnumber of no-ALTs:\t2\n" +
+  "SN\t0\tnumber of SNPs:\t6\n" +
+  "SN\t0\tnumber of MNPs:\t1\n" +
+  "SN\t0\tnumber of indels:\t4\n" +
+  "SN\t0\tnumber of others:\t2\n" +
+  "SN\t0\tnumber of multiallelic sites:\t1\n" +
+  "SN\t0\tnumber of multiallelic SNP sites:\t0\n" +
+  "TSTV\t0\t4\t2\t2.00\t4\t2\t2.00\n" +
+  "SiS\t0\t1\t6\t4\t2\t4\t0\t0\t4\n" +
+  "AF\t0\t0.000000\t6\t4\t2\t4\t0\t0\t4\n" +
+  "QUAL\t0\t0.5\t1\t0\t1\t0\n" +
+  "QUAL\t0\t5.0\t2\t2\t0\t0\n" +
+  "QUAL\t0\t15.0\t1\t1\t0\t0\n" +
+  "QUAL\t0\t30.0\t1\t1\t0\t0\n" +
+  "QUAL\t0\t50.0\t0\t0\t0\t4\n" +
+  "QUAL\t0\t100.0\t1\t0\t1\t0\n" +
+  "IDD\t0\t-4\t1\t0\t.\n" +
+  "IDD\t0\t-2\t1\t0\t.\n" +
+  "IDD\t0\t2\t2\t0\t.\n" +
+  "ST\t0\tA>C\t0\n" +
+  "ST\t0\tA>G\t1\n" +
+  "ST\t0\tA>T\t1\n" +
+  "ST\t0\tC>A\t0\n" +
+  "ST\t0\tC>G\t0\n" +
+  "ST\t0\tC>T\t2\n" +
+  "ST\t0\tG>A\t1\n" +
+  "ST\t0\tG>C\t1\n" +
+  "ST\t0\tG>T\t0\n" +
+  "ST\t0\tT>A\t0\n" +
+  "ST\t0\tT>C\t0\n" +
+  "ST\t0\tT>G\t0\n" +
+  "DP\t0\t10\t0\t0.000000\t1\t7.142857\n" +
+  "DP\t0\t20\t0\t0.000000\t1\t7.142857\n" +
+  "DP\t0\t30\t0\t0.000000\t1\t7.142857\n" +
+  "DP\t0\t40\t0\t0.000000\t1\t7.142857\n" +
+  "DP\t0\t50\t0\t0.000000\t1\t7.142857\n" +
+  "DP\t0\t60\t0\t0.000000\t1\t7.142857\n" +
+  "DP\t0\t70\t0\t0.000000\t1\t7.142857\n" +
+  "DP\t0\t80\t0\t0.000000\t1\t7.142857\n" +
+  "DP\t0\t90\t0\t0.000000\t1\t7.142857\n" +
+  "DP\t0\t100\t0\t0.000000\t1\t7.142857\n" +
+  "DP\t0\t110\t0\t0.000000\t1\t7.142857\n" +
+  "DP\t0\t120\t0\t0.000000\t1\t7.142857\n" +
+  "DP\t0\t130\t0\t0.000000\t1\t7.142857\n" +
+  "DP\t0\t140\t0\t0.000000\t1\t7.142857\n"
+
+///|
+test "2c: bcftools stats QUAL/IDD/DP bucket parity" {
+  let out = @src.bcftools_run(["stats"], stats_parity_b_vcf) catch {
+    _ => abort("stats")
+  }
+  assert_eq(out, stats_parity_b_expected)
+}
+
+///|
+/// Zero-TV TSTV renders 0.00, QUAL buckets floor to one decimal (80.25 ->
+/// 80.2) and '.' QUAL sorts first.
+let stats_parity_c_vcf : String = "##fileformat=VCFv4.2\n" +
+  "##contig=<ID=chr1,length=100>\n" +
+  "##INFO=<ID=DP,Number=1,Type=Integer,Description=\"Depth\">\n" +
+  "##FORMAT=<ID=GT,Number=1,Type=String,Description=\"Genotype\">\n" +
+  "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\ts1\n" +
+  "chr1\t10\t.\tA\tG\t.\tPASS\tDP=5\tGT\t0/1\n" +
+  "chr1\t20\t.\tC\tT\t0\tPASS\tDP=5\tGT\t0/1\n" +
+  "chr1\t30\t.\tG\tA\t0\tPASS\tDP=3\tGT\t0/1\n" +
+  "chr1\t40\t.\tA\tG\t80.25\tPASS\tDP=2\tGT\t0/1\n"
+
+///|
+let stats_parity_c_expected : String = "SN\t0\tnumber of samples:\t1\n" +
+  "SN\t0\tnumber of records:\t4\n" +
+  "SN\t0\tnumber of no-ALTs:\t0\n" +
+  "SN\t0\tnumber of SNPs:\t4\n" +
+  "SN\t0\tnumber of MNPs:\t0\n" +
+  "SN\t0\tnumber of indels:\t0\n" +
+  "SN\t0\tnumber of others:\t0\n" +
+  "SN\t0\tnumber of multiallelic sites:\t0\n" +
+  "SN\t0\tnumber of multiallelic SNP sites:\t0\n" +
+  "TSTV\t0\t4\t0\t0.00\t4\t0\t0.00\n" +
+  "SiS\t0\t1\t4\t4\t0\t0\t0\t0\t0\n" +
+  "AF\t0\t0.000000\t4\t4\t0\t0\t0\t0\t0\n" +
+  "QUAL\t0\t.\t1\t1\t0\t0\n" +
+  "QUAL\t0\t0.0\t2\t2\t0\t0\n" +
+  "QUAL\t0\t80.2\t1\t1\t0\t0\n" +
+  "ST\t0\tA>C\t0\n" +
+  "ST\t0\tA>G\t2\n" +
+  "ST\t0\tA>T\t0\n" +
+  "ST\t0\tC>A\t0\n" +
+  "ST\t0\tC>G\t0\n" +
+  "ST\t0\tC>T\t1\n" +
+  "ST\t0\tG>A\t1\n" +
+  "ST\t0\tG>C\t0\n" +
+  "ST\t0\tG>T\t0\n" +
+  "ST\t0\tT>A\t0\n" +
+  "ST\t0\tT>C\t0\n" +
+  "ST\t0\tT>G\t0\n" +
+  "DP\t0\t2\t0\t0.000000\t1\t25.000000\n" +
+  "DP\t0\t3\t0\t0.000000\t1\t25.000000\n" +
+  "DP\t0\t5\t0\t0.000000\t2\t50.000000\n"
+
+///|
+test "2c: bcftools stats zero-TV and QUAL floor parity" {
+  let out = @src.bcftools_run(["stats"], stats_parity_c_vcf) catch {
+    _ => abort("stats")
+  }
+  assert_eq(out, stats_parity_c_expected)
+}
+
+///|
+/// Complex non-prefix substitutions and symbolic alleles count as others;
+/// pure insertions/deletions require a prefix relation. Multi-class rows
+/// (indel ALT + complex ALT) count once per class.
+let stats_parity_o_vcf : String = "##fileformat=VCFv4.2\n" +
+  "##contig=<ID=c,length=100>\n" +
+  "##FORMAT=<ID=GT,Number=1,Type=String,Description=\"Genotype\">\n" +
+  "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\ts1\n" +
+  "c\t10\t.\tA\t<DEL>\t50\tPASS\t.\tGT\t0/1\n" +
+  "c\t20\t.\tACT\tTCGA\t50\tPASS\t.\tGT\t0/1\n" +
+  "c\t30\t.\tA\tATT\t50\tPASS\t.\tGT\t0/1\n" +
+  "c\t40\t.\tA\tCGT\t50\tPASS\t.\tGT\t0/1\n" +
+  "c\t50\t.\tAC\tGTT\t50\tPASS\t.\tGT\t0/1\n" +
+  "c\t60\t.\tAC\tGT\t50\tPASS\t.\tGT\t0/1\n" +
+  "c\t70\t.\tA\tG,T\t50\tPASS\t.\tGT\t1/2\n" +
+  "c\t80\t.\tAC\tG\t50\tPASS\t.\tGT\t0/1\n"
+
+///|
+test "2c: bcftools stats others-class parity" {
+  let out = @src.bcftools_run(["stats"], stats_parity_o_vcf) catch {
+    _ => abort("stats")
+  }
+  assert_true(out.contains("SN\t0\tnumber of SNPs:\t1\n"))
+  assert_true(out.contains("SN\t0\tnumber of MNPs:\t1\n"))
+  assert_true(out.contains("SN\t0\tnumber of indels:\t1\n"))
+  assert_true(out.contains("SN\t0\tnumber of others:\t5\n"))
+}

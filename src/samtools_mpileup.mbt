@@ -33,6 +33,7 @@ pub fn samtools_mpileup_text(
   ref_seq : String,
   min_mq~ : Int32 = 0,
   min_base_quality~ : Int32 = 13,
+  baq~ : Bool = false,
 ) -> String {
   let start0 = if start > 0 { start - 1 } else { 0 }
   let mut ref_len = 0
@@ -51,7 +52,15 @@ pub fn samtools_mpileup_text(
   } else {
     ref_seq + "N".repeat(stop - ref_seq.length())
   }
-  let lines = bam.mpileup(contig, start0, stop, seq, min_base_quality~, min_mq~)
+  let lines = bam.mpileup(
+    contig,
+    start0,
+    stop,
+    seq,
+    min_base_quality~,
+    min_mq~,
+    baq~,
+  )
   let sb = StringBuilder()
   for l in lines {
     sb.write_string(

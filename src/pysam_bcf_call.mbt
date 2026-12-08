@@ -146,3 +146,331 @@ pub fn bcf_call_meta_headers() -> Array[String] {
     "##FORMAT=<ID=GQ,Number=1,Type=Integer,Description=Genotype Quality>", "##FORMAT=<ID=DP,Number=1,Type=Integer,Description=Read Depth>",
   ]
 }
+
+///|
+/// ALT alleles kept by `bcftools call -m`: the unseen-allele placeholders
+/// `<*>` / `<NON_REF>` are dropped.
+fn call_alt_kept(alt : String) -> Bool {
+  alt != "<*>" && alt != "<NON_REF>"
+}
+
+///|
+/// Number=G PL index of genotype (a, b) with a <= b over `n` alleles:
+/// (0,0) (0,1) (1,1) (0,2) (1,2) (2,2) ...
+fn call_pl_index(a : Int32, b : Int32) -> Int32 {
+  b * (b + 1) / 2 + a
+}
+
+///|
+/// Restrict a Number=G PL vector to the allele subset `keep` (old allele
+/// indices, 0 = REF), returning the sub-vector in canonical G order.
+fn call_pl_subset(pl : Array[Int32], keep : Array[Int32]) -> Array[Int32] {
+  let out : Array[Int32] = []
+  let n = keep.length()
+  for b = 0; b < n; b = b + 1 {
+    for a = 0; a <= b; a = a + 1 {
+      let old_idx = call_pl_index(keep[a], keep[b])
+      out.push(if old_idx < pl.length() { pl[old_idx] } else { 99 })
+    }
+  }
+  out
+}
+
+///|
+/// Parse a comma-separated integer PL vector; missing/unparsable -> None.
+fn call_parse_pl(v : String) -> Array[Int32]? {
+  if v.length() == 0 || v == "." {
+    return None
+  }
+  let out : Array[Int32] = []
+  for part in v.split(",") {
+    match bcs_parse_int(part.to_owned()) {
+      Some(x) => out.push(x)
+      None => return None
+    }
+  }
+  Some(out)
+}
+
+///|
+/// GT string of the PL argmin genotype ("a/b"); the first minimum wins.
+fn call_gt_from_pl(pl : Array[Int32]) -> String? {
+  if pl.length() == 0 {
+    return None
+  }
+  let mut best = 0
+  for i = 1; i < pl.length(); i = i + 1 {
+    if pl[i] < pl[best] {
+      best = i
+    }
+  }
+  let mut b = 0
+  while call_pl_index(0, b + 1) <= best {
+    b = b + 1
+  }
+  let a = best - call_pl_index(0, b)
+  Some(a.to_string() + "/" + b.to_string())
+}
+
+///|
+/// `bcftools call -m` record remap: drop `<*>`/`<NON_REF>` ALTs, re-derive
+/// each sample's GT from the Number=G PL argmin, remap Number=R/G vectors
+/// (AD/QS/PL), inject AC/AN/DP4 and clear INFO/I16. A site whose samples
+/// are all 0/0 collapses to ALT "." with the PL field dropped; with
+fn call_remap_record(
+  rec : VcfRecord,
+  samples : Array[String],
+  variant_only : Bool,
+) -> VcfRecord? {
+  let keep : Array[Int32] = [0]
+  let kept_alts : Array[String] = []
+  for i = 0; i < rec.alt.length(); i = i + 1 {
+    if call_alt_kept(rec.alt[i]) {
+      keep.push(i + 1)
+      kept_alts.push(rec.alt[i])
+    }
+  }
+  let fmt_names : Array[String] = match rec.format {
+    Some(f) => f
+    None => []
+  }
+  let mut gt_pos = -1
+  let mut pl_pos = -1
+  for i = 0; i < fmt_names.length(); i = i + 1 {
+    if fmt_names[i] == "GT" {
+      gt_pos = i
+    } else if fmt_names[i] == "PL" {
+      pl_pos = i
+    }
+  }
+  let gt_inserted = gt_pos < 0
+  // New FORMAT list with "GT" inserted up front when missing.
+  let new_fmt : Array[String] = []
+  if gt_inserted {
+    new_fmt.push("GT")
+  }
+  for name in fmt_names {
+    new_fmt.push(name)
+  }
+  let pl_new = if pl_pos >= 0 && gt_inserted { pl_pos + 1 } else { pl_pos }
+  let ac : Array[Int32] = []
+  for _i = 0; _i < kept_alts.length(); _i = _i + 1 {
+    ac.push(0)
+  }
+  let mut an = 0
+  let mut all_ref = true
+  let new_samples : Map[String, Array[String]] = Map([])
+  for s in samples {
+    let old_vals : Array[String] = match rec.get_genotype(s) {
+      Some(v) => v
+      None => {
+        let fallback : Array[String] = []
+        for _i = 0; _i < fmt_names.length(); _i = _i + 1 {
+          fallback.push(".")
+        }
+        fallback
+      }
+    }
+    let new_vals : Array[String] = []
+    for i = 0; i < fmt_names.length(); i = i + 1 {
+      let name = fmt_names[i]
+      let v = if i < old_vals.length() { old_vals[i] } else { "." }
+      if name == "AD" || name == "QS" {
+        let parts : Array[String] = []
+        for p in v.split(",") {
+          parts.push(p.to_owned())
+        }
+        let out : Array[String] = [
+          if parts.length() > 0 {
+            parts[0]
+          } else {
+            "."
+          },
+        ]
+        for j = 1; j < keep.length(); j = j + 1 {
+          out.push(if j < parts.length() { parts[j] } else { "." })
+        }
+        new_vals.push(join_str_array(out, ","))
+      } else {
+        new_vals.push(v)
+      }
+    }
+    // Derive the GT from the Number=G PL argmin when PL is present.
+    // new_vals is still in pre-insertion order here (pl_pos, not pl_new).
+    let mut gt_val : String? = None
+    if pl_pos >= 0 && pl_pos < new_vals.length() {
+      match call_parse_pl(new_vals[pl_pos]) {
+        Some(pl) => {
+          let sub = call_pl_subset(pl, keep)
+          match call_gt_from_pl(sub) {
+            Some(g) => {
+              gt_val = Some(g)
+              let strs : Array[String] = []
+              for x in sub {
+                strs.push(x.to_string())
+              }
+              new_vals[pl_pos] = join_str_array(strs, ",")
+            }
+            None => ()
+          }
+        }
+        None => ()
+      }
+    }
+    if gt_val is None && gt_pos >= 0 && gt_pos < new_vals.length() {
+      gt_val = Some(new_vals[gt_pos])
+    }
+    let called = match gt_val {
+      Some(g) => g
+      None => "."
+    }
+    new_vals.insert(0, called)
+    if called != "." {
+      let sep = if called.contains("|") { "|" } else { "/" }
+      let parts = called.split(sep).to_array()
+      let mut is_nonref = false
+      let mut n_called = 0
+      for p in parts {
+        match bcs_parse_int(p.to_owned()) {
+          Some(a) => {
+            n_called = n_called + 1
+            if a > 0 {
+              is_nonref = true
+              if a - 1 < ac.length() {
+                ac[a - 1] = ac[a - 1] + 1
+              }
+            }
+          }
+          None => ()
+        }
+      }
+      if n_called > 0 {
+        an = an + n_called
+        all_ref = all_ref && !is_nonref
+      }
+    }
+    new_samples.set(s, new_vals)
+  }
+  // Drop the PL column when every sample is homozygous reference.
+  if all_ref && pl_new >= 0 {
+    let out_fmt : Array[String] = []
+    for name in new_fmt {
+      if name != "PL" {
+        out_fmt.push(name)
+      }
+    }
+    new_fmt.clear()
+    for name in out_fmt {
+      new_fmt.push(name)
+    }
+    for s in samples {
+      match new_samples.get(s) {
+        Some(vals) => {
+          let out_vals : Array[String] = []
+          for i = 0; i < vals.length(); i = i + 1 {
+            if i != pl_new {
+              out_vals.push(vals[i])
+            }
+          }
+          new_samples.set(s, out_vals)
+        }
+        None => ()
+      }
+    }
+  }
+  if variant_only && all_ref {
+    return None
+  }
+  let final_alts : Array[String] = if all_ref { ["."] } else { kept_alts }
+  let info : Map[String, String] = rec.info.copy()
+  let i16 = info.get("I16")
+  info.remove("I16")
+  // bcftools consumes INFO/I16 and INFO/QS into DP4/MQ and drops them.
+  info.remove("QS")
+  match i16 {
+    Some(v) => {
+      let parts : Array[String] = []
+      for p in v.split(",") {
+        parts.push(p.to_owned())
+      }
+      if parts.length() >= 4 {
+        info.set(
+          "DP4",
+          parts[0] + "," + parts[1] + "," + parts[2] + "," + parts[3],
+        )
+      }
+    }
+    None => ()
+  }
+  if an > 0 {
+    // bcftools renders AC before AN.
+    if kept_alts.length() > 0 {
+      let mut any_alt = false
+      for x in ac {
+        if x > 0 {
+          any_alt = true
+        }
+      }
+      if any_alt {
+        let strs : Array[String] = []
+        for x in ac {
+          strs.push(x.to_string())
+        }
+        info.set("AC", join_str_array(strs, ","))
+      }
+    }
+    info.set("AN", an.to_string())
+  }
+  Some({
+    chrom: rec.chrom,
+    pos: rec.pos,
+    id: rec.id,
+    ref_seq: rec.ref_seq,
+    alt: final_alts,
+    qual: rec.qual,
+    filter: rec.filter,
+    info,
+    format: Some(new_fmt),
+    samples: new_samples,
+  })
+}
+
+///|
+/// `bcftools call -m` in-memory reimplementation: read a mpileup-style VCF
+/// (FORMAT/PL with optional AD/QS), drop the `<*>` unseen-allele column,
+/// re-derive genotypes from the PL argmin, remap Number=R/G vectors and
+/// inject AC/AN/DP4. `-v` keeps only sites with a non-reference call.
+pub fn bcftools_call_text(vcf : VcfFile, variant_only? : Bool) -> String {
+  let variant_only = match variant_only {
+    Some(v) => v
+    None => false
+  }
+  let samples = cli_vcf_samples(vcf)
+  let out_records : Array[VcfRecord] = []
+  for rec in vcf.records {
+    match call_remap_record(rec, samples, variant_only) {
+      Some(r) => out_records.push(r)
+      None => ()
+    }
+  }
+  // Header: re-render meta with angle brackets restored for structured
+  // lines (vcf_to_text drops them); the body then holds the columns and
+  // the remapped records.
+  let sb = StringBuilder()
+  for mh in vcf.meta_headers {
+    sb.write_string("##" + mh.key + "=")
+    if mh.tags.length() > 0 {
+      sb.write_string("<" + mh.value + ">")
+    } else {
+      sb.write_string(mh.value)
+    }
+    sb.write_string("\n")
+  }
+  let out : VcfFile = {
+    meta_headers: [],
+    fixed_header: vcf.fixed_header,
+    records: out_records,
+  }
+  sb.write_string(vcf_to_text(out))
+  sb.to_string()
+}

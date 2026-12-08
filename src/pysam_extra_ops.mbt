@@ -119,13 +119,444 @@ fn extra_sorted_records(recs : Array[VcfRecord]) -> Array[VcfRecord] {
 }
 
 ///|
-/// Apply the sample's alleles to `seq`. Overlapping records and REF
-/// mismatches are skipped (the first record in coordinate order wins).
+/// `bcftools consensus -H` haplotype selection modes (case-insensitive):
+/// IUPAC (default for genotype-aware runs), N = allele index from GT,
+/// NpIu = index for phased and IUPAC for unphased GTs, R/A = REF/ALT in het
+/// genotypes, LR/LA = longer allele with REF/ALT tie-break, SR/SA = shorter.
+priv enum ConsensusHap {
+  HapIupac
+  HapIndex(Int32)
+  HapIndexIupac(Int32)
+  HapHetRef
+  HapHetAlt
+  HapLongerRef
+  HapLongerAlt
+  HapShorterRef
+  HapShorterAlt
+}
+
+///|
+/// Parsed FORMAT/GT: alleles in GT order, phasing flag, missing flag (any
+/// `.` or malformed segment such as the empty head of `|1`).
+priv struct ConsensusGt {
+  alleles : Array[Int32]
+  mut phased : Bool
+  mut missing : Bool
+}
+
+///|
+fn extra_gt_parse(gt : String) -> ConsensusGt {
+  let g : ConsensusGt = { alleles: [], phased: false, missing: false, }
+  if gt.length() == 0 {
+    g.missing = true
+    return g
+  }
+  if gt.contains("|") {
+    g.phased = true
+  }
+  let sep = if gt.contains("/") {
+    "/"
+  } else if gt.contains("|") {
+    "|"
+  } else {
+    ""
+  }
+  let parts : Array[String] = if sep == "" {
+    [gt]
+  } else {
+    let arr : Array[String] = []
+    for p in gt.split(sep) {
+      arr.push(p.to_owned())
+    }
+    arr
+  }
+  for p in parts {
+    if p.length() == 0 {
+      g.missing = true
+      continue
+    }
+    let mut v = 0
+    let mut ok = true
+    for i = 0; i < p.length(); i = i + 1 {
+      let c = p.unsafe_get(i).to_int()
+      if c >= '0'.to_int() && c <= '9'.to_int() {
+        v = v * 10 + (c - '0'.to_int())
+      } else {
+        ok = false
+        break
+      }
+    }
+    if !ok {
+      g.missing = true
+    } else {
+      g.alleles.push(v)
+    }
+  }
+  g
+}
+
+///|
+fn extra_gt_all_same(g : ConsensusGt) -> Bool {
+  for i = 1; i < g.alleles.length(); i = i + 1 {
+    if g.alleles[i] != g.alleles[0] {
+      return false
+    }
+  }
+  true
+}
+
+///|
+/// Per-record application decision. ActNoop applies REF (no sequence
+/// change, no REF check, no range consumption); ActAlt applies ALT k
+/// (checked, consumed); ActIupac replaces the REF span with an equal-length
+/// ambiguity string (checked, consumed).
+priv enum ConsensusAction {
+  ActSkip
+  ActNoop
+  ActAlt(Int32)
+  ActIupac(String)
+}
+
+///|
+/// Parse the `-H` value (case-insensitive): digits form an allele index,
+/// digits + "piu" the NpIu mode, single letters R/A/I and two-letter
+/// LR/LA/SR/SA the het/length modes.
+fn extra_hap_parse(s : String) -> ConsensusHap raise PysamCliError {
+  let sb = StringBuilder()
+  for i = 0; i < s.length(); i = i + 1 {
+    let c = s.unsafe_get(i).to_int()
+    sb.write_char(
+      (if c >= 65 && c <= 90 { c + 32 } else { c }).unsafe_to_char(),
+    )
+  }
+  let lo = sb.to_string()
+  let is_piu = lo.length() > 3 &&
+    lo[lo.length() - 3:lo.length()].to_owned() == "piu"
+  let num_part = if is_piu { lo[0:lo.length() - 3].to_owned() } else { lo }
+  if num_part.length() > 0 {
+    let mut all_digits = true
+    let mut v = 0
+    for i = 0; i < num_part.length(); i = i + 1 {
+      let c = num_part.unsafe_get(i).to_int()
+      if c >= '0'.to_int() && c <= '9'.to_int() {
+        v = v * 10 + (c - '0'.to_int())
+      } else {
+        all_digits = false
+        break
+      }
+    }
+    if all_digits {
+      if v <= 0 {
+        raise PysamCliError("Expected positive integer with --haplotype")
+      }
+      return if is_piu { HapIndexIupac(v) } else { HapIndex(v) }
+    }
+  }
+  if !is_piu {
+    if lo == "r" {
+      return HapHetRef
+    }
+    if lo == "a" {
+      return HapHetAlt
+    }
+    if lo == "i" {
+      return HapIupac
+    }
+    if lo == "lr" {
+      return HapLongerRef
+    }
+    if lo == "la" {
+      return HapLongerAlt
+    }
+    if lo == "sr" {
+      return HapShorterRef
+    }
+    if lo == "sa" {
+      return HapShorterAlt
+    }
+  }
+  raise PysamCliError(
+    "Could not parse \"--haplotype " +
+    s +
+    "\", expected number of number followed with \"pIu\"",
+  )
+}
+
+///|
+/// `-H N`: the allele at position N of the GT (1-based, phasing ignored).
+fn extra_index_action(g : ConsensusGt, n : Int32) -> ConsensusAction {
+  if n < 1 || n > g.alleles.length() {
+    return ActSkip
+  }
+  let a = g.alleles[n - 1]
+  if a == 0 {
+    ActNoop
+  } else {
+    ActAlt(a)
+  }
+}
+
+///|
+fn extra_iupac_mask(m : Int32) -> Int32 {
+  match m {
+    1 => 65 // A
+    2 => 67 // C
+    4 => 71 // G
+    8 => 84 // T
+    3 => 77 // M = A/C
+    5 => 82 // R = A/G
+    6 => 83 // S = C/G
+    9 => 87 // W = A/T
+    10 => 89 // Y = C/T
+    12 => 75 // K = G/T
+    7 => 86 // V = A/C/G
+    11 => 72 // H = A/C/T
+    13 => 68 // D = A/G/T
+    14 => 66 // B = C/G/T
+    _ => 78 // N (incl. full 4-way and non-ACGT input)
+  }
+}
+
+///|
+/// IUPAC mode: equal-length allele sequences are combined per position into
+/// ambiguity codes (GT allele set, REF included when present in the GT);
+/// unequal lengths (indels) fall back to the first non-reference allele.
+fn extra_iupac_action(g : ConsensusGt, rec : VcfRecord) -> ConsensusAction {
+  for a in g.alleles {
+    if a > 0 {
+      let s = rec.alt[a - 1]
+      if s == "*" || s.has_prefix("<") {
+        return ActSkip
+      }
+    }
+  }
+  let mut any_nonref = false
+  for a in g.alleles {
+    if a > 0 {
+      any_nonref = true
+    }
+  }
+  if !any_nonref {
+    return ActNoop
+  }
+  let seqs : Array[String] = []
+  for a in g.alleles {
+    seqs.push(if a == 0 { rec.ref_seq } else { rec.alt[a - 1] })
+  }
+  let l0 = seqs[0].length()
+  let mut all_eq = true
+  for i = 1; i < seqs.length(); i = i + 1 {
+    if seqs[i].length() != l0 {
+      all_eq = false
+      break
+    }
+  }
+  if all_eq {
+    let osb = StringBuilder()
+    for p = 0; p < l0; p = p + 1 {
+      let mut mask = 0
+      let mut bad = false
+      for i = 0; i < seqs.length(); i = i + 1 {
+        let c = extra_upper(seqs[i].unsafe_get(p).to_int())
+        if c == 65 {
+          mask = mask | 1
+        } else if c == 67 {
+          mask = mask | 2
+        } else if c == 71 {
+          mask = mask | 4
+        } else if c == 84 {
+          mask = mask | 8
+        } else {
+          bad = true
+        }
+      }
+      if bad {
+        osb.write_char('N')
+      } else {
+        osb.write_char(extra_iupac_mask(mask).unsafe_to_char())
+      }
+    }
+    return ActIupac(osb.to_string())
+  }
+  for a in g.alleles {
+    if a > 0 {
+      return ActAlt(a)
+    }
+  }
+  ActNoop
+}
+
+///|
+/// Length modes LR/LA/SR/SA: candidates are REF plus the GT's ALT alleles;
+/// pick the longest/shortest and break ties with REF (R modes) or the first
+/// non-REF candidate (A modes). Homozygous non-ref genotypes apply their
+/// allele directly.
+fn extra_length_action(
+  hap : ConsensusHap,
+  g : ConsensusGt,
+  rec : VcfRecord,
+) -> ConsensusAction {
+  let mut any_nonref = false
+  for a in g.alleles {
+    if a > 0 {
+      any_nonref = true
+    }
+  }
+  if !any_nonref {
+    return ActNoop
+  }
+  if extra_gt_all_same(g) {
+    return ActAlt(g.alleles[0])
+  }
+  // Candidates are the sequences of the alleles the GT actually lists:
+  // allele 0 is the REF, non-zero alleles map to their ALT. A GT with no
+  // 0 (e.g. 1/2) therefore has no REF candidate and ties fall to the first
+  // listed candidate.
+  let cands : Array[ConsensusCand] = []
+  for a in g.alleles {
+    let mut dup = false
+    for c in cands {
+      if c.allele == a {
+        dup = true
+      }
+    }
+    if !dup {
+      cands.push({
+        allele: a,
+        seq: if a == 0 {
+          rec.ref_seq
+        } else {
+          rec.alt[a - 1]
+        },
+      })
+    }
+  }
+  let longest = match hap {
+    HapLongerRef | HapLongerAlt => true
+    _ => false
+  }
+  let prefer_alt = match hap {
+    HapLongerAlt | HapShorterAlt => true
+    _ => false
+  }
+  let mut best = cands[0].seq.length()
+  for c in cands {
+    if longest && c.seq.length() > best {
+      best = c.seq.length()
+    }
+    if !longest && c.seq.length() < best {
+      best = c.seq.length()
+    }
+  }
+  let ties : Array[ConsensusCand] = []
+  for c in cands {
+    if c.seq.length() == best {
+      ties.push(c)
+    }
+  }
+  let mut pick : ConsensusCand? = None
+  for c in ties {
+    if prefer_alt && c.allele != 0 {
+      pick = Some(c)
+      break
+    }
+    if !prefer_alt && c.allele == 0 {
+      pick = Some(c)
+      break
+    }
+  }
+  let chosen = match pick {
+    Some(c) => c
+    None => ties[0]
+  }
+  if chosen.allele == 0 {
+    ActNoop
+  } else {
+    ActAlt(chosen.allele)
+  }
+}
+
+///|
+priv struct ConsensusCand {
+  allele : Int32
+  seq : String
+}
+
+///|
+fn extra_hap_action(
+  hap : ConsensusHap,
+  g : ConsensusGt,
+  rec : VcfRecord,
+) -> ConsensusAction {
+  if g.missing || g.alleles.length() == 0 {
+    return ActSkip
+  }
+  for a in g.alleles {
+    if a > rec.alt.length() {
+      return ActSkip
+    }
+  }
+  let mut has_ref = false
+  let nonref : Array[Int32] = []
+  for a in g.alleles {
+    if a == 0 {
+      has_ref = true
+    } else {
+      nonref.push(a)
+    }
+  }
+  let hom_alt = nonref.length() > 0 && extra_gt_all_same(g)
+  match hap {
+    HapIndex(n) => extra_index_action(g, n)
+    HapIndexIupac(n) =>
+      if g.phased {
+        extra_index_action(g, n)
+      } else {
+        extra_iupac_action(g, rec)
+      }
+    HapHetRef =>
+      if has_ref && nonref.length() > 0 {
+        ActNoop
+      } else if nonref.length() == 0 {
+        ActSkip
+      } else if hom_alt {
+        ActAlt(nonref[0])
+      } else {
+        ActAlt(g.alleles[g.alleles.length() - 1])
+      }
+    HapHetAlt =>
+      if nonref.length() == 0 {
+        ActSkip
+      } else if has_ref || hom_alt {
+        ActAlt(nonref[0])
+      } else {
+        ActAlt(g.alleles[g.alleles.length() - 1])
+      }
+    HapIupac => extra_iupac_action(g, rec)
+    _ => extra_length_action(hap, g, rec)
+  }
+}
+
+///|
+fn extra_consensus_ref_mismatch(rec : VcfRecord) -> PysamCliError {
+  PysamCliError(
+    "The fasta sequence does not match the REF allele at " +
+    rec.chrom +
+    ":" +
+    rec.pos.to_string(),
+  )
+}
+
+///|
+/// Apply the sample's alleles to `seq` under `hap`. Applied (checked)
+/// records consume their span; overlapping later records are skipped. A
+/// REF mismatch against the FASTA aborts the sequence, matching bcftools.
 fn extra_consensus_seq(
   seq : String,
   recs : Array[VcfRecord],
   sample : String,
-) -> String {
+  hap : ConsensusHap,
+) -> String raise PysamCliError {
   let ordered = extra_sorted_records(recs)
   let out = StringBuilder()
   let mut cursor = 0
@@ -139,16 +570,72 @@ fn extra_consensus_seq(
       Some(g) => g
       None => ""
     }
-    let allele = extra_first_alt(gt)
-    if allele <= 0 || allele > rec.alt.length() {
+    let g = extra_gt_parse(gt)
+    let action = extra_hap_action(hap, g, rec)
+    match action {
+      ActSkip => continue
+      ActNoop => continue
+      ActAlt(k) => {
+        let alt = rec.alt[k - 1]
+        if alt == "*" || alt.has_prefix("<") {
+          continue
+        }
+        if !extra_ref_matches(seq, off, rec.ref_seq) {
+          raise extra_consensus_ref_mismatch(rec)
+        }
+        let end = off + rec.ref_seq.length()
+        if end > seq.length() {
+          continue
+        }
+        out.write_string(seq[cursor:off].to_owned())
+        out.write_string(alt)
+        cursor = end
+        consumed = end
+      }
+      ActIupac(rep) => {
+        if !extra_ref_matches(seq, off, rec.ref_seq) {
+          raise extra_consensus_ref_mismatch(rec)
+        }
+        let end = off + rec.ref_seq.length()
+        if end > seq.length() {
+          continue
+        }
+        out.write_string(seq[cursor:off].to_owned())
+        out.write_string(rep)
+        cursor = end
+        consumed = end
+      }
+    }
+  }
+  out.write_string(seq[cursor:seq.length()].to_owned())
+  out.to_string()
+}
+
+///|
+/// Sample-free mode (VCF without a sample column): apply the first ALT of
+/// every record regardless of genotype.
+fn extra_consensus_apply_all(
+  seq : String,
+  recs : Array[VcfRecord],
+) -> String raise PysamCliError {
+  let ordered = extra_sorted_records(recs)
+  let out = StringBuilder()
+  let mut cursor = 0
+  let mut consumed = 0
+  for rec in ordered {
+    let off = rec.pos - 1
+    if off < 0 || off < consumed || off > seq.length() {
       continue
     }
-    let alt = rec.alt[allele - 1]
+    if rec.alt.length() == 0 {
+      continue
+    }
+    let alt = rec.alt[0]
     if alt == "*" || alt.has_prefix("<") {
       continue
     }
     if !extra_ref_matches(seq, off, rec.ref_seq) {
-      continue
+      raise extra_consensus_ref_mismatch(rec)
     }
     let end = off + rec.ref_seq.length()
     if end > seq.length() {
@@ -180,16 +667,25 @@ fn extra_wrap_60(s : String) -> String {
 }
 
 ///|
-/// `bcftools consensus`: apply one sample's ALT alleles to a reference FASTA.
-/// Heterozygous calls use the first non-reference allele; records with missing
-/// GT, symbolic ALT, unmatched REF, or overlapping coordinates are skipped.
+/// `bcftools consensus`: apply one sample's alleles to a reference FASTA.
+/// With a sample (explicitly or the first sample of the VCF) genotypes drive
+/// the output: heterozygous SNVs and equal-length MNVs produce IUPAC
+/// ambiguity codes by default (`-H I` / `-I`), `-H N` takes the allele at
+/// position N of the GT, `-H R/A` picks REF/ALT in het genotypes,
+/// `-H LR/LA/SR/SA` the longer/shorter allele with REF/ALT tie-breaks and
+/// `-H NpIu` combines index-N (phased) with IUPAC (unphased). Without a
+/// sample column every record's first ALT is applied. Records with missing
+/// GT, symbolic ALT, unmatched REF, or overlapping coordinates are handled
+/// per bcftools: REF mismatches abort with an error, applied records consume
+/// their span.
 pub fn bcftools_consensus(
   vcf : VcfFile,
   reference : String,
   sample? : String,
+  haplotype? : String,
 ) -> String raise PysamCliError {
   let samples = cli_vcf_samples(vcf)
-  let chosen = match sample {
+  let chosen : String? = match sample {
     Some(s) => {
       let mut found = false
       for x in samples {
@@ -200,14 +696,13 @@ pub fn bcftools_consensus(
       if !found {
         raise PysamCliError("Sample not found in VCF: " + s)
       }
-      s
+      Some(s)
     }
-    None =>
-      if samples.length() > 0 {
-        samples[0]
-      } else {
-        raise PysamCliError("consensus requires a sample column in the VCF")
-      }
+    None => if samples.length() > 0 { Some(samples[0]) } else { None }
+  }
+  let hap = match haplotype {
+    Some(h) => extra_hap_parse(h)
+    None => HapIupac
   }
   let records = parse_fasta(reference)
   if records.length() == 0 {
@@ -229,7 +724,12 @@ pub fn bcftools_consensus(
       Some(arr) => arr
       None => []
     }
-    sb.write_string(extra_wrap_60(extra_consensus_seq(seq, recs, chosen)))
+    match chosen {
+      Some(s) =>
+        sb.write_string(extra_wrap_60(extra_consensus_seq(seq, recs, s, hap)))
+      None =>
+        sb.write_string(extra_wrap_60(extra_consensus_apply_all(seq, recs)))
+    }
   }
   sb.to_string()
 }

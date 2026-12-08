@@ -865,7 +865,9 @@ pub fn base64_decode(s : String) -> String {
 ///|
 /// Get the end position of the alignment (similar to SAM).
 pub fn BamRecord::get_end(self : BamRecord) -> Int32 {
-  if self.pos == 0 || self.cigar.length() == 0 {
+  // Note: 0-based position 0 is a valid alignment start (1-based chr1:1);
+  // only an unpositioned record (pos < 0) has no end.
+  if self.pos < 0 || self.cigar.length() == 0 {
     return 0
   }
 
@@ -2389,7 +2391,89 @@ pub fn BamFile::mpileup(
   ref_seq : String,
   min_base_quality~ : Int32 = 0,
   min_mq~ : Int32 = 0,
+  baq~ : Bool = false,
 ) -> Array[MpileupLine] {
+  // BAQ precompute: per mapped record, the realigned Phred scores from
+  // htslib's sam_prob_realn (BAQ-apply). Records without a BAQ result keep
+  // their original quality.
+  let baq_phreds : Map[Int32, Array[Int32]] = Map([])
+  if baq {
+    let ref_enc = seq_to_ints(ref_seq)
+    for i = 0; i < self.records.length(); i = i + 1 {
+      let r = self.records[i]
+      if (r.flag & 0x4) != 0 {
+        continue
+      }
+      if r.seq.length() == 0 || r.qual.length() == 0 {
+        continue
+      }
+      if r.qual.unsafe_get(0).to_int() == 255 {
+        continue
+      }
+      let sints = seq_to_ints(r.seq)
+      let qints : Array[Int32] = []
+      for c in r.qual {
+        qints.push(c.to_int() - 33)
+      }
+      let ops : Array[Int32] = []
+      let lens : Array[Int32] = []
+      for ce in r.cigar {
+        let oc = match ce.op {
+          BamCigarOp::Match => 0
+          BamCigarOp::Insert => 1
+          BamCigarOp::Delete => 2
+          BamCigarOp::Skip => 3
+          BamCigarOp::SoftClip => 4
+          BamCigarOp::HardClip => 5
+          BamCigarOp::Pad => 6
+          BamCigarOp::Equal => 7
+          BamCigarOp::Diff => 8
+        }
+        ops.push(oc)
+        lens.push(ce.length)
+      }
+      match sam_prob_realn_baq(ref_enc, sints, qints, r.pos, ops, lens) {
+        Some(p) => baq_phreds.set(i, p)
+        None => ()
+      }
+    }
+  }
+  let baq_char = fn(idx : Int32, qp : Int32, r : BamRecord) -> String {
+    match baq_phreds.get(idx) {
+      Some(arr) =>
+        if qp >= 0 && qp < arr.length() {
+          char_from_code(arr[qp] + 33)
+        } else if qp >= 0 && qp < r.qual.length() {
+          r.qual[qp:qp + 1].to_owned()
+        } else {
+          "!"
+        }
+      None =>
+        if qp >= 0 && qp < r.qual.length() {
+          r.qual[qp:qp + 1].to_owned()
+        } else {
+          "!"
+        }
+    }
+  }
+  let baq_phred_of = fn(idx : Int32, qp : Int32, r : BamRecord) -> Int32 {
+    match baq_phreds.get(idx) {
+      Some(arr) =>
+        if qp >= 0 && qp < arr.length() {
+          arr[qp]
+        } else if qp >= 0 && qp < r.qual.length() {
+          r.qual.unsafe_get(qp).to_int() - 33
+        } else {
+          0
+        }
+      None =>
+        if qp >= 0 && qp < r.qual.length() {
+          r.qual.unsafe_get(qp).to_int() - 33
+        } else {
+          0
+        }
+    }
+  }
   let columns = self.pileup(contig, start, stop, min_base_quality=0, min_mq~)
   let lines : Array[MpileupLine] = Array(capacity=0)
   for col in columns {
@@ -2429,7 +2513,7 @@ pub fn BamFile::mpileup(
         match pr.query_position {
           Some(qp) =>
             if min_base_quality > 0 && qp >= 0 && qp < r.qual.length() {
-              let phred = r.qual.unsafe_get(qp).to_int() - 33
+              let phred = baq_phred_of(pr.record_index, qp, r)
               if phred >= min_base_quality {
                 depth = depth + 1
               }
@@ -2447,7 +2531,7 @@ pub fn BamFile::mpileup(
             !(min_base_quality > 0 &&
             qp >= 0 &&
             qp < r.qual.length() &&
-            r.qual.unsafe_get(qp).to_int() - 33 < min_base_quality)
+            baq_phred_of(pr.record_index, qp, r) < min_base_quality)
           None => false
         }
       }
@@ -2463,27 +2547,13 @@ pub fn BamFile::mpileup(
       if pr.is_refskip {
         bases.write_char(if rev { '<' } else { '>' })
         match hts_state {
-          Some((hq, _)) =>
-            quals.write_string(
-              if hq < r.qual.length() {
-                r.qual[hq:hq + 1].to_owned()
-              } else {
-                "!"
-              },
-            )
+          Some((hq, _)) => quals.write_string(baq_char(pr.record_index, hq, r))
           None => ()
         }
       } else if pr.is_del {
         bases.write_char('*')
         match hts_state {
-          Some((hq, _)) =>
-            quals.write_string(
-              if hq < r.qual.length() {
-                r.qual[hq:hq + 1].to_owned()
-              } else {
-                "!"
-              },
-            )
+          Some((hq, _)) => quals.write_string(baq_char(pr.record_index, hq, r))
           None => ()
         }
       } else {
@@ -2495,11 +2565,7 @@ pub fn BamFile::mpileup(
             } else {
               "N"
             }
-            let qual_char = if qpos < r.qual.length() {
-              r.qual[qpos:qpos + 1].to_owned()
-            } else {
-              "!"
-            }
+            let qual_char = baq_char(pr.record_index, qpos, r)
             if read_base == ref_base || read_base == "=" {
               bases.write_char(if rev { ',' } else { '.' })
               quals.write_string(qual_char)

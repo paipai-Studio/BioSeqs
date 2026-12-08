@@ -336,7 +336,7 @@ pub fn probaln_glocal(
     for k = beg; k <= end; k = k + 1 {
       let z1 = m_scale * f[fi_offset + u] * b[bi_offset + u]
       let z2 = m_scale * f[fi_offset + u + 1] * b[bi_offset + u + 1]
-      let which = if z2 >= z1 { 1 } else { 0 }
+      let which = if z2 > z1 { 1 } else { 0 }
       let zm = if which == 1 { z2 } else { z1 }
       if zm > max_val {
         max_val = zm
@@ -634,4 +634,125 @@ pub fn sam_cap_mapq(
   let result = ((thres.to_double() - t_val) / thres.to_double()).sqrt() *
     thres.to_double()
   (result + 0.499).to_int()
+}
+
+///|
+/// `sam_prob_realn` BAQ-apply path (htslib realn.c with extend_baq off).
+/// Returns the realigned Phred scores: at aligned M/=/X positions whose
+/// backward state matches the reference the quality is capped by the
+/// misalignment probability `q` from `probaln_glocal` (0 when the state
+/// check fails); insertion / soft-clip bases keep their original quality.
+/// Returns None when the read should be skipped (missing quality 0xff).
+pub fn sam_prob_realn_baq(
+  ref_ints : Array[Int32],
+  seq_ints : Array[Int32],
+  qual : Array[Int32],
+  pos : Int32,
+  cigar_ops : Array[Int32],
+  cigar_lens : Array[Int32],
+) -> Array[Int32]? {
+  let l_qseq = seq_ints.length()
+  if l_qseq == 0 || qual.length() == 0 {
+    return None
+  }
+  if qual[0] == 255 {
+    return None
+  }
+  // Alignment span from the CIGAR (realn.c 150-166).
+  let mut x = pos
+  let mut y = 0
+  let mut yb = -1
+  let mut ye = -1
+  let mut xb = -1
+  let mut xe = -1
+  for k = 0; k < cigar_ops.length(); k = k + 1 {
+    let op = cigar_ops[k]
+    let l = cigar_lens[k]
+    if op == 0 || op == 7 || op == 8 {
+      if yb < 0 {
+        yb = y
+      }
+      if xb < 0 {
+        xb = x
+      }
+      ye = y + l
+      xe = x + l
+      x = x + l
+      y = y + l
+    } else if op == 4 || op == 1 {
+      y = y + l
+    } else if op == 2 {
+      x = x + l
+    } else if op == 3 {
+      return None
+    }
+  }
+  if xb < 0 {
+    return None
+  }
+  // Bandwidth and window (realn.c 206-214).
+  let mut bw = 7
+  let dx = xe - xb - (ye - yb)
+  let dx_abs = if dx < 0 { -dx } else { dx }
+  if dx_abs > bw {
+    bw = dx_abs + 3
+  }
+  let conf = ProbalnPar::make(0.001, 0.1, bw)
+  let mut wxb = xb - yb - bw / 2
+  if wxb < 0 {
+    wxb = 0
+  }
+  let mut wxe = xe + l_qseq - ye + bw / 2
+  if wxe - wxb - l_qseq > bw {
+    let over = wxe - wxb - l_qseq - bw
+    wxb = wxb + over / 2
+    wxe = wxe - over / 2
+  }
+  if wxe > ref_ints.length() {
+    wxe = ref_ints.length()
+  }
+  let tref : Array[Int32] = []
+  for i = wxb; i < wxe; i = i + 1 {
+    let v = ref_ints[i]
+    tref.push(if v > 4 { 4 } else { v })
+  }
+  if tref.length() == 0 {
+    return None
+  }
+  let result = probaln_glocal(tref, seq_ints, qual, conf)
+  let state = result.state
+  let q = result.q
+  // BAQ-apply: cap the quality at aligned positions, keep it elsewhere.
+  let out = Array::make(l_qseq, 0)
+  let mut cx = pos
+  let mut cy = 0
+  for k = 0; k < cigar_ops.length(); k = k + 1 {
+    let op = cigar_ops[k]
+    let l = cigar_lens[k]
+    if l == 0 {
+      continue
+    }
+    if op == 0 || op == 7 || op == 8 {
+      let ll = if l > l_qseq - cy { l_qseq - cy } else { l }
+      for i = cy; i < cy + ll; i = i + 1 {
+        if (state[i] & 3) != 0 || state[i] >> 2 != cx - wxb + (i - cy) {
+          out[i] = 0
+        } else {
+          let qv = if i < q.length() { q[i] } else { 0 }
+          out[i] = if qual[i] < qv { qual[i] } else { qv }
+        }
+      }
+      cx = cx + l
+      cy = cy + l
+    } else if op == 4 || op == 1 {
+      let ll = if l > l_qseq - cy { l_qseq - cy } else { l }
+      for i = cy; i < cy + ll; i = i + 1 {
+        out[i] = qual[i]
+      }
+      cy = cy + l
+    } else if op == 2 {
+      cx = cx + l
+    }
+  }
+  Some(out)
 }

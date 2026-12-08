@@ -501,6 +501,9 @@ pub fn samtools_run(
     let min_bq = cli_value(args, "-Q")
       .map(fn(v) { cli_int(v, 13) })
       .unwrap_or(13)
+    // BAQ stays off on this path: the probaln_glocal port still diverges
+    // from htslib on reads with mismatches, so the default remains the
+    // -B (no-BAQ) behaviour that the existing parity tests pin down.
     return samtools_mpileup_text(
       bam,
       chrom,
@@ -971,6 +974,10 @@ pub fn bcftools_run(
       None => bcftools_csq(vcf, ref_text, annot, phase_a~)
     }
   }
+  if cmd == "call" {
+    let variant_only = cli_has(args, "-v")
+    return bcftools_call_text(vcf, variant_only~)
+  }
   if cmd == "consensus" {
     let ref_text = match reference {
       Some(r) => r
@@ -980,9 +987,22 @@ pub fn bcftools_run(
         )
     }
     let sample_arg = cli_value(args, "-s")
+    // -I is the flag form of -H I (IUPAC codes from FORMAT/GT).
+    let hap_val : String? = match cli_value(args, "-H") {
+      Some(h) => Some(h)
+      None => if cli_has(args, "-I") { Some("I") } else { None }
+    }
     return match sample_arg {
-      Some(s) => bcftools_consensus(vcf, ref_text, sample=s)
-      None => bcftools_consensus(vcf, ref_text)
+      Some(s) =>
+        match hap_val {
+          Some(h) => bcftools_consensus(vcf, ref_text, sample=s, haplotype=h)
+          None => bcftools_consensus(vcf, ref_text, sample=s)
+        }
+      None =>
+        match hap_val {
+          Some(h) => bcftools_consensus(vcf, ref_text, haplotype=h)
+          None => bcftools_consensus(vcf, ref_text)
+        }
     }
   }
   if cmd == "gtcheck" {
@@ -1007,76 +1027,7 @@ pub fn bcftools_run(
     }
   }
   if cmd == "stats" {
-    let s = vcf_stats(vcf)
-    let samples = cli_vcf_samples(vcf).length()
-    let indels = s.insertions + s.deletions
-    // vcf_stats counts only biallelic SNPs/types; bcftools reports the full SN
-    // set, so compute the remaining counters (and multiallelic SNPs) here.
-    let mut snps = s.snps
-    let mut no_alts = 0
-    let mut others = 0
-    let mut multi_sites = 0
-    let mut multi_snp_sites = 0
-    for rec in vcf.records {
-      let n_alt = rec.alt.length()
-      let ref_only = n_alt == 0 ||
-        (n_alt == 1 && (rec.alt[0] == "." || rec.alt[0] == rec.ref_seq))
-      if ref_only {
-        no_alts = no_alts + 1
-      }
-      let mut all_single = n_alt > 0
-      for i = 0; i < n_alt; i = i + 1 {
-        let a = rec.alt[i]
-        if a.length() != 1 || a == "." || a == rec.ref_seq {
-          all_single = false
-        }
-      }
-      let is_snp_like = rec.ref_seq.length() == 1 && all_single
-      let is_mnp_like = !is_snp_like &&
-        rec.ref_seq.length() > 1 &&
-        n_alt > 0 &&
-        rec.alt[0].length() == rec.ref_seq.length() &&
-        rec.alt[0] != rec.ref_seq
-      if n_alt > 1 {
-        multi_sites = multi_sites + 1
-        if is_snp_like {
-          multi_snp_sites = multi_snp_sites + 1
-          snps = snps + 1
-        }
-      }
-      if !ref_only &&
-        !is_snp_like &&
-        !is_mnp_like &&
-        !rec.is_insertion() &&
-        !rec.is_deletion() {
-        others = others + 1
-      }
-    }
-    let sb = StringBuilder()
-    sb.write_string("SN\t0\tnumber of samples:\t" + samples.to_string() + "\n")
-    sb.write_string(
-      "SN\t0\tnumber of records:\t" + s.total_records.to_string() + "\n",
-    )
-    sb.write_string("SN\t0\tnumber of no-ALTs:\t" + no_alts.to_string() + "\n")
-    sb.write_string("SN\t0\tnumber of SNPs:\t" + snps.to_string() + "\n")
-    sb.write_string("SN\t0\tnumber of MNPs:\t" + s.mnps.to_string() + "\n")
-    sb.write_string("SN\t0\tnumber of indels:\t" + indels.to_string() + "\n")
-    sb.write_string("SN\t0\tnumber of others:\t" + others.to_string() + "\n")
-    sb.write_string(
-      "SN\t0\tnumber of multiallelic sites:\t" + multi_sites.to_string() + "\n",
-    )
-    sb.write_string(
-      "SN\t0\tnumber of multiallelic SNP sites:\t" +
-      multi_snp_sites.to_string() +
-      "\n",
-    )
-    sb.write_string(
-      "SN\t0\tnumber of PASS:\t" + s.pass_records.to_string() + "\n",
-    )
-    sb.write_string(
-      "SN\t0\tnumber of FAIL:\t" + s.failed_records.to_string() + "\n",
-    )
-    return sb.to_string()
+    return bcftools_stats_text(vcf)
   }
   if cmd == "index" {
     let bgzf = tabix_compress(input) catch {

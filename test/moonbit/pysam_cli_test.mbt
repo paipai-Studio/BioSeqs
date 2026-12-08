@@ -147,7 +147,8 @@ test "bcftools_cli_consensus" {
   ) catch {
     _ => abort("consensus")
   }
-  assert_eq(out, ">chr1\nAGGTAACGTACGT\n")
+  // Default (sample-driven) mode renders het SNVs as IUPAC: C/G -> S.
+  assert_eq(out, ">chr1\nASGTAACGTACGT\n")
 }
 
 ///|
@@ -203,6 +204,174 @@ test "samtools_cli_ampliconstats_requires_bed" {
     false
   } catch {
     @src.PysamCliError(_) => true
+  }
+  assert_true(raised)
+}
+
+///|
+let cli_consensus_h_ref : String = ">chr1\nACCTGACTAGCTAGCTAGCTAGCTAGCGTA\n"
+
+///|
+/// Two-sample VCF covering het SNVs (forward and reversed), a hom ALT call,
+/// a multi-allelic 1/2 het, a missing GT, phased hets, an insertion, a
+/// deletion and an equal-length MNV.
+let cli_consensus_h_vcf : String = "##fileformat=VCFv4.2\n" +
+  "##contig=<ID=chr1,length=30>\n" +
+  "##FORMAT=<ID=GT,Number=1,Type=String,Description=\"Genotype\">\n" +
+  "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\tS2\n" +
+  "chr1\t3\t.\tC\tT\t30\tPASS\t.\tGT\t0/1\t1/1\n" +
+  "chr1\t5\t.\tG\tA\t30\tPASS\t.\tGT\t1/0\t0/1\n" +
+  "chr1\t7\t.\tC\tG\t30\tPASS\t.\tGT\t1/1\t0/1\n" +
+  "chr1\t9\t.\tA\tG,T\t30\tPASS\t.\tGT\t1/2\t0/1\n" +
+  "chr1\t12\t.\tT\tA\t30\tPASS\t.\tGT\t./.\t0/1\n" +
+  "chr1\t14\t.\tG\tT\t30\tPASS\t.\tGT\t0|1\t0/1\n" +
+  "chr1\t16\t.\tT\tA\t30\tPASS\t.\tGT\t1|0\t0/1\n" +
+  "chr1\t18\t.\tG\tGAA\t30\tPASS\t.\tGT\t0/1\t0/1\n" +
+  "chr1\t21\t.\tAG\tA\t30\tPASS\t.\tGT\t0/1\t1/1\n" +
+  "chr1\t24\t.\tTA\tGT\t30\tPASS\t.\tGT\t0/1\t0/1\n"
+
+///|
+fn cli_consensus_h(hap : Array[String]) -> String {
+  let args : Array[String] = ["consensus", "-s", "S1"]
+  for x in hap {
+    args.push(x)
+  }
+  @src.bcftools_run(args, cli_consensus_h_vcf, reference=cli_consensus_h_ref) catch {
+    _ => abort("consensus -H")
+  }
+}
+
+///|
+test "bcftools_cli_consensus_haplotypes" {
+  // Default (no -H), -H I, -I and lowercase -H i all render IUPAC codes
+  // from FORMAT/GT: Y=C/T R=G/A K=G/T K=REF/ALT2 G/T, W=T/A, K/W for the
+  // per-position MNV; the hom ALT call is plain G; the indels fall back to
+  // the first non-ref allele.
+  let iupac = ">chr1\nACYTRAGTKGCTAKCWAGAACTACKWGCGTA\n"
+  assert_eq(cli_consensus_h([]), iupac)
+  assert_eq(cli_consensus_h(["-H", "I"]), iupac)
+  assert_eq(cli_consensus_h(["-H", "i"]), iupac)
+  assert_eq(cli_consensus_h(["-I"]), iupac)
+  // -H N: allele at position N of the GT (phasing ignored).
+  assert_eq(
+    cli_consensus_h(["-H", "1"]),
+    ">chr1\nACCTAAGTGGCTAGCAAGCTAGCTAGCGTA\n",
+  )
+  assert_eq(
+    cli_consensus_h(["-H", "2"]),
+    ">chr1\nACTTGAGTTGCTATCTAGAACTACGTGCGTA\n",
+  )
+  // -H R / A: REF / ALT allele in het genotypes; hom ALT still applies.
+  assert_eq(
+    cli_consensus_h(["-H", "R"]),
+    ">chr1\nACCTGAGTTGCTAGCTAGCTAGCTAGCGTA\n",
+  )
+  assert_eq(
+    cli_consensus_h(["-H", "A"]),
+    ">chr1\nACTTAAGTTGCTATCAAGAACTACGTGCGTA\n",
+  )
+  // Longer / shorter allele with REF / ALT tie-break on equal length.
+  assert_eq(
+    cli_consensus_h(["-H", "LR"]),
+    ">chr1\nACCTGAGTGGCTAGCTAGAACTAGCTAGCGTA\n",
+  )
+  assert_eq(
+    cli_consensus_h(["-H", "LA"]),
+    ">chr1\nACTTAAGTGGCTATCAAGAACTAGCGTGCGTA\n",
+  )
+  assert_eq(
+    cli_consensus_h(["-H", "SR"]),
+    ">chr1\nACCTGAGTGGCTAGCTAGCTACTAGCGTA\n",
+  )
+  assert_eq(
+    cli_consensus_h(["-H", "SA"]),
+    ">chr1\nACTTAAGTGGCTATCAAGCTACGTGCGTA\n",
+  )
+  // NpIu: allele N for phased GTs (0|1 and 1|0), IUPAC for unphased ones.
+  assert_eq(
+    cli_consensus_h(["-H", "1pIu"]),
+    ">chr1\nACYTRAGTKGCTAGCAAGAACTACKWGCGTA\n",
+  )
+  assert_eq(
+    cli_consensus_h(["-H", "2pIu"]),
+    ">chr1\nACYTRAGTKGCTATCTAGAACTACKWGCGTA\n",
+  )
+}
+
+///|
+test "bcftools_cli_consensus_hap_errors_and_bounds" {
+  let raised = try {
+    ignore(
+      @src.bcftools_run(
+        ["consensus", "-s", "S1", "-H", "0"],
+        cli_consensus_h_vcf,
+        reference=cli_consensus_h_ref,
+      ),
+    )
+    false
+  } catch {
+    @src.PysamCliError(_) => true
+  }
+  assert_true(raised)
+  let raised2 = try {
+    ignore(
+      @src.bcftools_run(
+        ["consensus", "-s", "S1", "-H", "X"],
+        cli_consensus_h_vcf,
+        reference=cli_consensus_h_ref,
+      ),
+    )
+    false
+  } catch {
+    @src.PysamCliError(_) => true
+  }
+  assert_true(raised2)
+  // -H N beyond the GT length skips every record (bcftools warns once).
+  assert_eq(
+    cli_consensus_h(["-H", "3"]),
+    ">chr1\nACCTGACTAGCTAGCTAGCTAGCTAGCGTA\n",
+  )
+}
+
+///|
+let cli_consensus_nosample_vcf : String = "##fileformat=VCFv4.2\n" +
+  "##contig=<ID=chr1,length=30>\n" +
+  "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n" +
+  "chr1\t3\t.\tC\tT\t.\tPASS\t.\n" +
+  "chr1\t9\t.\tA\tG,T\t.\tPASS\t.\n"
+
+///|
+test "bcftools_cli_consensus_apply_all" {
+  // Without a sample column every record's first ALT applies regardless of
+  // genotype; extra ALTs of a SNV site collapse onto ALT1.
+  let out = @src.bcftools_run(
+    ["consensus"],
+    cli_consensus_nosample_vcf,
+    reference=cli_consensus_h_ref,
+  ) catch {
+    _ => abort("consensus apply-all")
+  }
+  assert_eq(out, ">chr1\nACTTGACTGGCTAGCTAGCTAGCTAGCGTA\n")
+}
+
+///|
+test "bcftools_cli_consensus_ref_mismatch" {
+  let bad_vcf = "##fileformat=VCFv4.2\n" +
+    "##contig=<ID=chr1,length=30>\n" +
+    "##FORMAT=<ID=GT,Number=1,Type=String,Description=\"Genotype\">\n" +
+    "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\n" +
+    "chr1\t3\t.\tA\tT\t.\tPASS\t.\tGT\t0/1\n"
+  let raised = try {
+    ignore(
+      @src.bcftools_run(
+        ["consensus", "-s", "S1"],
+        bad_vcf,
+        reference=cli_consensus_h_ref,
+      ),
+    )
+    false
+  } catch {
+    @src.PysamCliError(msg) => msg.contains("does not match the REF allele")
   }
   assert_true(raised)
 }
