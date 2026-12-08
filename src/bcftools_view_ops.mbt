@@ -132,63 +132,23 @@ fn vcf_view_qual(rec : VcfRecord) -> Double {
 }
 
 ///|
-/// Minimal expression support: `QUAL` comparisons (`> >= < <= =`) and
-/// `FILTER="PASS"` / `FILTER!="PASS"`. Unrecognised expressions keep records.
-fn vcf_view_matches(rec : VcfRecord, expr : String) -> Bool {
-  if expr.has_prefix("QUAL") {
-    let rest = expr[4:expr.length()].to_owned()
-    let q = vcf_view_qual(rec)
-    if rest.has_prefix(">=") {
-      return q >= parse_double(rest[2:rest.length()].to_owned()).unwrap_or(0.0)
-    }
-    if rest.has_prefix("<=") {
-      return q <= parse_double(rest[2:rest.length()].to_owned()).unwrap_or(0.0)
-    }
-    if rest.has_prefix(">") {
-      return q > parse_double(rest[1:rest.length()].to_owned()).unwrap_or(0.0)
-    }
-    if rest.has_prefix("<") {
-      return q < parse_double(rest[1:rest.length()].to_owned()).unwrap_or(0.0)
-    }
-    if rest.has_prefix("=") {
-      return q == parse_double(rest[1:rest.length()].to_owned()).unwrap_or(0.0)
-    }
-    return true
-  }
-  if expr.has_prefix("FILTER") {
-    let rest = expr[6:expr.length()].to_owned()
-    let negate = rest.has_prefix("!=")
-    let raw = if negate {
-      rest[2:rest.length()].to_owned()
-    } else if rest.has_prefix("=") {
-      rest[1:rest.length()].to_owned()
-    } else {
-      return true
-    }
-    let val = if raw.length() >= 2 &&
-      raw.unsafe_get(0).to_int() == '"'.to_int() &&
-      raw.unsafe_get(raw.length() - 1).to_int() == '"'.to_int() {
-      raw[1:raw.length() - 1].to_owned()
-    } else {
-      raw
-    }
-    let hit = vcf_view_contains(rec.filter, val)
-    return if negate { !hit } else { hit }
-  }
-  true
-}
-
-///|
 /// Keep records whose expression result equals `keep_matching`. `-i` passes
-/// `true`, `-e` passes `false`.
+/// `true`, `-e` passes `false`. The expression is parsed once and evaluated
+/// per record with the bcftools semantics implemented in `bcftools_expr.mbt`;
+/// unparseable expressions keep every record (legacy behaviour).
 pub fn vcf_view_filter_expr(
   file : VcfFile,
   expr : String,
   keep_matching : Bool,
 ) -> VcfFile {
+  let ast = vcf_expr_parse(expr)
   let records : Array[VcfRecord] = Array(capacity=file.records.length())
   for rec in file.records {
-    if vcf_view_matches(rec, expr) == keep_matching {
+    let matched = match ast {
+      Some(a) => vcf_expr_eval(rec, a)
+      None => true
+    }
+    if matched == keep_matching {
       records.push(rec)
     }
   }

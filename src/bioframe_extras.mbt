@@ -182,7 +182,8 @@ pub fn bf_merge_runs(
 // ================================================================
 
 ///|
-/// Recognition site and cut offset for a small set of common enzymes.
+/// Recognition site and cut offset for common palindromic enzymes
+/// (58 name entries incl. isoschizomer aliases).
 fn bf_digest_site(enzyme : String) -> (String, Int32)? {
   match enzyme {
     "EcoRI" => Some(("GAATTC", 1))
@@ -211,6 +212,36 @@ fn bf_digest_site(enzyme : String) -> (String, Int32)? {
     "AgeI" => Some(("ACCGGT", 1))
     "DraI" => Some(("TTTAAA", 3))
     "AseI" => Some(("ATTAAT", 2))
+    "HhaI" => Some(("GCGC", 3))
+    "CfoI" => Some(("GCGC", 3))
+    "HinP1I" => Some(("GCGC", 1))
+    "BstUI" => Some(("CGCG", 2))
+    "SphI" => Some(("GCATGC", 5))
+    "NheI" => Some(("GCTAGC", 1))
+    "BssHII" => Some(("GCGCGC", 1))
+    "MluI" => Some(("ACGCGT", 1))
+    "BfaI" => Some(("CTAG", 1))
+    "NlaIII" => Some(("CATG", 4))
+    "Tsp509I" => Some(("AATT", 0))
+    "HpaI" => Some(("GTTAAC", 1))
+    "BclI" => Some(("TGATCA", 1))
+    "AatII" => Some(("GACGTC", 5))
+    "ClaI" => Some(("ATCGAT", 2))
+    "PvuII" => Some(("CAGCTG", 3))
+    "NruI" => Some(("TCGCGA", 3))
+    "SnaBI" => Some(("TACGTA", 3))
+    "RsaI" => Some(("GTAC", 1))
+    "AfeI" => Some(("AGCGCT", 3))
+    "ScaI" => Some(("AGTACT", 3))
+    "StuI" => Some(("AGTACT", 3))
+    "MfeI" => Some(("CAATTG", 1))
+    "AscI" => Some(("GGCGCGCC", 2))
+    "PacI" => Some(("TTAATTAA", 3))
+    "FseI" => Some(("GGCCGGCC", 2))
+    "SbfI" => Some(("CCTGCAGG", 4))
+    "PmeI" => Some(("GTTTAAAC", 3))
+    "SspI" => Some(("AATATT", 3))
+    "SwaI" => Some(("ATTTAAAT", 3))
     _ => None
   }
 }

@@ -495,12 +495,20 @@ pub fn samtools_run(
       Some(r) => r
       None => ""
     }
+    // samtools mpileup: -q skips alignments with a smaller mapping quality
+    // (default 0), -Q skips bases with a smaller base quality (default 13).
+    let min_mq = cli_value(args, "-q").map(fn(v) { cli_int(v, 0) }).unwrap_or(0)
+    let min_bq = cli_value(args, "-Q")
+      .map(fn(v) { cli_int(v, 13) })
+      .unwrap_or(13)
     return samtools_mpileup_text(
       bam,
       chrom,
       start,
       end,
       mpileup_ref_for(ref_text, chrom),
+      min_mq~,
+      min_base_quality=min_bq,
     )
   }
   if cmd == "fixmate" {
@@ -952,9 +960,15 @@ pub fn bcftools_run(
         )
     }
     let sample_arg = cli_value(args, "-s")
+    // bcftools csq -p a: assign unphased heterozygous ALTs to haplotype 1 so
+    // they are evaluated jointly with the other haplotype variants.
+    let phase_a = match cli_value(args, "-p") {
+      Some(v) => v == "a"
+      None => false
+    }
     return match sample_arg {
-      Some(s) => bcftools_csq(vcf, ref_text, annot, sample=s)
-      None => bcftools_csq(vcf, ref_text, annot)
+      Some(s) => bcftools_csq(vcf, ref_text, annot, sample=s, phase_a~)
+      None => bcftools_csq(vcf, ref_text, annot, phase_a~)
     }
   }
   if cmd == "consensus" {

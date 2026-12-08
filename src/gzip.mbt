@@ -114,6 +114,19 @@ pub fn gzip_compress(data : String) -> String {
 }
 
 ///|
+/// Raw DEFLATE stream (no gzip/BGZF container) for ZIP method-8 entries.
+/// Uses the project's real LZ77 + Huffman encoder for payloads up to one
+/// BGZF block (65505 bytes); larger payloads are rejected (the caller falls
+/// back to STORED).
+pub fn deflate_compress_raw(data : String) -> String? {
+  if data.length() > 65505 {
+    return None
+  }
+  let block = bgzf_build_block(data)
+  Some(block[18:block.length() - 8].to_owned())
+}
+
+///|
 /// Decompress a single gzip member and report how many **input bytes** it
 /// consumed (header + DEFLATE + 8-byte trailer). Lets callers slice a gzip
 /// member embedded inside a larger buffer (e.g. a CRAM block).

@@ -1715,6 +1715,8 @@ pub fn mmtf_read_binary(data : String) -> MmtfStructure raise MmtfError {
   let xs = mmtf_double_array_field(root, "xCoords")
   let ys = mmtf_double_array_field(root, "yCoords")
   let zs = mmtf_double_array_field(root, "zCoords")
+  let b_factors_in = mmtf_double_array_field(root, "bFactorList")
+  let occupancies_in = mmtf_double_array_field(root, "occupancyList")
   let bond_atoms = mmtf_int_array_field(root, "bondAtomList")
   let bond_orders = mmtf_int_array_field(root, "bondOrderList")
 
@@ -1788,6 +1790,16 @@ pub fn mmtf_read_binary(data : String) -> MmtfStructure raise MmtfError {
           let x = if atom_index < xs.length() { xs[atom_index] } else { 0.0 }
           let y = if atom_index < ys.length() { ys[atom_index] } else { 0.0 }
           let z = if atom_index < zs.length() { zs[atom_index] } else { 0.0 }
+          let b_factor = if atom_index < b_factors_in.length() {
+            b_factors_in[atom_index]
+          } else {
+            0.0
+          }
+          let occupancy = if atom_index < occupancies_in.length() {
+            occupancies_in[atom_index]
+          } else {
+            1.0
+          }
           group.add_atom(
             MmtfAtom::new(
               name=atom_names[a],
@@ -1797,6 +1809,8 @@ pub fn mmtf_read_binary(data : String) -> MmtfStructure raise MmtfError {
               z~,
               element~,
               charge~,
+              b_factor~,
+              occupancy~,
             ),
           )
           atom_index = atom_index + 1
@@ -1964,9 +1978,9 @@ fn mmtf_pack_group_type(group : MmtfGroup) -> BcifMessage {
 ///|
 /// Serialize an `MmtfStructure` to binary MessagePack MMTF.
 ///
-/// One group-type record is emitted per group, so repeated residue types are
-/// not deduplicated; the format stays valid and round-trips with
-/// `mmtf_read_binary`. Coordinates use the standard ×1000 delta+RLE codec.
+/// Group types are deduplicated (identical residues share one groupList
+/// entry) and b-factors / occupancies round-trip via `bFactorList` /
+/// `occupancyList`. Coordinates use the standard ×1000 delta+RLE codec.
 pub fn mmtf_write_binary(structure : MmtfStructure) -> String {
   let chains_per_model : Array[Int32] = Array(
     capacity=structure.models.length(),
@@ -1982,6 +1996,10 @@ pub fn mmtf_write_binary(structure : MmtfStructure) -> String {
   let zs : Array[Double] = Array(capacity=0)
   let b_factors : Array[Double] = Array(capacity=0)
   let occupancies : Array[Double] = Array(capacity=0)
+  // Group types are deduplicated: identical residues (same name, type,
+  // letter code, atom names/elements/charges) share one groupList entry and
+  // their positions in groupTypeList reuse its index.
+  let group_keys : Array[String] = Array(capacity=0)
   for model in structure.models {
     chains_per_model.push(model.chains.length())
     for chain in model.chains {
@@ -1994,8 +2012,42 @@ pub fn mmtf_write_binary(structure : MmtfStructure) -> String {
         },
       )
       for group in chain.groups {
-        group_types.push(mmtf_pack_group_type(group))
-        let type_index = group_type_list.length()
+        let names_sb = StringBuilder()
+        let elements_sb = StringBuilder()
+        let charges_sb = StringBuilder()
+        for a in group.atoms {
+          names_sb.write_string(a.name)
+          names_sb.write_char(',')
+          elements_sb.write_string(a.element)
+          elements_sb.write_char(',')
+          charges_sb.write_string(a.charge.to_string())
+          charges_sb.write_char(',')
+        }
+        let key = group.group_name +
+          "|" +
+          group.group_type +
+          "|" +
+          group.single_letter_code +
+          "|" +
+          names_sb.to_string() +
+          "|" +
+          elements_sb.to_string() +
+          "|" +
+          charges_sb.to_string()
+        let mut type_index = -1
+        let mut k = 0
+        while k < group_keys.length() {
+          if group_keys[k] == key {
+            type_index = k
+            break
+          }
+          k = k + 1
+        }
+        if type_index < 0 {
+          group_types.push(mmtf_pack_group_type(group))
+          type_index = group_keys.length()
+          group_keys.push(key)
+        }
         group_type_list.push(type_index)
         sec_structs.push(mmtf_sec_struct_code(group.sec_struct))
         ins_codes.push(group.insertion_code)

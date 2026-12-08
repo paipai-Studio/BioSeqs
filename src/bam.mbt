@@ -1720,9 +1720,17 @@ pub struct PileupColumn {
 }
 
 ///|
-/// The state of a record at reference position `p`, or None if it does not
-/// cover `p`. Returns (query_position, is_del, is_refskip, indel).
-fn bam_pileup_state(r : BamRecord, p : Int32) -> (Int32?, Bool, Bool, Int32)? {
+/// The htslib-style state of a record at reference position `p`, or None if
+/// it does not cover `p`. Returns (query_position, is_del, is_refskip, indel).
+/// Unlike the pysam-facing `bam_pileup_state`, `query_position` stays valid on
+/// deletions/ref-skips: it points at the next unconsumed query base (htslib
+/// semantics), which `samtools mpileup` uses for the quality byte of `*` and
+/// `>`/`<` markers. An insertion following a deletion/ref-skip is reported on
+/// the last reference position of that deletion/ref-skip (matching htslib).
+fn bam_pileup_state_hts(
+  r : BamRecord,
+  p : Int32,
+) -> (Int32, Bool, Bool, Int32)? {
   let mut qpos = 0
   let mut rpos = r.pos
   let mut i = 0
@@ -1733,21 +1741,28 @@ fn bam_pileup_state(r : BamRecord, p : Int32) -> (Int32?, Bool, Bool, Int32)? {
       BamCigarOp::Match | BamCigarOp::Equal | BamCigarOp::Diff => {
         if p >= rpos && p < rpos + n {
           let q = qpos + (p - rpos)
-          // indel is reported on the base immediately preceding an I/D
+          // indel is reported on the base immediately preceding an I/D run;
+          // adjacent indels of the same kind merge (htslib semantics).
           let ind = if p == rpos + n - 1 {
-            if i + 1 < r.cigar.length() {
-              match r.cigar[i + 1].op {
-                BamCigarOp::Insert => r.cigar[i + 1].length
-                BamCigarOp::Delete => -r.cigar[i + 1].length
-                _ => 0
-              }
-            } else {
-              0
+            let mut merged = 0
+            let mut j = i + 1
+            while j < r.cigar.length() && r.cigar[j].op == BamCigarOp::Insert {
+              merged = merged + r.cigar[j].length
+              j = j + 1
             }
+            if merged == 0 {
+              let mut neg = 0
+              while j < r.cigar.length() && r.cigar[j].op == BamCigarOp::Delete {
+                neg = neg + r.cigar[j].length
+                j = j + 1
+              }
+              merged = -neg
+            }
+            merged
           } else {
             0
           }
-          return Some((Some(q), false, false, ind))
+          return Some((q, false, false, ind))
         }
         qpos = qpos + n
         rpos = rpos + n
@@ -1755,13 +1770,35 @@ fn bam_pileup_state(r : BamRecord, p : Int32) -> (Int32?, Bool, Bool, Int32)? {
       BamCigarOp::Insert | BamCigarOp::SoftClip => qpos = qpos + n
       BamCigarOp::Delete => {
         if p >= rpos && p < rpos + n {
-          return Some((None, true, false, 0))
+          let ind = if p == rpos + n - 1 {
+            let mut merged = 0
+            let mut j = i + 1
+            while j < r.cigar.length() && r.cigar[j].op == BamCigarOp::Insert {
+              merged = merged + r.cigar[j].length
+              j = j + 1
+            }
+            merged
+          } else {
+            0
+          }
+          return Some((qpos, true, false, ind))
         }
         rpos = rpos + n
       }
       BamCigarOp::Skip => {
         if p >= rpos && p < rpos + n {
-          return Some((None, true, true, 0))
+          let ind = if p == rpos + n - 1 {
+            let mut merged = 0
+            let mut j = i + 1
+            while j < r.cigar.length() && r.cigar[j].op == BamCigarOp::Insert {
+              merged = merged + r.cigar[j].length
+              j = j + 1
+            }
+            merged
+          } else {
+            0
+          }
+          return Some((qpos, true, true, ind))
         }
         rpos = rpos + n
       }
@@ -1770,6 +1807,31 @@ fn bam_pileup_state(r : BamRecord, p : Int32) -> (Int32?, Bool, Bool, Int32)? {
     i = i + 1
   }
   None
+}
+
+///|
+/// The state of a record at reference position `p`, or None if it does not
+/// cover `p`. Returns (query_position, is_del, is_refskip, indel).
+/// Matches the pysam `PileupRead` contract: `query_position` is None on
+/// deletions and ref-skips, and `indel` is the length of the indel that
+/// immediately follows the position (positive insertion, negative deletion).
+fn bam_pileup_state(r : BamRecord, p : Int32) -> (Int32?, Bool, Bool, Int32)? {
+  match bam_pileup_state_hts(r, p) {
+    None => None
+    Some((qpos, is_del, is_refskip, ind)) =>
+      Some(
+        (
+          if is_del || is_refskip {
+            None
+          } else {
+            Some(qpos)
+          },
+          is_del,
+          is_refskip,
+          ind,
+        ),
+      )
+  }
 }
 
 ///|
@@ -1860,7 +1922,9 @@ fn bam_pileup_dedup_overlaps(
 ///|
 /// Pileup of records on `contig` over the half-open region [start, stop).
 /// Supports the pysam options `stepper`, `flag_filter`, `ignore_overlaps`,
-/// `ignore_orphans`, `min_base_quality`, `max_depth` and `truncate`.
+/// `ignore_orphans`, `min_base_quality`, `max_depth` and `truncate`. `min_mq`
+/// (samtools `mpileup -q`) drops alignments whose mapping quality is smaller
+/// than the threshold before they ever become pileup-active.
 pub fn BamFile::pileup(
   self : BamFile,
   contig : String,
@@ -1871,6 +1935,7 @@ pub fn BamFile::pileup(
   ignore_overlaps~ : Bool = true,
   ignore_orphans~ : Bool = true,
   min_base_quality~ : Int32 = 13,
+  min_mq~ : Int32 = 0,
   max_depth~ : Int32 = 8000,
   truncate~ : Bool = false,
 ) -> Array[PileupColumn] {
@@ -1894,7 +1959,8 @@ pub fn BamFile::pileup(
     if r.ref_id != ref_id ||
       !bam_pileup_record_passes(r, effective_filter, ignore_orphans) ||
       r.pos < 0 ||
-      r.cigar.length() == 0 {
+      r.cigar.length() == 0 ||
+      (min_mq > 0 && r.mapq < min_mq) {
       continue
     }
     eligible[i] = true
@@ -2300,13 +2366,20 @@ fn char_from_code(c : Int32) -> String {
 /// mpileup` tabular output (columns 1-6). Builds on `BamFile::pileup`
 /// (`stepper="all"` semantics), and for each covered position emits:
 ///   - `chrom`, 1-based `pos`, uppercase `ref_base` (from `ref_seq`, 0-based),
-///   - `depth` = number of reads covering (including deletions/refskips),
+///   - `depth` = number of emitted base markers (matches/mismatches/deletions/
+///     ref-skips; `^`/`$`/indel markers do not count),
 ///   - `bases`: `.`/`,` forward/reverse match, `A..T`/`a..t` mismatch,
 ///     `N`/`n` unknown base, `>`/`<` forward/reverse refskip, `*` deletion,
 ///     `^`+mapq read start, `$` read end, `+<len><seq>` insertion and
 ///     `-<len><ref>` deletion markers (matching htslib `mplp_func`),
 ///   - `quals`: one Phred+33 byte per emitted base (no qual for
 ///     deletion/refskip/indel/start/end markers).
+/// `min_base_quality` (samtools `mpileup -Q`) skips a read base whose Phred is
+/// smaller than the threshold — its start/end/indel markers are skipped too;
+/// deletions and ref-skips carry no base quality and are always kept. Bases
+/// below the threshold collapse the column to `depth=0` with `bases`/`quals`
+/// set to `*` (matching samtools). `min_mq` (samtools `-q`) drops alignments
+/// with a smaller mapping quality entirely.
 /// `ref_seq` is the reference sequence of `contig`; it must cover `[start, stop)`.
 pub fn BamFile::mpileup(
   self : BamFile,
@@ -2314,8 +2387,10 @@ pub fn BamFile::mpileup(
   start : Int32,
   stop : Int32,
   ref_seq : String,
+  min_base_quality~ : Int32 = 0,
+  min_mq~ : Int32 = 0,
 ) -> Array[MpileupLine] {
-  let columns = self.pileup(contig, start, stop, min_base_quality=0)
+  let columns = self.pileup(contig, start, stop, min_base_quality=0, min_mq~)
   let lines : Array[MpileupLine] = Array(capacity=0)
   for col in columns {
     let p = col.reference_pos
@@ -2326,17 +2401,91 @@ pub fn BamFile::mpileup(
     }
     let bases = StringBuilder()
     let quals = StringBuilder()
+    let mut depth = 0
     for pr in col.pileups {
       let r = self.records[pr.record_index]
       let rev = r.is_reverse()
+      // htslib renders a deletion/ref-skip marker only when the record still
+      // has a query base to point at (its "next unconsumed base"): a trailing
+      // D/N beyond the read sequence is not rendered at all.
+      let hts_state = if pr.is_del || pr.is_refskip {
+        match bam_pileup_state_hts(r, p) {
+          Some((hq, _, _, hind)) =>
+            if hq >= 0 && hq < r.seq.length() {
+              Some((hq, hind))
+            } else {
+              None
+            }
+          None => None
+        }
+      } else {
+        None
+      }
+      if pr.is_del || pr.is_refskip {
+        if hts_state is Some(_) {
+          depth = depth + 1
+        }
+      } else {
+        match pr.query_position {
+          Some(qp) =>
+            if min_base_quality > 0 && qp >= 0 && qp < r.qual.length() {
+              let phred = r.qual.unsafe_get(qp).to_int() - 33
+              if phred >= min_base_quality {
+                depth = depth + 1
+              }
+            } else {
+              depth = depth + 1
+            }
+          None => ()
+        }
+      }
+      let emitted = if pr.is_del || pr.is_refskip {
+        hts_state is Some(_)
+      } else {
+        match pr.query_position {
+          Some(qp) =>
+            !(min_base_quality > 0 &&
+            qp >= 0 &&
+            qp < r.qual.length() &&
+            r.qual.unsafe_get(qp).to_int() - 33 < min_base_quality)
+          None => false
+        }
+      }
+      if !emitted {
+        continue
+      }
       if p == r.pos {
         bases.write_char('^')
         bases.write_string(char_from_code(r.mapq + 33))
       }
-      if pr.is_del {
-        bases.write_char('*')
-      } else if pr.is_refskip {
+      // Ref-skip is checked first: htslib sets both flags on N (is_del AND
+      // is_refskip), but mpileup renders N as `>`/`<`, not as `*`.
+      if pr.is_refskip {
         bases.write_char(if rev { '<' } else { '>' })
+        match hts_state {
+          Some((hq, _)) =>
+            quals.write_string(
+              if hq < r.qual.length() {
+                r.qual[hq:hq + 1].to_owned()
+              } else {
+                "!"
+              },
+            )
+          None => ()
+        }
+      } else if pr.is_del {
+        bases.write_char('*')
+        match hts_state {
+          Some((hq, _)) =>
+            quals.write_string(
+              if hq < r.qual.length() {
+                r.qual[hq:hq + 1].to_owned()
+              } else {
+                "!"
+              },
+            )
+          None => ()
+        }
       } else {
         match pr.query_position {
           None => ()
@@ -2367,17 +2516,34 @@ pub fn BamFile::mpileup(
           }
         }
       }
-      if pr.indel > 0 {
-        match pr.query_position {
-          None => ()
-          Some(qpos) => {
-            bases.write_char('+')
-            bases.write_string(pr.indel.to_string())
-            bases.write_string(r.seq[qpos + 1:qpos + 1 + pr.indel].to_owned())
+      // Insertion marker: on a match it follows the last consumed base; on a
+      // deletion/ref-skip htslib reports it on the last ref position of the
+      // skipped span, and the inserted bases start at the next unconsumed one.
+      let ind_len = if pr.is_del || pr.is_refskip {
+        match hts_state {
+          Some((_, hind)) => hind
+          None => 0
+        }
+      } else {
+        pr.indel
+      }
+      if ind_len > 0 {
+        let seq_start = if pr.is_del || pr.is_refskip {
+          match hts_state {
+            Some((hq, _)) => hq
+            None => 0
+          }
+        } else {
+          match pr.query_position {
+            Some(qpos) => qpos + 1
+            None => 0
           }
         }
-      } else if pr.indel < 0 {
-        let n = -pr.indel
+        bases.write_char('+')
+        bases.write_string(ind_len.to_string())
+        bases.write_string(r.seq[seq_start:seq_start + ind_len].to_owned())
+      } else if ind_len < 0 {
+        let n = -ind_len
         bases.write_char('-')
         bases.write_string(n.to_string())
         bases.write_string(ref_seq[p + 1:p + 1 + n].to_owned())
@@ -2390,9 +2556,17 @@ pub fn BamFile::mpileup(
       chrom: contig,
       pos: p + 1,
       ref_base,
-      depth: col.pileups.length(),
-      bases: bases.to_string(),
-      quals: quals.to_string(),
+      depth,
+      bases: if depth == 0 {
+        "*"
+      } else {
+        bases.to_string()
+      },
+      quals: if depth == 0 {
+        "*"
+      } else {
+        quals.to_string()
+      },
     })
   }
   lines

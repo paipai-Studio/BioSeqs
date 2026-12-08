@@ -280,7 +280,7 @@ fn QParser::parse_atom(self : QParser) -> QPred? {
 pub fn anndata_query_parse(expr : String) -> QPred? {
   match anndata_query_tokenize(expr) {
     Some(toks) => {
-      let p = { toks, pos: 0, }
+      let p : QParser = { toks, pos: 0, }
       match p.parse_or() {
         Some(pred) => if p.peek() is QEnd { Some(pred) } else { None }
         None => None

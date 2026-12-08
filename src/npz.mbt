@@ -11,7 +11,7 @@
 // full 64-bit i8/u8 values, and hetero / ins_code / atom_id annotations.
 // Documented limitations:
 //   - Encrypted and multi-disk archives are not supported.
-//   - Written archives always use STORED entries (no compression).
+//   - Payloads over one BGZF block (65505 bytes) are written STORED.
 //   - Integer values above 2^53 lose precision when read as doubles.
 // ============================================================================
 
@@ -758,10 +758,15 @@ pub fn npz_parse(content : String) -> NpzArchive raise NpzError {
 }
 
 ///|
-/// Build a ZIP archive (STORED entries) from `(name, npy_bytes)` pairs.
+/// Build a ZIP archive from `(name, npy_bytes)` pairs.
+///
+/// Entries up to one BGZF block (65505 bytes) are DEFLATE-compressed (method
+/// 8) with the project's real LZ77 + Huffman encoder when that actually
+/// shrinks them; larger or incompressible payloads fall back to STORED
+/// (method 0). ZIP64 offsets up to 2 GB are supported.
 pub fn npz_build(entries : Array[(String, String)]) -> String {
   let out = StringBuilder()
-  let records : Array[(String, Int32, Int32, Int32)] = []
+  let records : Array[(String, Int32, Int32, Int32, Int32, Int32)] = []
   let mut offset = 0
   for entry in entries {
     let name = if npz_ends_with(entry.0, ".npy") {
@@ -772,21 +777,33 @@ pub fn npz_build(entries : Array[(String, String)]) -> String {
     let payload = entry.1
     let crc = crc32(payload)
     let size = payload.length()
+    // DEFLATE-compress when it genuinely shrinks the payload.
+    let mut zip_method = 0
+    let mut body = payload
+    match deflate_compress_raw(payload) {
+      Some(deflated) =>
+        if deflated.length() < payload.length() {
+          zip_method = 8
+          body = deflated
+        }
+      None => ()
+    }
+    let stored_size = body.length()
     npz_put_u32(out, 0x04034B50)
     npz_put_u16(out, 20)
     npz_put_u16(out, 0)
-    npz_put_u16(out, 0)
+    npz_put_u16(out, zip_method)
     npz_put_u16(out, 0)
     npz_put_u16(out, 0x21)
     npz_put_u32(out, crc)
-    npz_put_u32(out, size)
+    npz_put_u32(out, stored_size)
     npz_put_u32(out, size)
     npz_put_u16(out, name.length())
     npz_put_u16(out, 0)
     out.write_string(name)
-    out.write_string(payload)
-    records.push((name, crc, size, offset))
-    offset = offset + 30 + name.length() + size
+    out.write_string(body)
+    records.push((name, crc, size, offset, stored_size, zip_method))
+    offset = offset + 30 + name.length() + stored_size
   }
   let cd_offset = offset
   for record in records {
@@ -794,11 +811,11 @@ pub fn npz_build(entries : Array[(String, String)]) -> String {
     npz_put_u16(out, 20)
     npz_put_u16(out, 20)
     npz_put_u16(out, 0)
-    npz_put_u16(out, 0)
+    npz_put_u16(out, record.5)
     npz_put_u16(out, 0)
     npz_put_u16(out, 0x21)
     npz_put_u32(out, record.1)
-    npz_put_u32(out, record.2)
+    npz_put_u32(out, record.4)
     npz_put_u32(out, record.2)
     npz_put_u16(out, record.0.length())
     npz_put_u16(out, 0)
