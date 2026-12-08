@@ -298,13 +298,16 @@ pub fn probaln_glocal(
         }
         e_arr[cond] * b[bi1_offset + yi + 3]
       }
-
+      // xi_5 carries the raw (pre-rescale) xi[2] into the next iteration:
+      // htslib writes "bi[u+2] from this iter becomes bi[v01+2] in next
+      // iter" before the per-row rescale, so the value must NOT carry the
+      // current row's n factor (the next row applies its own).
+      let xi2_raw = (e * m[6] + m[8] * xi_5) * y
       b[bi_offset + xi + 1] = (e * m[3] + e4 * b[bi1_offset + yi + 1]) * n
       b[bi_offset + xi] = (e * m[0] + e1 * b[bi1_offset + yi + 1] + m[2] * xi_5) *
         n
-      b[bi_offset + xi + 2] = (e * m[6] + m[8] * xi_5) * y * n
-      xi_5 = b[bi_offset + xi + 2]
-
+      b[bi_offset + xi + 2] = xi2_raw * n
+      xi_5 = xi2_raw
       xi = xi - 3
       yi = yi - 3
     }
@@ -722,36 +725,78 @@ pub fn sam_prob_realn_baq(
   let result = probaln_glocal(tref, seq_ints, qual, conf)
   let state = result.state
   let q = result.q
-  // BAQ-apply: cap the quality at aligned positions, keep it elsewhere.
+  // BAQ-apply with BAQ_EXTEND (samtools mpileup calls sam_prob_realn with
+  // flag=3 = BAQ_APPLY|BAQ_EXTEND): per merged M/=/X run, bq = q (0 when the
+  // backward state mismatches the reference), smoothed with prefix/suffix
+  // maxima inside the run; the applied quality is min(qual, bq). Insertion
+  // and soft-clip bases keep their original quality.
   let out = Array::make(l_qseq, 0)
   let mut cx = pos
   let mut cy = 0
-  for k = 0; k < cigar_ops.length(); k = k + 1 {
+  let n_cig = cigar_ops.length()
+  let mut k = 0
+  while k < n_cig {
     let op = cigar_ops[k]
     let l = cigar_lens[k]
-    if l == 0 {
-      continue
-    }
     if op == 0 || op == 7 || op == 8 {
-      let ll = if l > l_qseq - cy { l_qseq - cy } else { l }
+      // Merge consecutive alignment-match ops (50M50M behaves like 100M).
+      let mut run = l
+      let mut last = k
+      while last + 1 < n_cig {
+        let nop = cigar_ops[last + 1]
+        if nop == 0 || nop == 7 || nop == 8 {
+          run = run + cigar_lens[last + 1]
+          last = last + 1
+        } else {
+          break
+        }
+      }
+      let ll = if run > l_qseq - cy { l_qseq - cy } else { run }
       for i = cy; i < cy + ll; i = i + 1 {
         if (state[i] & 3) != 0 || state[i] >> 2 != cx - wxb + (i - cy) {
           out[i] = 0
         } else {
-          let qv = if i < q.length() { q[i] } else { 0 }
-          out[i] = if qual[i] < qv { qual[i] } else { qv }
+          out[i] = if i < q.length() { q[i] } else { 0 }
         }
       }
-      cx = cx + l
-      cy = cy + l
+      // Prefix maxima (left) and suffix maxima (rght) inside the run, then
+      // bq = min(left, rght) and the applied quality is min(qual, bq).
+      let left_a : Array[Int32] = Array::make(ll, 0)
+      let rght_a : Array[Int32] = Array::make(ll, 0)
+      for i = 0; i < ll; i = i + 1 {
+        left_a[i] = out[cy + i]
+        rght_a[i] = out[cy + i]
+      }
+      for i = 1; i < ll; i = i + 1 {
+        if left_a[i - 1] > left_a[i] {
+          left_a[i] = left_a[i - 1]
+        }
+      }
+      for i = ll - 2; i >= 0; i = i - 1 {
+        if rght_a[i + 1] > rght_a[i] {
+          rght_a[i] = rght_a[i + 1]
+        }
+      }
+      for i = 0; i < ll; i = i + 1 {
+        let bqv = if left_a[i] < rght_a[i] { left_a[i] } else { rght_a[i] }
+        let qv = qual[cy + i]
+        out[cy + i] = if qv < bqv { qv } else { bqv }
+      }
+      cx = cx + ll
+      cy = cy + ll
+      k = last + 1
     } else if op == 4 || op == 1 {
       let ll = if l > l_qseq - cy { l_qseq - cy } else { l }
       for i = cy; i < cy + ll; i = i + 1 {
         out[i] = qual[i]
       }
       cy = cy + l
+      k = k + 1
     } else if op == 2 {
       cx = cx + l
+      k = k + 1
+    } else {
+      k = k + 1
     }
   }
   Some(out)

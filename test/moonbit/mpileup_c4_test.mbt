@@ -65,7 +65,7 @@ let c4_sam_tailn : String = "@HD\tVN:1.6\tSO:coordinate\n" +
 
 ///|
 test "c4_mpileup_six_columns_and_zero_depth_rows" {
-  let out = @src.samtools_run(["mpileup"], c4_sam_mixed, reference=c4_ref) catch {
+  let out = @src.samtools_run(["mpileup", "-B"], c4_sam_mixed, reference=c4_ref) catch {
     _ => abort("mpileup")
   }
   assert_eq(
@@ -84,7 +84,7 @@ test "c4_mpileup_min_mq_drops_alignments" {
   // read a (mapq 5) is dropped entirely by -q 30: the output starts at the
   // remaining read b instead of emitting depth-0 rows for its span.
   let out = @src.samtools_run(
-    ["mpileup", "-q", "30"],
+    ["mpileup", "-B", "-q", "30"],
     c4_sam_lowmq,
     reference=c4_ref,
   ) catch {
@@ -96,7 +96,7 @@ test "c4_mpileup_min_mq_drops_alignments" {
 ///|
 test "c4_mpileup_min_base_quality_threshold" {
   let out20 = @src.samtools_run(
-    ["mpileup", "-Q", "20"],
+    ["mpileup", "-B", "-Q", "20"],
     c4_sam_borderqual,
     reference=c4_ref,
   ) catch {
@@ -110,7 +110,7 @@ test "c4_mpileup_min_base_quality_threshold" {
     "chr1\t6\tC\t1\tT$\tI\n",
   )
   let out10 = @src.samtools_run(
-    ["mpileup", "-Q", "10"],
+    ["mpileup", "-B", "-Q", "10"],
     c4_sam_borderqual,
     reference=c4_ref,
   ) catch {
@@ -130,7 +130,7 @@ test "c4_mpileup_region_endpoints" {
   // -r intersects the covered spans; the gap between the two reads is not
   // filled with depth-0 rows.
   let out = @src.samtools_run(
-    ["mpileup", "-r", "chr1:4-9"],
+    ["mpileup", "-B", "-r", "chr1:4-9"],
     c4_sam_gap,
     reference=c4_ref,
   ) catch {
@@ -141,7 +141,7 @@ test "c4_mpileup_region_endpoints" {
 
 ///|
 test "c4_mpileup_refskip_and_trailing_deletion" {
-  let out = @src.samtools_run(["mpileup"], c4_sam_nskip, reference=c4_ref) catch {
+  let out = @src.samtools_run(["mpileup", "-B"], c4_sam_nskip, reference=c4_ref) catch {
     _ => abort("mpileup nskip")
   }
   assert_eq(
@@ -157,7 +157,7 @@ test "c4_mpileup_refskip_and_trailing_deletion" {
 
 ///|
 test "c4_mpileup_trailing_deletion_with_clip_and_insertion" {
-  let out = @src.samtools_run(["mpileup"], c4_sam_taild, reference=c4_ref) catch {
+  let out = @src.samtools_run(["mpileup", "-B"], c4_sam_taild, reference=c4_ref) catch {
     _ => abort("mpileup taild")
   }
   assert_eq(
@@ -179,7 +179,7 @@ test "c4_mpileup_trailing_deletion_with_clip_and_insertion" {
 
 ///|
 test "c4_mpileup_trailing_refskip_and_adjacent_deletions" {
-  let out = @src.samtools_run(["mpileup"], c4_sam_tailn, reference=c4_ref) catch {
+  let out = @src.samtools_run(["mpileup", "-B"], c4_sam_tailn, reference=c4_ref) catch {
     _ => abort("mpileup tailn")
   }
   assert_eq(

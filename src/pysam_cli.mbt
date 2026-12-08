@@ -501,9 +501,9 @@ pub fn samtools_run(
     let min_bq = cli_value(args, "-Q")
       .map(fn(v) { cli_int(v, 13) })
       .unwrap_or(13)
-    // BAQ stays off on this path: the probaln_glocal port still diverges
-    // from htslib on reads with mismatches, so the default remains the
-    // -B (no-BAQ) behaviour that the existing parity tests pin down.
+    // samtools mpileup applies BAQ by default (sam_prob_realn with
+    // BAQ_APPLY|BAQ_EXTEND); -B turns it off.
+    let baq = !cli_has(args, "-B")
     return samtools_mpileup_text(
       bam,
       chrom,
@@ -512,6 +512,7 @@ pub fn samtools_run(
       mpileup_ref_for(ref_text, chrom),
       min_mq~,
       min_base_quality=min_bq,
+      baq~,
     )
   }
   if cmd == "fixmate" {
