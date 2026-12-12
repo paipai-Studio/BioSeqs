@@ -183,6 +183,7 @@ BioSeqs 是一个基于 **MoonBit** 语言开发的生物信息学工具库，�
 | **Dice + Selection** | `Bio.PDB.Dice` | PDB 结构切割（链/残基/原子/模型提取）、B 因子/occupancy 过滤、几何选择、结构统计、序列提取 |
 | **PDBList** | `Bio.PDB.PDBList` | PDB 结构下载管理、文件路径生成、过期 PDB 解析 |
 | **alphafold_db** | `Bio.PDB.alphafold_db` | AlphaFold 结构预测数据库客户端：预测列表 URL 构造（`/api/prediction/{accession}`）、预测 JSON 解析（entryId/cifUrl/pdbUrl/pdbId/uniprot 区间/版本）、mmCIF 文件名提取、可注入 fetch 传输 |
+| **alphafold_esm** | `Bio.PDB.alphafold_db` / biotite.database.afdb / ESMFold | **AlphaFold/ESMFold 预测结构集成**（原生 Biotite 缺失）：AFDB 文件服务模型拉取（`AF-{acc}-F{frag}-model_v{v}.pdb/.cif` URL 构造 + 可注入 fetch）、pLDDT 解析（B 因子列/`B_iso_or_equiv`，CA 踪迹）、AFDB 四档置信度分档（very high/confident/low/very low）与官方四色色板（#0053D6/#65CBF3/#FFDB13/#FF7D45）、pLDDT 摘要（均值+四档占比文本）与首个低置信残基定位、**PAE 矩阵解析**（裸矩阵 / AlphaFold result JSON `predicted_aligned_error`+`max_predicted_aligned_error` / ESMFold `pae` / AFDB `pae_matrix` 四种 JSON 形态，以及 mmCIF `_ma_qa_metric.local_pairwise_atom_pair` 循环文本扫描器与数据块解析）、逐位最大 PAE 与矩阵最大值、模型解析（PDB TITLE/mmCIF `_struct.title` 元数据 → AtomArray+pLDDT+PAE）、ESMFold/ESM Metagenomic Atlas 折叠 API 客户端（POST FASTA 序列→PDB 文本、端点可替换、400 残基与大小写校验）、**置信度着色 SVG 渲染**（pLDDT CA 投影官方四色+图例占比、PAE 蓝白黄热图+色条） |
 | **PDBMLParser** | `Bio.PDB.PDBMLParser` | PDBML(PDB XML) 结构解析：命名空间感知 XML 解析、头元数据（title/keywords/idcode/沉积日期/方法/分辨率）、残基 ID 解析（HETATM→H/W）、Model→Chain→Residue→Atom 层级构建（0 基 model ID） |
 | **ParsePDBHeader** | `Bio.PDB.ParsePDBHeader` | PDB 头部元数据解析（HEADER/TITLE/COMPOUND/SOURCE/REMARK/AUTH/DBREF） |
 | **SVDSuperimposer** | `Bio.PDB.SVDSuperimposer` | SVD 蛋白质结构叠合、旋转矩阵、平移向量、RMSD |
@@ -877,7 +878,7 @@ MD 轨迹分析另提供与 MDAnalysis 的 Python 对拍基准：`test/python/md
 ```
 IvanAXu/BioSeqs/
 ├── moon.mod                          # 模块配置 (name="IvanAXu/BioSeqs", version=0.1.16)
-├── src/                              # 源代码（1350 个 .mbt 模块）
+├── src/                              # 源代码（1351 个 .mbt 模块）
 │   ├── seq.mbt                       # Bio.Seq 序列对象
 │   ├── seqio.mbt / fasta_io.mbt / ... # 序列 I/O（30+ 种格式）
 │   ├── alignment.mbt / align_*.mbt   # 比对算法 + 20+ 种比对格式严格 API
@@ -901,7 +902,7 @@ IvanAXu/BioSeqs/
 │   ├── hla_typing.mbt / sv_caller.mbt # 第十阶段 K 系列: HLA 分型(NGS 读取水平) / 长读长 SV 检测(CIGAR + SA tag)
 │   ├── statistics.mbt / kmeans.mbt / hmm.mbt / neural_network.mbt / ... # ML 与统计
 │   └── utils.mbt / data.mbt / ...    # 通用工具与常量
-├── examples/                         # 示例程序（564 个演示 demo）
+├── examples/                         # 示例程序（565 个演示 demo）
 │   ├── basic_seq/                    # 基础序列操作
 │   ├── seqcode_demo/ / seq_utils_demo/ # SeqUtils 序列工具（gc_fraction/GC123/nt_search/六框翻译/seq3/seq1）
 │   ├── codon_utils_demo/               # CodonUtils 密码子分析（NCBI 27 表/GC123/六框翻译/CAI/Nc Wright 1990/表元数据）
@@ -963,7 +964,7 @@ IvanAXu/BioSeqs/
 │   ├── hla_typing_demo/ / sv_caller_demo/ # 第十阶段 K 系列（HLA 分型：参考序列库→读取比对→GL String 闭环；SV 检测：CIGAR/SA tag→DEL/INS/DUP/INV/BND→深度置信度闭环）
 │   └── ... （更多 examples/*_demo/）
 ├── test/
-│   ├── moonbit/                      # MoonBit 单元测试（986 个测试文件，18464 用例）
+│   ├── moonbit/                      # MoonBit 单元测试（987 个测试文件，18491 用例）
 │   │   ├── bio_seq_test.mbt / seqio_wb_test.mbt / ...
 │   │   ├── alignment_test.mbt / pdb_test.mbt / phylo_test.mbt / ...
 │   │   ├── deseq2_test.mbt / rankprod_test.mbt / seurat_test.mbt / scran_test.mbt / ...
@@ -1000,7 +1001,7 @@ IvanAXu/BioSeqs/
 
 ```bash
 moon build                                              # ✅ 成功
-moon test                                               # ✅ 18464 个测试全部通过（test/moonbit 包）
+moon test                                               # ✅ 18491 个测试全部通过（test/moonbit 包）
 ```
 
 ---
@@ -1035,7 +1036,7 @@ moon test                                               # ✅ 18464 个测试全
 ```bash
 moon build                              # 构建项目（默认 wasm-gc）
 moon build --target native              # 指定后端构建
-moon test                               # 运行全部测试 (18464 个测试用例，test/moonbit 包)
+moon test                               # 运行全部测试 (18491 个测试用例，test/moonbit 包)
 moon test --target native               # 指定后端运行测试
 ```
 
