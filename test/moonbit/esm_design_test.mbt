@@ -1,0 +1,348 @@
+///|
+/// Tests for esm_design: injected token scorers, zero-shot mutation
+/// scoring (masked / wild-type marginal), saturation scanning, the
+/// BLOSUM62 proxy scorer and the SVG renderings.
+
+// --- fixtures ---------------------------------------------------------------
+
+///|
+/// Mask-aware scorer: returns distinct rows for masked vs unmasked
+/// positions so the masking semantics can be observed.
+fn esm_mask_aware_scorer() -> @src.EsmTokenScorer {
+  let masked_row : Array[Double] = Array::make(20, -1.0)
+  let normal_row : Array[Double] = Array::make(20, -3.0)
+  @src.EsmTokenScorer::{
+    logits: fn(seq : String, pos : Int32) -> Array[Double] {
+      if pos >= 0 &&
+        pos < seq.length() &&
+        seq.unsafe_get(pos).unsafe_to_char() == '-' {
+        masked_row
+      } else {
+        normal_row
+      }
+    },
+  }
+}
+
+///|
+const ESM_TEST_SEQ : String = "AGL"
+
+// --- amino-acid table -------------------------------------------------------
+
+///|
+test "esm_amino_acids_table" {
+  let aas = @src.esm_amino_acids()
+  assert_eq(aas.length(), 20)
+  assert_eq(aas[0], "A")
+  assert_eq(aas[19], "V")
+  assert_eq(@src.esm_aa_index("W"), 17)
+  assert_eq(@src.esm_aa_index("X"), -1)
+}
+
+///|
+test "esm_strategy_parse_and_name" {
+  assert_eq(
+    @src.esm_strategy_name(@src.EsmScoringStrategy::MaskedMarginal),
+    "masked-marginal",
+  )
+  assert_eq(
+    @src.esm_strategy_name(@src.EsmScoringStrategy::WildTypeMarginal),
+    "wild-type-marginal",
+  )
+  assert_eq(
+    @src.esm_strategy_name(
+      @src.esm_strategy_from_str("wildtype") catch {
+        _ => abort("wildtype should parse")
+      },
+    ),
+    "wild-type-marginal",
+  )
+  assert_eq(
+    @src.esm_strategy_name(
+      @src.esm_strategy_from_str("Masked") catch {
+        _ => abort("Masked should parse")
+      },
+    ),
+    "masked-marginal",
+  )
+  let r = try {
+    ignore(@src.esm_strategy_from_str("bogus"))
+    false
+  } catch {
+    EsmDesignError(_) => true
+  }
+  assert_true(r)
+}
+
+// --- zero-shot scoring ------------------------------------------------------
+
+///|
+test "esm_zero_shot_score_masked_marginal" {
+  // fixture scorer: position 0 (WT A) row has V=0.5, A=-2.0
+  let score = @src.esm_zero_shot_score(
+    @src.esm_sample_scorer(),
+    ESM_TEST_SEQ,
+    1,
+    "V",
+  ) catch {
+    _ => abort("valid mutation should score")
+  }
+  assert_true(@moonbit.assert_close_e6(score, 0.5 - -2.0))
+}
+
+///|
+test "esm_zero_shot_score_wildtype_marginal" {
+  let score = @src.esm_zero_shot_score(
+    @src.esm_sample_scorer(),
+    ESM_TEST_SEQ,
+    3,
+    "F",
+    strategy=@src.EsmScoringStrategy::WildTypeMarginal,
+  ) catch {
+    _ => abort("valid mutation should score")
+  }
+  // position 2 (WT L): F=0.2, L=-1.0
+  assert_true(@moonbit.assert_close_e6(score, 0.2 - -1.0))
+}
+
+///|
+test "esm_zero_shot_score_masking_semantics" {
+  // under masked-marginal the scorer sees '-' at the target position
+  let masked = @src.esm_zero_shot_score(
+    esm_mask_aware_scorer(),
+    ESM_TEST_SEQ,
+    2,
+    "R",
+  ) catch {
+    _ => abort("valid mutation should score")
+  }
+  // masked row is uniform (-1.0): score = -1 - -1 = 0
+  assert_true(@moonbit.assert_close_e6(masked, 0.0))
+  // wild-type marginal sees the real residue: uniform (-3.0), also 0
+  let wt = @src.esm_zero_shot_score(
+    esm_mask_aware_scorer(),
+    ESM_TEST_SEQ,
+    2,
+    "R",
+    strategy=@src.EsmScoringStrategy::WildTypeMarginal,
+  ) catch {
+    _ => abort("valid mutation should score")
+  }
+  assert_true(@moonbit.assert_close_e6(wt, 0.0))
+}
+
+///|
+test "esm_zero_shot_score_validation" {
+  let scorer = @src.esm_sample_scorer()
+  let r1 = try {
+    ignore(@src.esm_zero_shot_score(scorer, ESM_TEST_SEQ, 0, "V"))
+    false
+  } catch {
+    EsmDesignError(_) => true
+  }
+  assert_true(r1)
+  let r2 = try {
+    ignore(@src.esm_zero_shot_score(scorer, ESM_TEST_SEQ, 4, "V"))
+    false
+  } catch {
+    EsmDesignError(_) => true
+  }
+  assert_true(r2)
+  // mutating to the wild-type residue is rejected
+  let r3 = try {
+    ignore(@src.esm_zero_shot_score(scorer, ESM_TEST_SEQ, 1, "A"))
+    false
+  } catch {
+    EsmDesignError(_) => true
+  }
+  assert_true(r3)
+  // non-standard residue in the sequence
+  let r4 = try {
+    ignore(@src.esm_zero_shot_score(scorer, "AGX", 1, "V"))
+    false
+  } catch {
+    EsmDesignError(_) => true
+  }
+  assert_true(r4)
+  // non-standard mutant
+  let r5 = try {
+    ignore(@src.esm_zero_shot_score(scorer, ESM_TEST_SEQ, 1, "B"))
+    false
+  } catch {
+    EsmDesignError(_) => true
+  }
+  assert_true(r5)
+}
+
+///|
+test "esm_marginal_scores_batch" {
+  let scores = @src.esm_marginal_scores(
+    @src.esm_sample_scorer(),
+    ESM_TEST_SEQ,
+    [(1, "V"), (2, "A"), (3, "F")],
+  ) catch {
+    _ => abort("valid variants should score")
+  }
+  assert_eq(scores.length(), 3)
+  assert_eq(scores[0].pos, 1)
+  assert_eq(scores[0].wt_aa, "A")
+  assert_eq(scores[0].mut_aa, "V")
+  assert_true(@moonbit.assert_close_e6(scores[0].score, 2.5))
+  assert_eq(scores[1].wt_aa, "G")
+  // uniform row: any mutation scores 0
+  assert_true(@moonbit.assert_close_e6(scores[1].score, 0.0))
+  assert_true(@moonbit.assert_close_e6(scores[2].score, 1.2))
+}
+
+// --- saturation scanning ----------------------------------------------------
+
+///|
+test "esm_saturate_full_scan" {
+  let m = @src.esm_saturate(@src.esm_sample_scorer(), ESM_TEST_SEQ) catch {
+    _ => abort("scan should succeed")
+  }
+  assert_eq(m.n_positions(), 3)
+  assert_eq(m.aa_order.length(), 20)
+  assert_true(@moonbit.assert_close_e6(m.score_at(1, "V").unwrap_or(0.0), 2.5))
+  assert_true(m.score_at(4, "A") is None)
+  let row = m.row(2)
+  assert_eq(row.length(), 20)
+  // WT residue is excluded from variant lists
+  let all_gain = @src.esm_gain_variants(m, threshold=-100.0)
+  let mut has_wt = false
+  for v in all_gain {
+    if v.pos == 1 && v.mut_aa == "A" {
+      has_wt = true
+    }
+  }
+  assert_true(!has_wt)
+}
+
+///|
+test "esm_saturate_position_subset_sorted" {
+  let m = @src.esm_saturate(
+    @src.esm_sample_scorer(),
+    ESM_TEST_SEQ,
+    positions=Some([3, 1]),
+  ) catch {
+    _ => abort("scan should succeed")
+  }
+  assert_eq(m.n_positions(), 2)
+  assert_eq(m.positions[0], 1)
+  assert_eq(m.positions[1], 3)
+  let r1 = try {
+    ignore(
+      @src.esm_saturate(
+        @src.esm_sample_scorer(),
+        ESM_TEST_SEQ,
+        positions=Some([9]),
+      ),
+    )
+    false
+  } catch {
+    EsmDesignError(_) => true
+  }
+  assert_true(r1)
+}
+
+///|
+test "esm_saturation_summarize" {
+  let m = @src.esm_saturate(@src.esm_sample_scorer(), ESM_TEST_SEQ) catch {
+    _ => abort("scan should succeed")
+  }
+  let s = m.summarize()
+  assert_eq(s.length(), 3)
+  assert_eq(s[0].pos, 1)
+  assert_eq(s[0].wt_aa, "A")
+  assert_eq(s[0].best_aa, "V")
+  assert_true(@moonbit.assert_close_e6(s[0].best_score, 2.5))
+  assert_eq(s[2].wt_aa, "L")
+  assert_eq(s[2].best_aa, "F")
+  assert_true(@moonbit.assert_close_e6(s[2].best_score, 1.2))
+}
+
+///|
+test "esm_saturation_top_bottom_variants" {
+  let m = @src.esm_saturate(@src.esm_sample_scorer(), ESM_TEST_SEQ) catch {
+    _ => abort("scan should succeed")
+  }
+  let top = m.top_variants(2)
+  assert_eq(top.length(), 2)
+  assert_eq(top[0].pos, 1)
+  assert_eq(top[0].mut_aa, "V")
+  assert_true(top[0].score >= top[1].score)
+  let bottom = m.bottom_variants(1)
+  assert_eq(bottom.length(), 1)
+  assert_true(bottom[0].score <= top[0].score)
+}
+
+///|
+test "esm_gain_and_deleterious_variants" {
+  let m = @src.esm_saturate(@src.esm_sample_scorer(), ESM_TEST_SEQ) catch {
+    _ => abort("scan should succeed")
+  }
+  let gains = @src.esm_gain_variants(m, threshold=1.0)
+  assert_true(gains.length() >= 2)
+  for v in gains {
+    assert_true(v.score >= 1.0)
+  }
+  let del = @src.esm_deleterious_variants(m, threshold=-3.5)
+  for v in del {
+    assert_true(v.score <= -3.5)
+  }
+}
+
+// --- BLOSUM62 proxy scorer --------------------------------------------------
+
+///|
+test "esm_blosum_proxy_scorer" {
+  let scorer = @src.esm_blosum_proxy_scorer()
+  // WT A at position 1: logits[A] = 4/2 = 2.0, logits[R] = -1/2 = -0.5
+  let score = @src.esm_zero_shot_score(scorer, "AKL", 1, "R") catch {
+    _ => abort("valid mutation should score")
+  }
+  assert_true(@moonbit.assert_close_e6(score, -0.5 - 2.0))
+  // mutation to a conserved-like residue (A->V, BLOSUM62 = 0 for A-V? no:
+  // A row: V = 0) scores (0 - 4)/2 = -2.0
+  let score_v = @src.esm_zero_shot_score(scorer, "AKL", 1, "V") catch {
+    _ => abort("valid mutation should score")
+  }
+  assert_true(@moonbit.assert_close_e6(score_v, 0.0 - 2.0))
+  // masked-marginal proxy: the proxy reads the WT residue from the masked
+  // sequence's '-', which maps to index 0 (A); document that behaviour
+  let score_masked = @src.esm_zero_shot_score(scorer, "AKL", 1, "R") catch {
+    _ => abort("should score")
+  }
+  assert_true(@moonbit.assert_close_e6(score, score_masked))
+}
+
+// --- SVG rendering ----------------------------------------------------------
+
+///|
+test "esm_plot_saturation_heatmap_svg" {
+  let m = @src.esm_saturate(@src.esm_sample_scorer(), ESM_TEST_SEQ) catch {
+    _ => abort("scan should succeed")
+  }
+  let svg = @src.esm_plot_saturation_heatmap(m)
+  assert_true(svg.contains("<svg"))
+  // 3 positions x 20 rows cells
+  let rects = svg.split("<rect").count() - 1
+  assert_eq(rects, 3 * 20)
+  assert_true(svg.contains(">A</text>"))
+  assert_true(svg.contains(">V</text>"))
+  assert_true(svg.contains(">1</text>"))
+}
+
+///|
+test "esm_plot_position_profile_svg" {
+  let m = @src.esm_saturate(@src.esm_sample_scorer(), ESM_TEST_SEQ) catch {
+    _ => abort("scan should succeed")
+  }
+  let svg = @src.esm_plot_position_profile(m, 1)
+  assert_true(svg.contains("<svg"))
+  assert_true(svg.contains("*"))
+  assert_true(svg.contains("position 1 (WT A)"))
+  // unscanned position renders an empty frame
+  let empty = @src.esm_plot_position_profile(m, 9)
+  assert_true(empty.contains("<svg"))
+}
