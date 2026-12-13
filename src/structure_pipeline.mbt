@@ -690,14 +690,23 @@ pub fn stp_batch_download(
   retry_failed~ : Bool = true,
 ) -> StpDownloadReport {
   let conc = if concurrency < 1 { 1 } else { concurrency }
-  // journal: 沿用传入或新建
+  // journal 语义: 传入则沿用; None 且 journal_path 非空时先尝试从文件
+  // 恢复 (load-or-create) — 防止"忘记手动 load"直接覆盖历史断点
   let local_ids : Array[String] = []
   for sp in specs {
     local_ids.push(sp.id)
   }
   let jrn = match journal {
     Some(j) => j
-    None => StpBatchJournal::new(local_ids, run_id="run")
+    None =>
+      if journal_path != "" {
+        match StpBatchJournal::load(fs, journal_path) {
+          Some(restored) => restored
+          None => StpBatchJournal::new(local_ids, run_id="run")
+        }
+      } else {
+        StpBatchJournal::new(local_ids, run_id="run")
+      }
   }
   let outcomes : Array[StpDownloadOutcome] = []
   let mut n_done = 0

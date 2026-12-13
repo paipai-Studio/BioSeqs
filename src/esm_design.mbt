@@ -113,7 +113,10 @@ fn esm_check_position(
 /// 由 ESM-1v/ESM-2 推理 (masked 或完整序列前向) 提供.
 pub(all) struct EsmTokenScorer {
   /// seq 在 pos (0-based) 的 20 AA log-prob (esm_amino_acids 顺序).
-  logits : (String, Int32) -> Array[Double]
+  /// 可 raise: 实现方可对 mask 占位符 ('-') / 非法序列字符显式报错,
+  /// 杜绝宿主 scorer (如 BLOSUM 代理) 在 MaskedMarginal 下静默回退
+  /// 错误行产出错误打分.
+  logits : (String, Int32) -> Array[Double] raise EsmDesignError
 }
 
 ///|
@@ -565,26 +568,34 @@ pub fn esm_saturate(
 /// 兼容, 用于无 PLM 环境的管道验证 —— 非真实 ESM 推理.
 ///
 /// 注意: 代理需要从传入序列读出野生型残基, 因此仅在 WildTypeMarginal
-/// 策略下语义正确; MaskedMarginal 下目标位被 '-' 占位, 代理回退到
-/// A 行, 分数失真.
+/// 策略下语义正确; MaskedMarginal 下目标位被 '-' 占位, 代理无法给出
+/// 野生型行 — 现在直接 raise (此前静默回退 A 行产出错误打分).
 pub fn esm_blosum_proxy_scorer() -> EsmTokenScorer {
   let m = biopython_blosum62()
   EsmTokenScorer::{
-    logits: fn(seq : String, pos : Int32) -> Array[Double] {
+    logits: fn(seq : String, pos : Int32) -> Array[Double] raise EsmDesignError {
       let row : Array[Double] = Array(capacity=20)
-      let wt_idx = if pos >= 0 && pos < seq.length() {
-        let c = seq.unsafe_get(pos).unsafe_to_char().to_string()
-        let i = esm_aa_index(c)
-        if i < 0 {
-          0
-        } else {
-          i
-        }
-      } else {
-        0
+      if pos < 0 || pos >= seq.length() {
+        raise EsmDesignError(
+          "blosum proxy scorer: position out of range",
+        )
       }
-      for j = 0; j < 20; j = j + 1 {
+      let c = seq.unsafe_get(pos).unsafe_to_char().to_string()
+      if c == "-" {
+        raise EsmDesignError(
+          "blosum proxy scorer: masked position ('-') — requires WildTypeMarginal strategy",
+        )
+      }
+      let wt_idx = esm_aa_index(c)
+      if wt_idx < 0 {
+        raise EsmDesignError(
+          "blosum proxy scorer: non-standard residue '" + c + "'",
+        )
+      }
+      let mut j = 0
+      while j < 20 {
         row.push(m.matrix[wt_idx][j].to_double() / 2.0)
+        j = j + 1
       }
       row
     },

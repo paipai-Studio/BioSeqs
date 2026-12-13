@@ -297,23 +297,33 @@ test "esm_gain_and_deleterious_variants" {
 ///|
 test "esm_blosum_proxy_scorer" {
   let scorer = @src.esm_blosum_proxy_scorer()
-  // WT A at position 1: logits[A] = 4/2 = 2.0, logits[R] = -1/2 = -0.5
-  let score = @src.esm_zero_shot_score(scorer, "AKL", 1, "R") catch {
+  // MaskedMarginal 下 proxy 必须报错 (mask 占位无法读出野生型)
+  let masked_result = try Some(
+    @src.esm_zero_shot_score(scorer, "AKL", 1, "R"),
+  ) catch {
+    _ => None
+  }
+  assert_true(masked_result is None)
+  // WildTypeMarginal 下语义正确: WT A at position 1:
+  // logits[A] = 4/2 = 2.0, logits[R] = -1/2 = -0.5
+  let score = @src.esm_zero_shot_score(scorer, "AKL", 1, "R", strategy=WildTypeMarginal) catch {
     _ => abort("valid mutation should score")
   }
   assert_true(@moonbit.assert_close_e6(score, -0.5 - 2.0))
   // mutation to a conserved-like residue (A->V, BLOSUM62 = 0 for A-V? no:
   // A row: V = 0) scores (0 - 4)/2 = -2.0
-  let score_v = @src.esm_zero_shot_score(scorer, "AKL", 1, "V") catch {
+  let score_v = @src.esm_zero_shot_score(scorer, "AKL", 1, "V", strategy=WildTypeMarginal) catch {
     _ => abort("valid mutation should score")
   }
   assert_true(@moonbit.assert_close_e6(score_v, 0.0 - 2.0))
-  // masked-marginal proxy: the proxy reads the WT residue from the masked
-  // sequence's '-', which maps to index 0 (A); document that behaviour
-  let score_masked = @src.esm_zero_shot_score(scorer, "AKL", 1, "R") catch {
-    _ => abort("should score")
+  // masked-marginal proxy: the proxy cannot read the WT residue from the
+  // masked sequence's '-' — 现在受控 raise (此前静默回退 A 行产出错误打分)
+  let masked_result = try Some(
+    @src.esm_zero_shot_score(scorer, "AKL", 1, "R"),
+  ) catch {
+    _ => None
   }
-  assert_true(@moonbit.assert_close_e6(score, score_masked))
+  assert_true(masked_result is None)
 }
 
 // --- SVG rendering ----------------------------------------------------------
@@ -345,4 +355,40 @@ test "esm_plot_position_profile_svg" {
   // unscanned position renders an empty frame
   let empty = @src.esm_plot_position_profile(m, 9)
   assert_true(empty.contains("<svg"))
+}
+
+// --- P1 regression: blosum proxy rejects masked/invalid positions ------------
+
+///|
+/// blosum proxy 在 MaskedMarginal (mask 占位 '-') 下必须 raise 而非静默
+/// 回退 A 行 (此前非 A 野生型位点打分全错: G->V 得 0.0 而非 -4.5)
+fn sti_esm_proxy_masked_raises() -> Bool {
+  let scorer = @src.esm_blosum_proxy_scorer()
+  let r = @src.esm_zero_shot_score(scorer, "GKL", 1, "V") catch {
+    _ => return true
+  }
+  let _ = r
+  false
+}
+
+///|
+test "esm_blosum_proxy_masked_position_raises" {
+  assert_true(sti_esm_proxy_masked_raises())
+  // WildTypeMarginal 下语义正确: G->V = (S(G,V)-S(G,G))/2 = (-3-6)/2 = -4.5
+  let scorer = @src.esm_blosum_proxy_scorer()
+  let s = @src.esm_zero_shot_score(scorer, "GKL", 1, "V", strategy=WildTypeMarginal) catch {
+    _ => abort("WT marginal should not raise")
+  }
+  assert_true(@moonbit.assert_close_e6(s, -4.5))
+}
+
+///|
+test "esm_blosum_proxy_invalid_residue_raises" {
+  let scorer = @src.esm_blosum_proxy_scorer()
+  let result = try Some(
+    @src.esm_zero_shot_score(scorer, "GXL", 1, "V", strategy=WildTypeMarginal),
+  ) catch {
+    _ => None
+  }
+  assert_true(result is None)
 }

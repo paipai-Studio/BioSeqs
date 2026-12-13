@@ -237,25 +237,15 @@ pub fn web_parse_request(raw : String) -> WebRequest? {
     }
     i = i + 1
   }
+  // head/body 提取走 StringBuilder (此前逐字符 String 拼接 O(n²), 大 body
+  // 上传呈平方级卡顿)
   let head = if head_end >= 0 {
-    let mut h = ""
-    let mut k = 0
-    while k < head_end {
-      h = h + raw.unsafe_get(k).unsafe_to_char().to_string()
-      k = k + 1
-    }
-    h
+    web_take_before(raw, 0, head_end)
   } else {
     raw
   }
   let body = if head_end >= 0 {
-    let mut b = ""
-    let mut k = head_end + sep_len
-    while k < raw.length() {
-      b = b + raw.unsafe_get(k).unsafe_to_char().to_string()
-      k = k + 1
-    }
-    b
+    web_take_before(raw, head_end + sep_len, raw.length())
   } else {
     ""
   }
@@ -412,7 +402,20 @@ pub fn web_reason_phrase(status : Int32) -> String {
 }
 
 ///|
-/// 响应 → 原始 HTTP 响应文本 (HTTP/1.1, Content-Length 恒真).
+/// 字符串的 UTF-8 字节数 (Content-Length 用; 字符数在非 ASCII 时小于字节数).
+fn web_utf8_byte_len(s : String) -> Int {
+  let bytes : Array[Int] = []
+  let mut i = 0
+  while i < s.length() {
+    web_utf8_push(bytes, s.unsafe_get(i).to_int())
+    i = i + 1
+  }
+  bytes.length()
+}
+
+///|
+/// 响应 → 原始 HTTP 响应文本 (HTTP/1.1; Content-Length 为 UTF-8 字节数,
+/// 此前用字符数 — 非 ASCII body 会被宿主截断).
 pub fn web_render_response(resp : WebResponse) -> String {
   let head = StringBuilder()
   head.write_string("HTTP/1.1 ")
@@ -422,7 +425,7 @@ pub fn web_render_response(resp : WebResponse) -> String {
   head.write_string("\r\nContent-Type: ")
   head.write_string(resp.content_type)
   head.write_string("\r\nContent-Length: ")
-  head.write_string(resp.body.length().to_string())
+  head.write_string(web_utf8_byte_len(resp.body).to_string())
   head.write_string("\r\nServer: BioSeqs\r\n\r\n")
   head.write_string(resp.body)
   head.to_string()

@@ -579,3 +579,117 @@ test "flx_pca_frames_length_normalized" {
   assert_eq(pca.n_atoms, 5)
   assert_eq(pca.n_frames, 3)
 }
+
+// --- P1 regression: marching squares case 5/7/10 + smooth kernel -------------
+
+///|
+/// 构造 2x2 采样网格 (指定四角能量) 用于合成 case 测试.
+fn flx_ms_grid(b : Double, r : Double, t : Double, q : Double) -> @src.FlxFel {
+  @src.FlxFel::{
+    n_bins: 2,
+    range1: (0.0, 1.0),
+    range2: (0.0, 1.0),
+    energy: [[b, r], [t, q]],
+    sampled: [[true, true], [true, true]],
+    kbt: 1.0,
+    energy_unit: "kBT",
+    min_energy: 0.0,
+    n_frames: 1,
+  }
+}
+
+///|
+test "flx_ms_case5_vertical_cut_no_nan" {
+  // case 5 (B+T 同左列高): 等值线竖切 bottom→top 单段; 此前误当鞍点
+  // 画 left 边 (双高无交点 → NaN)
+  let fel = flx_ms_grid(10.0, 0.0, 10.0, 0.0)
+  let svg = @src.flx_plot_fel(fel, minima=[], cv1_name="PC1", cv2_name="PC2")
+  assert_true(!svg.contains("NaN"))
+  assert_true(!svg.contains("Infinity"))
+  assert_true(svg.contains("<line"))
+}
+
+///|
+test "flx_ms_case10_vertical_cut_no_nan" {
+  // case 10 (R+Q 同右列高): 同为竖切单段
+  let fel = flx_ms_grid(0.0, 10.0, 0.0, 10.0)
+  let svg = @src.flx_plot_fel(fel, minima=[], cv1_name="PC1", cv2_name="PC2")
+  assert_true(!svg.contains("NaN"))
+  assert_true(!svg.contains("Infinity"))
+}
+
+///|
+test "flx_ms_case7_surround_low_q" {
+  // case 7 (Q 唯一低): 等值线围绕 Q — right+top 边; 此前误画 left 边
+  // (双高无交点 → NaN)
+  let fel = flx_ms_grid(10.0, 10.0, 10.0, 0.0)
+  let svg = @src.flx_plot_fel(fel, minima=[], cv1_name="PC1", cv2_name="PC2")
+  assert_true(!svg.contains("NaN"))
+  assert_true(!svg.contains("Infinity"))
+}
+
+///|
+test "flx_ms_all_16_cases_no_nan" {
+  // 全 16 case 扫描 (四角 0/10 的所有组合) — 均不得产出 NaN/Infinity
+  let values = [0.0, 10.0]
+  let mut vi = 0
+  while vi < 16 {
+    let b = values[(vi / 8) % 2]
+    let r = values[(vi / 4) % 2]
+    let t = values[(vi / 2) % 2]
+    let q = values[vi % 2]
+    let fel = flx_ms_grid(b, r, t, q)
+    let svg = @src.flx_plot_fel(fel, minima=[], cv1_name="PC1", cv2_name="PC2")
+    assert_true(!svg.contains("NaN"))
+    assert_true(!svg.contains("Infinity"))
+    vi = vi + 1
+  }
+}
+
+///|
+test "flx_fel_smooth_kernel_conserving" {
+  // 均匀计数场 + 平滑 → 能量仍平坦 (此前漏 2 对角 + 除数 8 产生 1.25c
+  // 虚假梯度)
+  let cv1 : Array[Double] = []
+  let cv2 : Array[Double] = []
+  let mut i = 0
+  while i < 64 {
+    cv1.push((i % 8).to_double() * 0.125)
+    cv2.push((i / 8).to_double() * 0.125)
+    i = i + 1
+  }
+  let fel = @src.flx_fel(cv1, cv2, bins=8, energy_unit="kBT", smooth=true)
+  // 守恒性: 均匀场平滑后内部格仍均匀 (acc = 12/12), 基态 (F=0) 必在
+  // 最大计数格; 全部采样格能量非负 (此前虚假梯度可产生负能量)
+  let mut min_e = 1.0e30
+  let mut max_e = -1.0e30
+  let mut i2 = 0
+  while i2 < fel.energy.length() {
+    let mut j = 0
+    while j < fel.energy.length() {
+      if fel.sampled[i2][j] {
+        if fel.energy[i2][j] < min_e {
+          min_e = fel.energy[i2][j]
+        }
+        if fel.energy[i2][j] > max_e {
+          max_e = fel.energy[i2][j]
+        }
+      }
+      j = j + 1
+    }
+    i2 = i2 + 1
+  }
+  assert_true(@moonbit.assert_close_e6(min_e, 0.0))
+  // 内部格 (2..=5 行列) 均匀 → 全部 0
+  i2 = 2
+  while i2 <= 5 {
+    let mut j = 2
+    while j <= 5 {
+      assert_true(@moonbit.assert_close_e6(fel.energy[i2][j], 0.0))
+      j = j + 1
+    }
+    i2 = i2 + 1
+  }
+  // 修复前虚假梯度会使 max_e 显著大于 0; 正确核下边界衰减有限 (ln 比值)
+  assert_true(max_e < 2.0)
+}

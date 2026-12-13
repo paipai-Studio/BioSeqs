@@ -1179,26 +1179,20 @@ pub fn flx_fel(
       let mut j = 0
       while j < nb {
         let mut acc = 4.0 * counts[i][j]
-        // 4 邻 + 4 对角
-        let di = [-1, 1]
-        for a in di {
+        // 完整 3x3 邻域 (8 邻, 权重 1) — 此前漏掉 NE/SW 两对角且归一化
+        // 系数错误 (除数 8 对 10c 应为 12)
+        let offsets : Array[(Int, Int)] = [
+          (-1, -1), (-1, 0), (-1, 1), (0, -1),
+          (0, 1), (1, -1), (1, 0), (1, 1),
+        ]
+        for (a, b) in offsets {
           let ni = i + a
-          if ni >= 0 && ni < nb {
-            acc = acc + counts[ni][j]
-            let nj = j + a
-            if nj >= 0 && nj < nb {
-              acc = acc + counts[i][nj]
-            }
-          }
-          let nj2 = j + a
-          if nj2 >= 0 && nj2 < nb {
-            let ni2 = i + a
-            if ni2 >= 0 && ni2 < nb {
-              acc = acc + counts[ni2][nj2]
-            }
+          let nj = j + b
+          if ni >= 0 && ni < nb && nj >= 0 && nj < nb {
+            acc = acc + counts[ni][nj]
           }
         }
-        sm[i][j] = acc / 8.0
+        sm[i][j] = acc / 12.0
         j = j + 1
       }
       i = i + 1
@@ -1491,15 +1485,14 @@ fn flx_ms_segments(
           segs.push((p1.0, p1.1, p2.0, p2.1))
         }
         5 => {
-          // 鞍点: 两段 (保守取水平切分)
+          // B+T 同为高 (左列) → 等值线竖切: bottom 边交点 → top 边交点
+          // (编码 B=1,R=2,T=4,Q=8 下 case5/10 非鞍点; 对角鞍点是 6/9)
           let p1 = bottom()
-          let p2 = left()
+          let p2 = top()
           segs.push((p1.0, p1.1, p2.0, p2.1))
-          let p3 = top()
-          let p4 = right()
-          segs.push((p3.0, p3.1, p4.0, p4.1))
         }
         6 => {
+          // 对角鞍点 (R+T 高): 两条对角连接
           let p1 = top()
           let p2 = right()
           segs.push((p1.0, p1.1, p2.0, p2.1))
@@ -1508,16 +1501,19 @@ fn flx_ms_segments(
           segs.push((p3.0, p3.1, p4.0, p4.1))
         }
         7 => {
-          let p1 = top()
-          let p2 = left()
+          // Q 唯一低 → 等值线围绕 Q: right 边 + top 边
+          let p1 = right()
+          let p2 = top()
           segs.push((p1.0, p1.1, p2.0, p2.1))
         }
         8 => {
+          // Q 唯一高 → 围绕 Q (与 case7 同一条线)
           let p1 = top()
           let p2 = right()
           segs.push((p1.0, p1.1, p2.0, p2.1))
         }
         9 => {
+          // 对角鞍点 (B+Q 高): 两条对角连接
           let p1 = top()
           let p2 = right()
           segs.push((p1.0, p1.1, p2.0, p2.1))
@@ -1526,12 +1522,10 @@ fn flx_ms_segments(
           segs.push((p3.0, p3.1, p4.0, p4.1))
         }
         10 => {
+          // R+Q 同为高 (右列) → 等值线竖切: bottom 边交点 → top 边交点
           let p1 = bottom()
-          let p2 = right()
+          let p2 = top()
           segs.push((p1.0, p1.1, p2.0, p2.1))
-          let p3 = top()
-          let p4 = left()
-          segs.push((p3.0, p3.1, p4.0, p4.1))
         }
         11 => {
           let p1 = top()

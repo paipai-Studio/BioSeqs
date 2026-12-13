@@ -549,3 +549,31 @@ test "web_url_decode_invalid_utf8_safe" {
   // overlong 2 字节 (0xC0 0x80 → cp 0) 替换 '?'
   assert_eq(@src.web_url_decode("%C0%80"), "?")
 }
+
+// --- P1 regression: O(n²) parse fix correctness + UTF-8 Content-Length -------
+
+///|
+test "web_parse_request_large_body_correct" {
+  // 大 body (16KB) 解析正确性 (此前逐字符拼接 O(n²) 且该路径未变语义)
+  let mut body = ""
+  let mut i = 0
+  while i < 256 {
+    body = body + "ATOM      1  CA  ALA A    1       0.000   0.000   0.000\n"
+    i = i + 1
+  }
+  let raw = "POST /api/structures HTTP/1.1\r\nContent-Length: " + body.length().to_string() + "\r\n\r\n" + body
+  match @src.web_parse_request(raw) {
+    Some(req) => assert_eq(req.body.length(), body.length())
+    None => abort("large body should parse")
+  }
+}
+
+///|
+test "web_render_response_utf8_content_length" {
+  // 非 ASCII body: Content-Length 必须为 UTF-8 字节数 (此前字符数)
+  let resp = @src.WebResponse::{ status: 200, content_type: "application/json", body: "{\"name\":\"αα\"}" }
+  let raw = @src.web_render_response(resp)
+  // "αα" UTF-8 4 字节, 字符数 2 → 期望 body 字节数
+  // {"name":"αα"} = 11 个 ASCII 字符 + α×2 各 2 字节 = 15 字节 (字符数 13)
+  assert_true(raw.contains("Content-Length: 15\r\n"))
+}

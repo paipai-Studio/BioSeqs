@@ -394,3 +394,43 @@ test "stp_download_writes_parseable_pdb" {
     None => abort("pdb1 indexed")
   }
 }
+
+// --- P1 regression: journal=None + journal_path load-or-create ---------------
+
+///|
+test "stp_download_journal_none_loads_existing_file" {
+  let fs = @src.stp_mem_fs()
+  // 预置历史断点 (3 done + 1 failed)
+  let old_j = @src.StpBatchJournal::new(["pdb1", "pdb2", "pdb3", "pdb4"], run_id="old")
+  old_j.mark("pdb1", status="done")
+  old_j.mark("pdb2", status="done")
+  old_j.mark("pdb3", status="done")
+  old_j.mark("pdb4", status="failed", error="boom")
+  let _ = old_j.save(fs, "jobs/j.tsv")
+  // specs 只含失败项 + 调用方忘记 load → load-or-create 不得覆盖历史
+  let specs : Array[@src.StpDownloadSpec] = [
+    @src.StpDownloadSpec::{ id: "pdb4", url: "u4", dest: "dl/p4.pdb" },
+  ]
+  let report = @src.stp_batch_download(
+    specs,
+    fs=fs,
+    fetch=stp_test_fetch(),
+    journal_path="jobs/j.tsv",
+    retry_failed=true,
+  )
+  assert_eq(report.n_done, 1)
+  // 历史断点未覆盖: pdb1-3 的 done 记录仍在
+  match (fs.read_file)("jobs/j.tsv") {
+    Some(text) => {
+      assert_true(text.contains("pdb1"))
+      assert_true(text.contains("pdb2"))
+      assert_true(text.contains("pdb3"))
+    }
+    None => abort("journal should still exist")
+  }
+  // 恢复后总 done 数 = 4
+  match @src.StpBatchJournal::load(fs, "jobs/j.tsv") {
+    Some(j) => assert_eq(j.n_done(), 4)
+    None => abort("journal should reload")
+  }
+}
