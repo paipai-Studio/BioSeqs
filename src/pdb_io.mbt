@@ -507,20 +507,22 @@ fn write_atom_line(atom : Atom, is_hetatm : Bool, serial : Int32) -> String {
   buf.write_string(serial_str)
   buf.write_char(' ')
 
+  let resseq_str = pad_left(atom.resseq.to_string(), 4, ' ')
+
   let name_str = pad_right(atom.name, 4, ' ')
   buf.write_string(name_str)
 
-  buf.write_char(' ')
+  // 标准 PDB 列布局: 17 altloc / 18-20 resname / 21 空 / 22 chainid /
+  // 23-26 resseq / 27 icode / 28-30 空 / 31-38 x
   buf.write_char(' ')
 
   let resname_str = pad_right(atom.resname, 3, ' ')
   buf.write_string(resname_str)
+
   buf.write_char(' ')
 
   buf.write_char(atom.chainid)
-  buf.write_char(' ')
 
-  let resseq_str = pad_left(atom.resseq.to_string(), 4, ' ')
   buf.write_string(resseq_str)
 
   buf.write_char(' ')
@@ -541,7 +543,7 @@ fn write_atom_line(atom : Atom, is_hetatm : Bool, serial : Int32) -> String {
   let bfactor_str = format_double(atom.bfactor, 6, 2)
   buf.write_string(bfactor_str)
 
-  buf.write_string("      ")
+  buf.write_string("          ")
 
   let elem_str = pad_right(atom.element, 2, ' ')
   buf.write_string(elem_str)
