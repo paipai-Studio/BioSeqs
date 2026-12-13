@@ -195,6 +195,7 @@ BioSeqs 是一个基于 **MoonBit** 语言开发的生物信息学工具库，�
 | **CEAligner** | `Bio.PDB.cealign` | CA/C4' 引导原子、AFP 路径搜索、CE Z-score、QCP 刚体叠合、全原子变换 |
 | **MAalign** | `Bio.PDB.MAalign` | 多蛋白质结构比对、Kabsch 算法迭代对齐、保守性分析 |
 | **StructureAlignment** | `Bio.PDB.StructureAlignment` | 多结构比对、动态规划、RMSD/TM-score、渐进式多结构比对 |
+| **结构聚类与检索 (TM-align)** | biotite.structure.compare / TM-align (Zhang & Skolnick 2005) | `structure_search.mbt`：结构相似性搜索与折叠聚类管道——**TM-align 迭代对应搜索**（三族种子：对角偏好 DP / gapless threading 双向全偏移 / 10 残基片段锚的 (i−j) 偏移假设聚合 top-k → 各自独立迭代：Kabsch 叠合 → 距离打分 s=1/(1+(d/d_cut)²) 的 NW 重对齐（4.5·d0 起每轮 ×0.85 收缩、下限 1.5·d0、gap 0.6）→ 多假设取双方向 TM 总和最优；片段锚假设使部分同源（共享片段+附加域）不被离群残基的 Kabsch 劫持拖入局部最优；输出双方向 TM-score（各自长度+d0 归一）/对齐 RMSD/残基映射/刚体变换/逐对距离）、**批量叠合与矩阵**（`tm_align_batch` refs×mobs 全对、`tm_similarity_matrix` 双向均值对称 TM 矩阵）、**折叠类型聚类**（`tm_fold_clusters` 距离 1−TM 的 average-linkage 阈值合并 → 簇 medoid 表征（簇内平均 TM 最高）+ mean_tm + labels）、**近邻检索**（`tm_neighbor_search` 以 query 归一 TM 降序 top-k，并列按库索引升序）、**AtomArray CA 级 API**（`ca_qpoints`/`tm_align_to`/矩阵/聚类/检索）、**SVG 三件套**（折叠聚类热图 蓝白红发散着色+簇块描边+色条、检索条形图+0.5 阈值虚线、对齐残基距离 profile+d0 参考线）；fixture 采样结构（α 螺旋/β 发夹 + 低频构象噪声与刚体扰动）；诚实声明：种子缺二级结构/序列同源（环置换/大重排命中率低于官方）、阈值调度与 gap 罚分为简化常数、高对称折叠的等价偏移解由多假设按 TM 裁决、筛查/教学级 |
 | **ResidueDepth** | `Bio.PDB.ResidueDepth` | 残基深度、晶体学 B 因子、溶剂可及性、埋藏度 |
 | **PSEA** | `Bio.PDB.PSEA` | 二级结构预测（CA-CA 距离、虚拟键角/二面角、H/E/C 三态→八态） |
 | **FragmentMapper** | `Bio.PDB.FragmentMapper` | DSSP 二级结构分类 (H/E/S/L/T/C)、片段分配/合并/过滤、覆盖率 |
@@ -880,7 +881,7 @@ MD 轨迹分析另提供与 MDAnalysis 的 Python 对拍基准：`test/python/md
 ```
 IvanAXu/BioSeqs/
 ├── moon.mod                          # 模块配置 (name="IvanAXu/BioSeqs", version=0.1.16)
-├── src/                              # 源代码（1353 个 .mbt 模块）
+├── src/                              # 源代码（1354 个 .mbt 模块）
 │   ├── seq.mbt                       # Bio.Seq 序列对象
 │   ├── seqio.mbt / fasta_io.mbt / ... # 序列 I/O（30+ 种格式）
 │   ├── alignment.mbt / align_*.mbt   # 比对算法 + 20+ 种比对格式严格 API
@@ -900,11 +901,11 @@ IvanAXu/BioSeqs/
 │   ├── umi.mbt / codon_optimizer.mbt / read_simulator.mbt / variant_benchmark.mbt / phylo_clock.mbt / kraken_lite.mbt # 第五、六阶段: UMI/密码子优化/读段模拟/变异检出基准/分子钟/宏基因组丰度
 │   ├── phase_lite.mbt / assembly_graph.mbt / gvcf.mbt / pedigree_qc.mbt / gwas_regression.mbt # 第七阶段: VCF 定相 / 组装图简化与抛光 / gVCF 联合分型 / 家系一致性 QC / GWAS 回归闭环
 │   ├── mutect_lite.mbt / bam_postprocess.mbt / transcript_assembly.mbt / methylation_caller.mbt / foldx_lite.mbt / vg_lite.mbt # 第八阶段: 体细胞变异检出(Mutect2 LOD) / BAM 后处理(fixmate/markdup/BQSR) / 转录本组装(剪接图流) / 甲基化调用器(Bismark extractor) / 蛋白稳定性 ΔΔG(FoldX-lite) / 泛基因组变异图分型(vg-lite)
-│   ├── acmg.mbt / qtlseq.mbt / circrna.mbt / docking.mbt / docking_pocket.mbt / esm_design.mbt / conservation_scores.mbt # 第九阶段: ACMG 2015 临床致病性自动化分级 + ClinVar 摄取 / QTL-seq 混池分离定位(SNP-index) / circRNA 检测(反向剪接 BSJ) / 蛋白-配体刚体对接(Vina-lite) / 打分分解可视化+fpocket 类口袋检测 / ESM zero-shot 突变效应打分+饱和突变扫描 / 进化约束打分(GERP/phastCons-lite)
+│   ├── acmg.mbt / qtlseq.mbt / circrna.mbt / docking.mbt / docking_pocket.mbt / esm_design.mbt / conservation_scores.mbt / structure_search.mbt # 第九阶段: ACMG 2015 临床致病性自动化分级 + ClinVar 摄取 / QTL-seq 混池分离定位(SNP-index) / circRNA 检测(反向剪接 BSJ) / 蛋白-配体刚体对接(Vina-lite) / 打分分解可视化+fpocket 类口袋检测 / ESM zero-shot 突变效应打分+饱和突变扫描 / 进化约束打分(GERP/phastCons-lite) / 结构聚类与检索(TM-align 批量叠合+折叠聚类+近邻搜索)
 │   ├── hla_typing.mbt / sv_caller.mbt # 第十阶段 K 系列: HLA 分型(NGS 读取水平) / 长读长 SV 检测(CIGAR + SA tag)
 │   ├── statistics.mbt / kmeans.mbt / hmm.mbt / neural_network.mbt / ... # ML 与统计
 │   └── utils.mbt / data.mbt / ...    # 通用工具与常量
-├── examples/                         # 示例程序（567 个演示 demo）
+├── examples/                         # 示例程序（569 个演示 demo）
 │   ├── basic_seq/                    # 基础序列操作
 │   ├── seqcode_demo/ / seq_utils_demo/ # SeqUtils 序列工具（gc_fraction/GC123/nt_search/六框翻译/seq3/seq1）
 │   ├── codon_utils_demo/               # CodonUtils 密码子分析（NCBI 27 表/GC123/六框翻译/CAI/Nc Wright 1990/表元数据）
@@ -962,11 +963,11 @@ IvanAXu/BioSeqs/
 │   ├── umi_demo/ / codon_optimizer_demo/ / read_simulator_demo/ / variant_benchmark_demo/ / treetime_demo/ / kraken_lite_demo/ # 第五、六阶段（UMI/密码子优化/读段模拟/变异检出基准/分子钟/TreeTime/宏基因组丰度）
 │   ├── phase_demo/ / assembly_graph_demo/ / gvcf_demo/ / pedigree_qc_demo/ / gwas_regression_demo/ # 第七阶段（读段定相；组装图简化与抛光；gVCF 联合分型；家系一致性 QC；GWAS 回归闭环）
 │   ├── mutect_lite_demo/ / bam_postprocess_demo/ / transcript_assembly_demo/ / methylation_caller_demo/ / foldx_lite_demo/ / vg_lite_demo/ # 第八阶段（体细胞变异检出：LOD/过滤/TMB/VCF/突变签名闭环；BAM 后处理：fixmate/markdup/BQSR 链；转录本组装：junction/贪心流/GTF/FPKM 闭环；甲基化调用：转化读段→逐位点计数→bsseq 统计链闭环；蛋白稳定性：单点 ΔΔG→饱和扫描→文库排名闭环；变异图分型：VCF→图→路径→GT 闭环）
-│   ├── acmg_demo/ / qtlseq_demo/ / circrna_demo/ / docking_demo/ / docking_pocket_demo/ / esm_design_demo/ / conservation_demo/ # 第九阶段（临床变异解读：ClinVar 摄取→证据推导→五级分类→报告闭环；QTL-seq 定位：双池 SNP-index→ΔSNP-index 滑窗→候选区间 BED 闭环；circRNA 检测：BSJ split-read→聚合过滤→circRNA 记录闭环；蛋白对接：口袋检测→构象枚举→能量排名→姿势输出闭环；口袋+打分：打分分解→逐残基归属→α 球口袋→SVG 可视化闭环；序列设计：zero-shot 打分→饱和扫描→top/热区→SVG 闭环；约束打分：MSA→GERP-lite→后验→保守区段→打分容器闭环）
+│   ├── acmg_demo/ / qtlseq_demo/ / circrna_demo/ / docking_demo/ / docking_pocket_demo/ / esm_design_demo/ / conservation_demo/ / structure_search_demo/ # 第九阶段（临床变异解读：ClinVar 摄取→证据推导→五级分类→报告闭环；QTL-seq 定位：双池 SNP-index→ΔSNP-index 滑窗→候选区间 BED 闭环；circRNA 检测：BSJ split-read→聚合过滤→circRNA 记录闭环；蛋白对接：口袋检测→构象枚举→能量排名→姿势输出闭环；口袋+打分：打分分解→逐残基归属→α 球口袋→SVG 可视化闭环；序列设计：zero-shot 打分→饱和扫描→top/热区→SVG 闭环；约束打分：MSA→GERP-lite→后验→保守区段→打分容器闭环；结构检索：TM 批量矩阵→折叠聚类→近邻 top-k→SVG 闭环）
 │   ├── hla_typing_demo/ / sv_caller_demo/ # 第十阶段 K 系列（HLA 分型：参考序列库→读取比对→GL String 闭环；SV 检测：CIGAR/SA tag→DEL/INS/DUP/INV/BND→深度置信度闭环）
 │   └── ... （更多 examples/*_demo/）
 ├── test/
-│   ├── moonbit/                      # MoonBit 单元测试（989 个测试文件，18519 用例）
+│   ├── moonbit/                      # MoonBit 单元测试（990 个测试文件，18542 用例）
 │   │   ├── bio_seq_test.mbt / seqio_wb_test.mbt / ...
 │   │   ├── alignment_test.mbt / pdb_test.mbt / phylo_test.mbt / ...
 │   │   ├── deseq2_test.mbt / rankprod_test.mbt / seurat_test.mbt / scran_test.mbt / ...
@@ -1003,7 +1004,7 @@ IvanAXu/BioSeqs/
 
 ```bash
 moon build                                              # ✅ 成功
-moon test                                               # ✅ 18519 个测试全部通过（test/moonbit 包）
+moon test                                               # ✅ 18542 个测试全部通过（test/moonbit 包）
 ```
 
 ---
@@ -1038,7 +1039,7 @@ moon test                                               # ✅ 18519 个测试全
 ```bash
 moon build                              # 构建项目（默认 wasm-gc）
 moon build --target native              # 指定后端构建
-moon test                               # 运行全部测试 (18519 个测试用例，test/moonbit 包)
+moon test                               # 运行全部测试 (18542 个测试用例，test/moonbit 包)
 moon test --target native               # 指定后端运行测试
 ```
 
