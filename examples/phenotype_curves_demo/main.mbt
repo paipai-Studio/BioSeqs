@@ -6,28 +6,6 @@
 /// 生长参数对比 → 曲线 SVG (多孔叠加 + 拟合虚线).
 
 ///|
-/// 合成单孔生长曲线: logistic 真实参数 + 少量确定性噪声.
-fn phc_demo_well(
-  well_id : String,
-  a : Double,
-  u : Double,
-  d : Double,
-  noise : Double,
-) -> (String, Array[(Double, Double)]) {
-  let points : Array[(Double, Double)] = []
-  let mut t = 0.0
-  let mut i = 0
-  while t <= 30.0 {
-    let true_y = @src.phc_logistic(t, a, u, d, y0=0.05)
-    let n = noise * @math.sin(t * 1.7 + i.to_double())
-    points.push((t, (true_y + n).max(0.0)))
-    t = t + 2.0
-    i = i + 1
-  }
-  (well_id, points)
-}
-
-///|
 fn main {
   println("=== 1. PlateReader CSV parsing ===")
   let csv = "well,0,4,8,12,16,20,24,28,30\nA1,0.05,0.2,0.9,1.7,2.1,2.25,2.3,2.32,2.33\nB1,0.04,0.12,0.35,0.8,1.3,1.7,1.95,2.1,2.15\nC1,0.03,0.06,0.1,0.18,0.3,0.45,0.62,0.8,0.9\n"
