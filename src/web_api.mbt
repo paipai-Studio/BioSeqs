@@ -145,6 +145,32 @@ fn web_utf8_push(bytes : Array[Int], cp : Int) -> Unit {
 }
 
 ///|
+/// 路径段解码: 仅 %XX (RFC 3986 — path 段中 '+' 是字面量, 不同于
+/// query 的 form 编码). UTF-8 感知同 web_url_decode.
+pub fn web_path_decode(s : String) -> String {
+  let bytes : Array[Int] = []
+  let mut i = 0
+  while i < s.length() {
+    let c = s.unsafe_get(i).unsafe_to_char()
+    if c == '%' && i + 2 < s.length() {
+      let hc = hex_val(s.unsafe_get(i + 1).unsafe_to_char())
+      let lc = hex_val(s.unsafe_get(i + 2).unsafe_to_char())
+      if hc >= 0 && lc >= 0 {
+        bytes.push(hc * 16 + lc)
+        i = i + 3
+      } else {
+        web_utf8_push(bytes, c.to_int())
+        i = i + 1
+      }
+    } else {
+      web_utf8_push(bytes, c.to_int())
+      i = i + 1
+    }
+  }
+  web_bytes_to_string(bytes)
+}
+
+///|
 /// URL 解码: %XX 字节流 (UTF-8 感知) + '+' → 空格 (教学级).
 pub fn web_url_decode(s : String) -> String {
   let bytes : Array[Int] = []
@@ -316,12 +342,26 @@ pub fn web_parse_request(raw : String) -> WebRequest? {
     }
     if colon > 0 {
       let name = web_take_before(l, 0, colon)
-      // 值跳过冒号后的前导空格
+      // 值跳过冒号后的前导空白 (RFC 7230 OWS 含 SP 与 HTAB) 与尾部空白
       let mut vstart = colon + 1
-      while vstart < l.length() && l.unsafe_get(vstart).unsafe_to_char() == ' ' {
-        vstart = vstart + 1
+      while vstart < l.length() {
+        let c = l.unsafe_get(vstart).unsafe_to_char()
+        if c == ' ' || c == '\t' {
+          vstart = vstart + 1
+        } else {
+          break
+        }
       }
-      let value = web_take_before(l, vstart, l.length())
+      let mut vend = l.length()
+      while vend > vstart {
+        let c = l.unsafe_get(vend - 1).unsafe_to_char()
+        if c == ' ' || c == '\t' {
+          vend = vend - 1
+        } else {
+          break
+        }
+      }
+      let value = web_take_before(l, vstart, vend)
       headers.set(web_lower(name), value)
     }
     li = li + 1
@@ -337,9 +377,9 @@ pub fn web_parse_request(raw : String) -> WebRequest? {
     k = k + 1
   }
   let path = if qmark >= 0 {
-    web_take_before(target, 0, qmark)
+    web_path_decode(web_take_before(target, 0, qmark))
   } else {
-    target
+    web_path_decode(target)
   }
   let query = if qmark >= 0 {
     web_query_parse(web_take_before(target, qmark + 1, target.length()))
@@ -348,7 +388,7 @@ pub fn web_parse_request(raw : String) -> WebRequest? {
     m
   }
   Some(
-    WebRequest::{ verb, path: web_url_decode(path), query, headers, body },
+    WebRequest::{ verb, path, query, headers, body },
   )
 }
 

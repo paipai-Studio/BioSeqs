@@ -433,6 +433,10 @@ pub(all) struct FlxFlexSegment {
   peak_rmsf : Double
   /// 残基数.
   length : Int32
+  /// 起始/结束在输入数组中的下标 (多链 res_ids 重复时高亮定位用索引
+  /// 而非 res_id 回查).
+  start_idx : Int
+  end_idx : Int
 }
 
 ///|
@@ -489,6 +493,8 @@ pub fn flx_flexible_segments(
           end_res: res_ids[i - 1],
           peak_rmsf: peak,
           length: (i - start),
+          start_idx: start,
+          end_idx: i - 1,
         },
       )
     } else {
@@ -535,11 +541,14 @@ pub fn flx_plot_rmsf(
   }
   let mut dmax = 0.0
   let mut dsum = 0.0
-  for v in rmsf_per_res {
+  let mut vi = 0
+  while vi < n {
+    let v = rmsf_per_res[vi]
     if v > dmax {
       dmax = v
     }
     dsum = dsum + v
+    vi = vi + 1
   }
   let dmean = dsum / n.to_double()
   if dmax <= 0.0 {
@@ -551,25 +560,31 @@ pub fn flx_plot_rmsf(
   let plot_w = width.to_double() - ox - 16.0
   let plot_h = height.to_double() - oy - 40.0
   let step = plot_w / (n.to_double() - 1.0).max(1.0)
-  // 柔性段高亮带
+  // 柔性段高亮带 (优先用段内携带的数组下标 — 多链 res_ids 重复时
+  // res_id 回查会错位; 旧调用方传入的手工段无索引时回退 res_id 匹配)
   for seg in segments {
-    let mut i0 = 0
-    let mut found0 = false
-    let mut i1 = n - 1
-    let mut found1 = false
-    let mut k = 0
-    while k < n && (!found0 || !found1) {
-      if !found0 && res_ids[k] == seg.start_res {
-        i0 = k
-        found0 = true
+    let mut i0 = seg.start_idx
+    let mut i1 = seg.end_idx
+    if i0 < 0 || i1 < 0 || i0 >= n || i1 >= n || i1 < i0 {
+      let mut found0 = false
+      let mut found1 = false
+      let mut k = 0
+      while k < n && (!found0 || !found1) {
+        if !found0 && res_ids[k] == seg.start_res {
+          i0 = k
+          found0 = true
+        }
+        if !found1 && res_ids[k] == seg.end_res {
+          i1 = k
+          found1 = true
+        }
+        k = k + 1
       }
-      if !found1 && res_ids[k] == seg.end_res {
-        i1 = k
-        found1 = true
+      if !found0 || !found1 || i1 < i0 {
+        continue
       }
-      k = k + 1
     }
-    if found0 && found1 && i1 >= i0 {
+    if i1 >= i0 {
       sb.write_string(
         "<rect x=\"" +
         dkp_fmt1(ox + i0.to_double() * step - step / 2.0) +
@@ -1300,6 +1315,12 @@ pub fn flx_fel_minima(
               if ni >= 0 && ni < nb && nj >= 0 && nj < nb && fel.sampled[ni][nj] {
                 if fel.energy[ni][nj] < fel.energy[i][j] {
                   is_min = false
+                } else if fel.energy[ni][nj] == fel.energy[i][j] {
+                  // 等值平台 tie-break: 字典序更小的邻格才是平台代表,
+                  // 否则等值平台上每格都被判极小 (洪泛 basin_size 失真)
+                  if ni < i || (ni == i && nj < j) {
+                    is_min = false
+                  }
                 }
               }
             }
@@ -1767,6 +1788,18 @@ pub fn AtomArray::flex_rmsf_traj(
   frames : Array[AtomArray],
   reference~ : AtomArray = AtomArray::new(),
 ) -> (FlxRmsfResult, Array[Int32]) {
+  if frames.length() == 0 {
+    return (
+      FlxRmsfResult::{
+        rmsf_per_atom: [],
+        frame_rmsds: [],
+        mean_structure: [],
+        n_atoms: 0,
+        n_frames: 0,
+      },
+      [],
+    )
+  }
   let ca = AtomArray::flex_ca_frames(frames)
   let ref_ca = if reference.len() > 0 {
     let c = reference.filter_ca()

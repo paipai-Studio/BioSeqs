@@ -249,7 +249,13 @@ fn dkp_svg_open(width : Int32, height : Int32) -> String {
 
 ///|
 fn dkp_fmt1(x : Double) -> String {
-  let scaled = @math.floor(x * 10.0 + 0.5).to_int().to_double() / 10.0
+  // 对称舍入 (half away from zero): 此前 floor(v+0.5) 对负数偏向零
+  let mag = if x < 0.0 {
+    -@math.floor(-x * 10.0 + 0.5)
+  } else {
+    @math.floor(x * 10.0 + 0.5)
+  }
+  let scaled = mag.to_int().to_double() / 10.0
   let mut s = scaled.to_string()
   if s.contains(".") {
     let mut dot = -1
@@ -625,27 +631,23 @@ fn dkp_circumsphere(
   p3 : DockAtom,
   p4 : DockAtom,
 ) -> (Double, Double, Double, Double)? {
-  let a1 = 2.0 * (p2.x - p1.x)
-  let a2 = 2.0 * (p2.y - p1.y)
-  let a3 = 2.0 * (p2.z - p1.z)
-  let b1 = p2.x * p2.x +
-    p2.y * p2.y +
-    p2.z * p2.z -
-    (p1.x * p1.x + p1.y * p1.y + p1.z * p1.z)
-  let c1 = 2.0 * (p3.x - p1.x)
-  let c2 = 2.0 * (p3.y - p1.y)
-  let c3 = 2.0 * (p3.z - p1.z)
-  let d1 = p3.x * p3.x +
-    p3.y * p3.y +
-    p3.z * p3.z -
-    (p1.x * p1.x + p1.y * p1.y + p1.z * p1.z)
-  let e1 = 2.0 * (p4.x - p1.x)
-  let e2 = 2.0 * (p4.y - p1.y)
-  let e3 = 2.0 * (p4.z - p1.z)
-  let f1 = p4.x * p4.x +
-    p4.y * p4.y +
-    p4.z * p4.z -
-    (p1.x * p1.x + p1.y * p1.y + p1.z * p1.z)
+  // 平移到 p1 为原点再求解 (大坐标下绝对平方差的消去误差与 det 阈值
+  // 同量级, 可能误判共面 — 相对量数值稳定)
+  let q2 = Vector3::new(p2.x - p1.x, p2.y - p1.y, p2.z - p1.z)
+  let q3 = Vector3::new(p3.x - p1.x, p3.y - p1.y, p3.z - p1.z)
+  let q4 = Vector3::new(p4.x - p1.x, p4.y - p1.y, p4.z - p1.z)
+  let a1 = 2.0 * q2.x
+  let a2 = 2.0 * q2.y
+  let a3 = 2.0 * q2.z
+  let b1 = q2.x * q2.x + q2.y * q2.y + q2.z * q2.z
+  let c1 = 2.0 * q3.x
+  let c2 = 2.0 * q3.y
+  let c3 = 2.0 * q3.z
+  let d1 = q3.x * q3.x + q3.y * q3.y + q3.z * q3.z
+  let e1 = 2.0 * q4.x
+  let e2 = 2.0 * q4.y
+  let e3 = 2.0 * q4.z
+  let f1 = q4.x * q4.x + q4.y * q4.y + q4.z * q4.z
   // 3x3 行列式
   let det = a1 * (c2 * e3 - c3 * e2) -
     a2 * (c1 * e3 - c3 * e1) +
@@ -671,11 +673,10 @@ fn dkp_circumsphere(
       b1 * (c1 * e2 - c2 * e1)
     ) /
     det
-  let dx = p1.x - cx
-  let dy = p1.y - cy
-  let dz = p1.z - cz
-  let r = (dx * dx + dy * dy + dz * dz).sqrt()
-  Some((cx, cy, cz, r))
+  // 平移坐标系下解出的 (cx,cy,cz) 为球心相对 p1 的位置:
+  // 半径 = |c_rel| (数值稳定), 绝对球心 = p1 + c_rel
+  let r = (cx * cx + cy * cy + cz * cz).sqrt()
+  Some((p1.x + cx, p1.y + cy, p1.z + cz, r))
 }
 
 ///|

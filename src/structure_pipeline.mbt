@@ -57,39 +57,43 @@ pub fn stp_mem_fs() -> StpFileSystem {
   StpFileSystem::{
     list_dir: fn(dir) {
       let out : Array[String] = []
+      // 尾斜杠归一化 (避免 "structures/" 双斜杠匹配失败)
+      let d = if dir.has_suffix("/") {
+        web_take_before(dir, 0, dir.length() - 1)
+      } else {
+        dir
+      }
       for kv in files {
         let path = kv.0
         // 前缀匹配 dir
-        let dlen = dir.length()
+        let dlen = d.length()
         if path.length() > dlen + 1 &&
-          web_take_before(path, 0, dlen) == dir &&
+          web_take_before(path, 0, dlen) == d &&
           path.unsafe_get(dlen).unsafe_to_char() == '/' {
-          // 取 dir 之后的第一段 (不含子目录)
+          // 取 dir 之后的第一段
           let rest = web_take_before(path, dlen + 1, path.length())
-          let mut slash = -1
+          // 嵌套子路径 (含 '/') 不是直接子文件 — 跳过
+          let mut has_slash = false
           let mut i = 0
           while i < rest.length() {
             if rest.unsafe_get(i).unsafe_to_char() == '/' {
-              slash = i
+              has_slash = true
               break
             }
             i = i + 1
           }
-          let name = if slash >= 0 {
-            web_take_before(rest, 0, slash)
-          } else {
-            rest
-          }
-          // 去重
-          let mut dup = false
-          for o in out {
-            if o == name {
-              dup = true
-              break
+          if !has_slash {
+            // 去重
+            let mut dup = false
+            for o in out {
+              if o == rest {
+                dup = true
+                break
+              }
             }
-          }
-          if !dup {
-            out.push(name)
+            if !dup {
+              out.push(rest)
+            }
           }
         }
       }
@@ -467,7 +471,8 @@ pub fn StpBatchJournal::mark(
   error~ : String = "",
   result_ref~ : String = "",
 ) -> Unit {
-  match self.tasks.get(id) {
+  let existing = self.tasks.get(id)
+  let (attempts, keep_err, keep_ref) = match existing {
     Some(st) => {
       let attempts = if status == "done" || status == "failed" {
         st.attempts + 1
@@ -477,13 +482,18 @@ pub fn StpBatchJournal::mark(
       // 空 error 不覆盖历史失败原因; 空 result_ref 同理
       let keep_err = if error != "" { error } else { st.error }
       let keep_ref = if result_ref != "" { result_ref } else { st.result_ref }
-      self.tasks.set(
-        id,
-        StpTaskState::{ id, status, attempts, error: keep_err, result_ref: keep_ref },
-      )
+      (attempts, keep_err, keep_ref)
     }
-    None => ()
+    None => {
+      // 未知 id 自动注册 (specs 含 journal 外的新任务时增量生效)
+      self.order.push(id)
+      (if status == "done" || status == "failed" { 1 } else { 0 }, error, result_ref)
+    }
   }
+  self.tasks.set(
+    id,
+    StpTaskState::{ id, status, attempts, error: keep_err, result_ref: keep_ref },
+  )
 }
 
 ///|

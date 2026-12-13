@@ -392,3 +392,53 @@ test "esm_blosum_proxy_invalid_residue_raises" {
   }
   assert_true(result is None)
 }
+
+// --- Minor regressions: dedup / deterministic ordering / BLOSUM62 fix -------
+
+///|
+test "esm_saturate_positions_dedup" {
+  let scorer = esm_mask_aware_scorer()
+  // [1,1,2] 集合语义 → 位点 1 只扫一次
+  let m = @src.esm_saturate(scorer, "AKL", positions=Some([1, 1, 2])) catch {
+    _ => abort("should saturate")
+  }
+  // 位点 1 的变体只出现一次 (此前重复)
+  let mut pos1_count = 0
+  for v in @src.esm_all_variants(m) {
+    if v.pos == 1 {
+      pos1_count = pos1_count + 1
+    }
+  }
+  assert_eq(pos1_count, 19)
+}
+
+///|
+test "esm_top_variants_total_order_deterministic" {
+  // 同分变体的排序由 (score, pos, mut_aa) 全序决定 — 确定性输出
+  let scorer = esm_mask_aware_scorer()
+  let empty_pos : Array[Int32]? = Some([])
+  let m = @src.esm_saturate(scorer, "AAA", positions=empty_pos) catch {
+    _ => abort("should saturate")
+  }
+  let top = m.top_variants(60)
+  // 全同分场景 (mask-aware 全 -1) 下 pos 与 mut_aa 严格递增
+  let mut ok = true
+  let mut i = 1
+  while i < top.length() {
+    let prev = top[i - 1]
+    let cur = top[i]
+    if cur.pos < prev.pos || (cur.pos == prev.pos && cur.mut_aa < prev.mut_aa) {
+      ok = false
+    }
+    i = i + 1
+  }
+  assert_true(ok)
+}
+
+///|
+test "blosum62_rd_pair_standard_value" {
+  // R↔D 标准值 -2 (此前 -1)
+  let m = @src.biopython_blosum62()
+  assert_eq(m.score("R", "D"), -2)
+  assert_eq(m.score("D", "R"), -2)
+}

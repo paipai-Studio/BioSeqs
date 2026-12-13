@@ -612,6 +612,12 @@ fn afesm_pae_from_triples(
       n = j
     }
   }
+  if n == 0 {
+    af_fail("No valid PAE seq_ids in mmCIF _ma_qa_metric loop")
+  }
+  if n > 10000 {
+    af_fail("Implausible PAE matrix size: \{n} (teaching-level cap)")
+  }
   let matrix : Array[Array[Double]] = []
   for _i = 0; _i < n; _i = _i + 1 {
     let row : Array[Double] = []
@@ -1221,7 +1227,8 @@ pub fn alphafold_plot_pae(
   } else {
     alphafold_pae_max_value(pae)
   }
-  let cell_x = (width.to_double() - 20.0) / n.to_double()
+  // 热图区预留右侧色标带 (此前恒定重叠 4px)
+  let cell_x = (width.to_double() - 34.0) / n.to_double()
   let cell_y = (height.to_double() - 20.0) / n.to_double()
   for i = 0; i < n; i = i + 1 {
     let row = pae.matrix[i]

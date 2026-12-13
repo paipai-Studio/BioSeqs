@@ -577,3 +577,30 @@ test "web_render_response_utf8_content_length" {
   // {"name":"αα"} = 11 个 ASCII 字符 + α×2 各 2 字节 = 15 字节 (字符数 13)
   assert_true(raw.contains("Content-Length: 15\r\n"))
 }
+
+// --- Minor regressions: header OWS trim / path '+' literal -------------------
+
+///|
+test "web_header_value_ows_trim" {
+  // RFC 7230 OWS 含 HTAB (此前只 trim 空格)
+  let raw = "GET /api/health HTTP/1.1\r\nHost:\texample.com\t\r\n\r\n"
+  match @src.web_parse_request(raw) {
+    Some(req) => assert_eq(req.headers.get("host").unwrap(), "example.com")
+    None => abort("should parse")
+  }
+}
+
+///|
+test "web_path_plus_is_literal" {
+  // path 段 '+' 是字面量 (RFC 3986) — 此前误解码为空格
+  let raw = "GET /api/structures/a+b HTTP/1.1\r\n\r\n"
+  match @src.web_parse_request(raw) {
+    Some(req) => assert_eq(req.path, "/api/structures/a+b")
+    None => abort("should parse")
+  }
+  // query 中 '+' 仍解码为空格 (form 编码语义)
+  match @src.web_parse_request("GET /x?name=a+b HTTP/1.1\r\n\r\n") {
+    Some(req) => assert_eq(req.query.get("name").unwrap(), "a b")
+    None => abort("should parse")
+  }
+}

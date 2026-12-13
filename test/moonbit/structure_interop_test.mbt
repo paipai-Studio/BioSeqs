@@ -501,3 +501,80 @@ test "sti_pdb_validate_multichain_ordering" {
     }
   }
 }
+
+// --- Minor regressions: key-value cif / dup header / NaN / sci-notation / export
+
+///|
+test "sti_cif_keyvalue_atom_site_not_loop" {
+  // key-value 形式的 _atom_site (单原子 CIF 合法) — 此前误判为 loop
+  // 报 14 条 required missing
+  let cif = "data_x\n_atom_site.group_PDB ATOM\n_atom_site.id 1\n_atom_site.type_symbol N\n_atom_site.label_atom_id N\n_atom_site.label_comp_id ALA\n_atom_site.label_asym_id A\n_atom_site.label_seq_id 1\n_atom_site.Cartn_x 0.0\n_atom_site.Cartn_y 0.0\n_atom_site.Cartn_z 0.0\n_atom_site.occupancy 1.0\n_atom_site.B_iso_or_equiv 20.0\n_atom_site.auth_seq_id 1\n_atom_site.auth_asym_id A\n_atom_site.auth_atom_id N\n#\n"
+  let report = @src.sti_cif_validate_dictionary(cif)
+  assert_true(report.passed)
+}
+
+///|
+test "sti_cif_duplicate_header_error" {
+  let cif = "data_x\nloop_\n_atom_site.group_PDB\n_atom_site.id\n_atom_site.id\n_atom_site.Cartn_x\n_atom_site.Cartn_y\n_atom_site.Cartn_z\n_atom_site.occupancy\n_atom_site.B_iso_or_equiv\n_atom_site.label_atom_id\n_atom_site.label_comp_id\n_atom_site.label_asym_id\n_atom_site.label_seq_id\n_atom_site.auth_seq_id\n_atom_site.auth_asym_id\n_atom_site.auth_atom_id\nATOM 1 1 1 0.0 0.0 0.0 1.0 20.0 N ALA A 1 A N\n#\n"
+  let report = @src.sti_cif_validate_dictionary(cif)
+  let mut dup_err = false
+  for iss in report.issues {
+    if iss.message.contains("duplicate loop header") {
+      dup_err = true
+    }
+  }
+  assert_true(dup_err)
+}
+
+///|
+test "sti_cif_nan_occupancy_error" {
+  // NaN occupancy: 比较恒 false 需显式捕获 (此前静默通过)
+  let atoms : Array[@src.Atom] = [
+    @src.Atom::new(
+      name="CA",
+      coord=@src.Vector3::new(0.0, 0.0, 0.0),
+      resname="ALA",
+      resseq=1,
+      occupancy=0.0 / 0.0,
+      bfactor=20.0,
+      element="C",
+    ),
+  ]
+  let arr = @src.AtomArray::from_atoms(atoms)
+  let report = @src.sti_pdb_validate(arr)
+  for c in report.checks {
+    if c.name == "occupancy_range" {
+      assert_true(!c.passed)
+    }
+  }
+}
+
+///|
+test "sti_cif_scientific_notation_ok" {
+  // mmCIF 数值允许指数形式 (此前误报 non-numeric)
+  let cif = "data_x\nloop_\n_atom_site.group_PDB\n_atom_site.id\n_atom_site.type_symbol\n_atom_site.label_atom_id\n_atom_site.label_comp_id\n_atom_site.label_asym_id\n_atom_site.label_seq_id\n_atom_site.Cartn_x\n_atom_site.Cartn_y\n_atom_site.Cartn_z\n_atom_site.occupancy\n_atom_site.B_iso_or_equiv\n_atom_site.auth_seq_id\n_atom_site.auth_asym_id\n_atom_site.auth_atom_id\nATOM 1 N N ALA A 1 -1.0E1 0.0 0.0 1.0 2.0E1 1 A N\n#\n"
+  let report = @src.sti_cif_validate_dictionary(cif)
+  assert_true(report.passed)
+}
+
+///|
+test "sti_export_sanitize_label_and_leading_digit" {
+  let arr = @src.AtomArray::from_atoms([])
+  let opts = @src.StiExportOptions::{
+    file_name: "x.pdb",
+    object_name: "1abc",
+    style: Cartoon,
+    coloring: Spectrum,
+    single_color: "gray",
+    highlight_resi: [1],
+    highlight_label: "hot spot",
+  }
+  let script = @src.sti_export_pymol(arr, options=opts)
+  // 数字开头对象名补 _
+  assert_true(script.contains("load x.pdb, _1abc\n"))
+  // 高亮名清洗 (空格 → _)
+  assert_true(script.contains("select hot_spot, _1abc"))
+  // save 名用清洗后对象名
+  let cxc = @src.sti_export_chimerax(arr, options=opts)
+  assert_true(cxc.contains("save _1abc.png"))
+}

@@ -153,10 +153,46 @@ fn sti_parse_double(v : String) -> Double? {
       }
     }
   }
+  // 科学计数法 (mmCIF 数值语法允许): e/E [+/-] digits
+  let mut exponent = 0.0
+  let mut exp_sign = 1.0
+  if i < v.length() &&
+    (v.unsafe_get(i).unsafe_to_char() == 'e' || v.unsafe_get(i).unsafe_to_char() == 'E') {
+    let mut k = i + 1
+    if k < v.length() {
+      let sc = v.unsafe_get(k).unsafe_to_char()
+      if sc == '+' {
+        k = k + 1
+      } else if sc == '-' {
+        exp_sign = -1.0
+        k = k + 1
+      }
+    }
+    let mut exp_digits = 0.0
+    let mut seen_exp = false
+    while k < v.length() {
+      let c = v.unsafe_get(k).unsafe_to_char()
+      if c >= '0' && c <= '9' {
+        exp_digits = exp_digits * 10.0 + (c.to_int() - 48).to_double()
+        seen_exp = true
+        k = k + 1
+      } else {
+        break
+      }
+    }
+    if seen_exp {
+      exponent = exp_sign * exp_digits
+      i = k
+    } else {
+      // e 后无数字 — 整体非法
+      return None
+    }
+  }
   if !seen_digit || i != v.length() {
     return None
   }
-  Some(sign * (int_part + frac))
+  let base = sign * (int_part + frac)
+  Some(base * @math.pow(10.0, exponent))
 }
 
 ///|
@@ -195,9 +231,20 @@ fn sti_cif_loop_parts(
   data : Array[Array[String]],
   cat : String,
 ) -> (Array[String], Array[Array[String]]) {
+  // loop 判定: 首行 (headers) 的**全部**元素都带 "cat." 前缀 —
+  // key-value 形式的 category 存储为 [cat.item, value] 两元素行,
+  // 其第二元素是值 (不带前缀), 不会误判为 loop
   if data.length() >= 2 {
     let first = data[0]
-    if first.length() > 0 && first[0].contains(cat + ".") {
+    let prefix = cat + "."
+    let mut all_prefixed = first.length() > 0
+    for h in first {
+      if !h.contains(prefix) {
+        all_prefixed = false
+        break
+      }
+    }
+    if all_prefixed {
       let rows : Array[Array[String]] = []
       let mut i = 1
       while i < data.length() {
@@ -278,8 +325,33 @@ pub fn sti_cif_validate_block(block : MmcifDataBlock) -> StiCifValidationReport 
         break
       }
     }
-    // _atom_site 专项
-    if cat == "atom_site" {
+    // _atom_site 专项 (仅 loop 形式 — key-value 形式的 item 即定义本身,
+    // 行级 required/值域检查不适用)
+    if cat == "atom_site" && headers.length() > 0 {
+      // 重复 loop header (非法 CIF) → error
+      let mut dup = false
+      let mut a = 0
+      while a < headers.length() && !dup {
+        let mut b = a + 1
+        while b < headers.length() {
+          if headers[b] == headers[a] {
+            dup = true
+            break
+          }
+          b = b + 1
+        }
+        a = a + 1
+      }
+      if dup {
+        issues.push(
+          StiCifIssue::{
+            severity: 0,
+            category: cat,
+            item: "",
+            message: "duplicate loop header",
+          },
+        )
+      }
       for req in sti_cif_required_atom_site() {
         if !sti_cif_has_item(headers, req) {
           issues.push(
@@ -327,7 +399,8 @@ pub fn sti_cif_validate_block(block : MmcifDataBlock) -> StiCifValidationReport 
           if occ_col < row.length() && row[occ_col] != "." && row[occ_col] != "?" {
             match sti_parse_double(row[occ_col]) {
               Some(v) => {
-                if v < 0.0 || v > 1.0 {
+                // NaN 对比较恒 false — 显式捕获
+                if v != v || v < 0.0 || v > 1.0 {
                   bad = true
                 }
               }
@@ -354,7 +427,7 @@ pub fn sti_cif_validate_block(block : MmcifDataBlock) -> StiCifValidationReport 
           if b_col < row.length() && row[b_col] != "." && row[b_col] != "?" {
             match sti_parse_double(row[b_col]) {
               Some(v) => {
-                if v < 0.0 {
+                if v != v || v < 0.0 {
                   bad = true
                 }
               }
@@ -601,24 +674,26 @@ pub fn sti_pdb_validate(
     }
     i = i + 1
   }
-  // ---- 2. occupancy 范围 ----
+  // ---- 2. occupancy 范围 (NaN 比较恒 false, 显式捕获) ----
   let occ_issues : Array[String] = []
   i = 0
   while i < n_atoms {
     let o = arr.occupancies[i]
-    if o < 0.0 || o > 1.0 {
+    if o != o || o < 0.0 || o > 1.0 {
       occ_issues.push(
         "atom \{i} (\{arr.names[i]} \{arr.res_names[i]}\{arr.res_ids[i]}) occupancy \{o} outside [0,1]",
       )
     }
     i = i + 1
   }
-  // ---- 3. B 因子范围 ----
+  // ---- 3. B 因子范围 (NaN 显式捕获) ----
   let bf_issues : Array[String] = []
   i = 0
   while i < n_atoms {
     let b = arr.b_factors[i]
-    if b < 0.0 {
+    if b != b {
+      bf_issues.push("atom \{i} (\{arr.names[i]}) NaN B factor")
+    } else if b < 0.0 {
       bf_issues.push("atom \{i} (\{arr.names[i]}) negative B factor \{b}")
     } else if b > 500.0 {
       bf_issues.push("atom \{i} (\{arr.names[i]}) unusually large B factor \{b}")
@@ -964,10 +1039,15 @@ fn sti_sanitize_name(name : String) -> String {
   let mut i = 0
   while i < name.length() {
     let c = name.unsafe_get(i).unsafe_to_char()
-    if (c >= 'A' && c <= 'Z') ||
+    let ok = (c >= 'A' && c <= 'Z') ||
       (c >= 'a' && c <= 'z') ||
       (c >= '0' && c <= '9') ||
-      c == '_' {
+      c == '_'
+    if i == 0 && c >= '0' && c <= '9' {
+      // 数字开头: PyMOL 对象名规范要求字母/下划线开头
+      out.write_char('_')
+    }
+    if ok {
       out.write_char(c)
     } else {
       out.write_char('_')
@@ -992,6 +1072,9 @@ fn sti_chain_list(arr : AtomArray) -> Array[Char] {
 /// 导出 PyMOL `.pml` 脚本.
 pub fn sti_export_pymol(arr : AtomArray, options~ : StiExportOptions) -> String {
   let obj = sti_sanitize_name(options.object_name)
+  // 高亮选择名与单色名同样清洗 (此前原样插入命令 — 注入面)
+  let label = sti_sanitize_name(options.highlight_label)
+  let color = sti_sanitize_name(options.single_color)
   let sb = StringBuilder()
   sb.write_string("# PyMOL script generated by BioSeqs (structure_interop)\n")
   sb.write_string(
@@ -1016,16 +1099,16 @@ pub fn sti_export_pymol(arr : AtomArray, options~ : StiExportOptions) -> String 
     Spectrum => sb.write_string("spectrum count, \{obj}\n")
     ByChain => sb.write_string("util.cbc\n")
     ByElement => sb.write_string("util.cbag\n")
-    Single => sb.write_string("color \{options.single_color}, \{obj}\n")
+    Single => sb.write_string("color \{color}, \{obj}\n")
   }
   // 高亮
   if options.highlight_resi.length() > 0 {
     let ranges = sti_merge_resi_ranges(options.highlight_resi)
     sb.write_string(
-      "select \{options.highlight_label}, \{obj} and resi \{sti_ranges_text(ranges)}\n",
+      "select \{label}, \{obj} and resi \{sti_ranges_text(ranges)}\n",
     )
-    sb.write_string("show sticks, \{options.highlight_label}\n")
-    sb.write_string("color orange, \{options.highlight_label}\n")
+    sb.write_string("show sticks, \{label}\n")
+    sb.write_string("color orange, \{label}\n")
   }
   sb.write_string("zoom \{obj}\n")
   sb.to_string()
@@ -1035,6 +1118,8 @@ pub fn sti_export_pymol(arr : AtomArray, options~ : StiExportOptions) -> String 
 /// 导出 ChimeraX `.cxc` 脚本.
 pub fn sti_export_chimerax(arr : AtomArray, options~ : StiExportOptions) -> String {
   let obj = sti_sanitize_name(options.object_name)
+  let label = sti_sanitize_name(options.highlight_label)
+  let color = sti_sanitize_name(options.single_color)
   let sb = StringBuilder()
   sb.write_string("# ChimeraX script generated by BioSeqs (structure_interop)\n")
   sb.write_string(
@@ -1057,7 +1142,7 @@ pub fn sti_export_chimerax(arr : AtomArray, options~ : StiExportOptions) -> Stri
     Spectrum => sb.write_string("color rainbow atoms\n")
     ByChain => sb.write_string("color bychain\n")
     ByElement => sb.write_string("color byelement\n")
-    Single => sb.write_string("color \{options.single_color} atoms\n")
+    Single => sb.write_string("color \{color} atoms\n")
   }
   // 高亮
   if options.highlight_resi.length() > 0 {
@@ -1069,6 +1154,6 @@ pub fn sti_export_chimerax(arr : AtomArray, options~ : StiExportOptions) -> Stri
     sb.write_string("color sel orange\n")
   }
   sb.write_string("view\n")
-  sb.write_string("save \{options.object_name}.png supersample 3\n")
+  sb.write_string("save \{obj}.png supersample 3\n")
   sb.to_string()
 }

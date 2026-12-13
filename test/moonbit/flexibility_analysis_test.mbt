@@ -693,3 +693,45 @@ test "flx_fel_smooth_kernel_conserving" {
   // 修复前虚假梯度会使 max_e 显著大于 0; 正确核下边界衰减有限 (ln 比值)
   assert_true(max_e < 2.0)
 }
+
+// --- Minor regressions: empty traj guard / plateau merge / index highlight --
+
+///|
+test "flx_flex_rmsf_traj_empty_no_panic" {
+  // 空轨迹数组此前 frames[0] 越界 panic
+  let (r, res_ids) = @src.AtomArray::flex_rmsf_traj([])
+  assert_eq(r.n_frames, 0)
+  assert_eq(res_ids.length(), 0)
+}
+
+///|
+test "flx_fel_minima_plateau_merged" {
+  // 3x3 全同能量: 等值平台只取字典序首格为极小 (此前 9 格全报极小)
+  let fel = flx_ms_grid(5.0, 5.0, 5.0, 5.0)
+  let minima = @src.flx_fel_minima(fel, barrier=2.0)
+  assert_eq(minima.length(), 1)
+}
+
+///|
+test "flx_plot_rmsf_highlight_uses_index" {
+  // 多链 res_ids 重复 ([1,2,1,2]) 时段定位用数组下标而非 res_id 回查
+  let res_ids : Array[Int32] = [1, 2, 1, 2]
+  let rmsf : Array[Double] = [0.5, 0.5, 0.5, 2.5]
+  let segs = @src.flx_flexible_segments(res_ids, rmsf)
+  assert_true(segs.length() >= 1)
+  // 索引携带: 高值区 idx=3 (mean+std=1.866 < 2.5)
+  assert_eq(segs[0].start_idx, 3)
+  assert_eq(segs[0].end_idx, 3)
+  let svg = @src.flx_plot_rmsf(res_ids, rmsf, segments=segs)
+  assert_true(svg.contains("<svg"))
+}
+
+///|
+test "flx_plot_rmsf_mean_window" {
+  // rmsf 比 res_ids 长时统计窗口限 [0, n) (此前 dsum 用全长分母 n)
+  let res_ids : Array[Int32] = [1, 2, 3]
+  let rmsf : Array[Double] = [1.0, 1.0, 1.0, 100.0]
+  let svg = @src.flx_plot_rmsf(res_ids, rmsf)
+  // mean=1.0 (此前 103/3≈34.3)
+  assert_true(svg.contains("mean=1.0"))
+}

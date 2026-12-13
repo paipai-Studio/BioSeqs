@@ -434,3 +434,37 @@ test "stp_download_journal_none_loads_existing_file" {
     None => abort("journal should reload")
   }
 }
+
+// --- Minor regressions: mark auto-register / mem_fs boundaries ---------------
+
+///|
+test "stp_journal_mark_unknown_id_auto_registers" {
+  // specs 含 journal 外的新任务: mark 后增量写入 (此前静默丢弃 → 重复下载)
+  let j = @src.StpBatchJournal::new(["a"])
+  j.mark("ghost", status="done", result_ref="dl/ghost.pdb")
+  let text = j.save_text()
+  assert_true(text.contains("ghost"))
+  match @src.StpBatchJournal::load_text(text) {
+    Some(j2) => {
+      match j2.tasks.get("ghost") {
+        Some(st) => assert_eq(st.status, "done")
+        None => abort("ghost should be registered")
+      }
+    }
+    None => abort("journal should restore")
+  }
+}
+
+///|
+test "stp_mem_fs_boundaries" {
+  let fs = @src.stp_mem_fs()
+  let _ = (fs.write_file)("structures/sub/inner.pdb", "x")
+  let _ = (fs.write_file)("structures/top.pdb", "y")
+  // 直接子文件: 嵌套段不返回 (此前 "sub" 被当文件名)
+  let names = (fs.list_dir)("structures")
+  assert_true(names.contains("top.pdb"))
+  assert_true(names.contains("sub") == false)
+  // 尾斜杠归一化
+  let names2 = (fs.list_dir)("structures/")
+  assert_true(names2.contains("top.pdb"))
+}

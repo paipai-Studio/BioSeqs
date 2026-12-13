@@ -384,7 +384,7 @@ pub fn EsmSaturationMatrix::summarize(
 
 ///|
 /// 全矩阵变体的升序扁平列表 (位点升序, 同位点按 aa_order; 确定性).
-fn esm_all_variants(self : EsmSaturationMatrix) -> Array[EsmVariantScore] {
+pub fn esm_all_variants(self : EsmSaturationMatrix) -> Array[EsmVariantScore] {
   let out : Array[EsmVariantScore] = []
   for i = 0; i < self.positions.length(); i = i + 1 {
     let idx = self.positions[i] - 1
@@ -416,6 +416,7 @@ pub fn EsmSaturationMatrix::top_variants(
   k : Int32,
 ) -> Array[EsmVariantScore] {
   let all = esm_all_variants(self)
+  // 全序比较器 (score → pos → mut_aa): 非稳定排序在全序下结果确定
   all.sort_by(fn(a, b) {
     if a.score > b.score {
       -1
@@ -424,6 +425,10 @@ pub fn EsmSaturationMatrix::top_variants(
     } else if a.pos < b.pos {
       -1
     } else if a.pos > b.pos {
+      1
+    } else if a.mut_aa < b.mut_aa {
+      -1
+    } else if a.mut_aa > b.mut_aa {
       1
     } else {
       0
@@ -452,6 +457,10 @@ pub fn EsmSaturationMatrix::bottom_variants(
     } else if a.pos < b.pos {
       -1
     } else if a.pos > b.pos {
+      1
+    } else if a.mut_aa < b.mut_aa {
+      -1
+    } else if a.mut_aa > b.mut_aa {
       1
     } else {
       0
@@ -522,7 +531,14 @@ pub fn esm_saturate(
         }
       }
       list.sort_by(fn(a, b) { if a < b { -1 } else if a > b { 1 } else { 0 } })
-      list
+      // 去重 (集合语义: 重复位点只扫描一次)
+      let deduped : Array[Int32] = []
+      for p in list {
+        if !(deduped.contains(p)) {
+          deduped.push(p)
+        }
+      }
+      deduped
     }
     None => {
       let all : Array[Int32] = []
