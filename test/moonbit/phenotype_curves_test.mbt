@@ -222,3 +222,99 @@ test "phc_plot_curves_multi_and_empty" {
   assert_true(svg0.contains("<svg"))
   assert_true(svg0.contains("n_wells=0"))
 }
+
+// --- P13: Ramachandran plot SVG (regions / outliers / render) ----------------
+
+///|
+test "ram_point_in_polygon_basics" {
+  // β 区多边形: 点 (-120, -60) 在内 (alpha 区中心)
+  let regions = @src.ram_general_favored()
+  assert_true(@src.ram_is_favored(-63.0, -45.0, regions))  // alpha 中心
+  assert_true(@src.ram_is_favored(-150.0, -60.0, regions)) // beta 区
+  assert_true(@src.ram_is_favored(-170.0, 150.0, regions)) // left 区
+  // outlier: 右上角 (phi>0, psi>0) 无区域覆盖
+  assert_true(!@src.ram_is_favored(60.0, 150.0, regions))
+}
+
+///|
+test "ram_glycine_open_plane" {
+  // Gly: 整个平面 favored (教学级简化)
+  let regions = @src.ram_glycine_favored()
+  assert_true(@src.ram_is_favored(60.0, 150.0, regions))
+  assert_true(@src.ram_is_favored(-63.0, -45.0, regions))
+  assert_true(@src.ram_is_favored(179.0, -179.0, regions))
+}
+
+///|
+test "ram_proline_narrow_band" {
+  let regions = @src.ram_proline_favored()
+  // Pro 窄带内
+  assert_true(@src.ram_is_favored(-70.0, -30.0, regions))
+  // alpha 中心 (-63,-45) 几何上恰在教学级 Pro 多边形内 (区域定义重叠)
+  assert_true(@src.ram_is_favored(-63.0, -45.0, regions))
+  // phi 带外为 outlier
+  assert_true(!@src.ram_is_favored(-30.0, -45.0, regions))
+  assert_true(!@src.ram_is_favored(60.0, 150.0, regions))
+}
+
+///|
+test "ram_outlier_count" {
+  let regions = @src.ram_general_favored()
+  let points : Array[(Double, Double)] = [
+    (-63.0, -45.0),   // alpha favored
+    (-150.0, -60.0),  // beta favored
+    (60.0, 150.0),    // outlier
+  ]
+  assert_eq(@src.ram_outlier_count(points, regions), 1)
+}
+
+///|
+test "ram_plot_svg_general" {
+  let points : Array[(Double, Double)] = [
+    (-63.0, -45.0),
+    (-150.0, -60.0),
+    (60.0, 150.0),
+  ]
+  let svg = @src.ram_plot_svg(points, kind="general")
+  assert_true(svg.contains("<svg"))
+  assert_true(svg.contains("Ramachandran"))
+  assert_true(svg.contains("outliers=1"))
+  assert_true(svg.contains("<polygon"))
+  assert_true(svg.contains("<circle"))
+  // outlier 红点存在
+  assert_true(svg.contains("#B2182B"))
+  assert_true(svg.contains("phi"))
+}
+
+///|
+test "ram_plot_svg_glycine_proline" {
+  let svg_g = @src.ram_plot_svg([], kind="glycine")
+  assert_true(svg_g.contains("gly-open"))
+  let svg_p = @src.ram_plot_svg([], kind="proline")
+  println("DBG proline svg len=\{svg_p.length()} title=\{svg_p.split("\n").collect()[1].to_owned()}")
+  assert_true(svg_p.contains("pro"))
+  // 未知 kind 回退 general
+  let svg_def = @src.ram_plot_svg([], kind="weird")
+  println("DBG svg_def title=\{svg_def.split("\n").collect()[1].to_owned()}")
+  assert_true(svg_def.contains("general"))
+}
+
+///|
+test "ram_plot_triple_svg" {
+  let g : Array[(Double, Double)] = [(-63.0, -45.0)]
+  let gl : Array[(Double, Double)] = [(60.0, 150.0)]
+  let p : Array[(Double, Double)] = [(-70.0, -30.0)]
+  let triple = @src.ram_plot_triple_svg(g, gl, p)
+  assert_true(triple.contains("general"))
+  assert_true(triple.contains("gly-open"))
+  assert_true(triple.contains("pro"))
+  // 嵌套 SVG: 外层 wrapper + 3 个子图 = 4
+  assert_eq(triple.split("<svg").collect().length() - 1, 4)
+}
+
+///|
+test "ram_plot_empty_points" {
+  let svg = @src.ram_plot_svg([], kind="general")
+  assert_true(svg.contains("n=0"))
+  assert_eq(@src.ram_outlier_count([], @src.ram_general_favored()), 0)
+}
