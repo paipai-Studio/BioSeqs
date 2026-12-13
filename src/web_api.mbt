@@ -80,20 +80,41 @@ fn web_bytes_to_string(bytes : Array[Int]) -> String {
   let mut i = 0
   while i < bytes.length() {
     let b0 = bytes[i]
+    // 安全码点组装: continuation byte 校验 + overlong/surrogate/上界拒绝,
+    // 非法序列替换 '?' (与文档声明一致) — 防止非法码点 abort 服务
     if b0 < 0x80 {
       out.write_char(b0.unsafe_to_char())
       i = i + 1
-    } else if (b0 & 0xE0) == 0xC0 && i + 1 < bytes.length() {
+    } else if (b0 & 0xE0) == 0xC0 && i + 1 < bytes.length() && (bytes[i + 1] & 0xC0) == 0x80 {
       let cp = ((b0 & 0x1F) << 6) | (bytes[i + 1] & 0x3F)
-      out.write_char(cp.unsafe_to_char())
+      if cp >= 0x80 {
+        out.write_char(cp.unsafe_to_char())
+      } else {
+        out.write_char('?')
+      }
       i = i + 2
-    } else if (b0 & 0xF0) == 0xE0 && i + 2 < bytes.length() {
+    } else if (b0 & 0xF0) == 0xE0 &&
+      i + 2 < bytes.length() &&
+      (bytes[i + 1] & 0xC0) == 0x80 &&
+      (bytes[i + 2] & 0xC0) == 0x80 {
       let cp = ((b0 & 0x0F) << 12) | ((bytes[i + 1] & 0x3F) << 6) | (bytes[i + 2] & 0x3F)
-      out.write_char(cp.unsafe_to_char())
+      if cp >= 0x800 && !(cp >= 0xD800 && cp <= 0xDFFF) {
+        out.write_char(cp.unsafe_to_char())
+      } else {
+        out.write_char('?')
+      }
       i = i + 3
-    } else if (b0 & 0xF8) == 0xF0 && i + 3 < bytes.length() {
+    } else if (b0 & 0xF8) == 0xF0 &&
+      i + 3 < bytes.length() &&
+      (bytes[i + 1] & 0xC0) == 0x80 &&
+      (bytes[i + 2] & 0xC0) == 0x80 &&
+      (bytes[i + 3] & 0xC0) == 0x80 {
       let cp = ((b0 & 0x07) << 18) | ((bytes[i + 1] & 0x3F) << 12) | ((bytes[i + 2] & 0x3F) << 6) | (bytes[i + 3] & 0x3F)
-      out.write_char(cp.unsafe_to_char())
+      if cp >= 0x10000 && cp <= 0x10FFFF {
+        out.write_char(cp.unsafe_to_char())
+      } else {
+        out.write_char('?')
+      }
       i = i + 4
     } else {
       out.write_char('?')
@@ -1512,10 +1533,11 @@ fn web_ep_traj_create(self : BioApiServer, req : WebRequest) -> WebResponse {
   if texts.length() < 2 {
     return web_json_err(400, "need at least 2 frames (separate with '>>>>')")
   }
-  // 每帧 → CA 坐标 + 残基编号 (首帧)
+  // 每帧 → CA 坐标 + 残基编号 (首帧); 帧间 CA 数必须一致 (下游
+  // rmsf/pca/fel 以 frames[0].length() 遍历所有帧)
   let ca_frames : Array[Array[Vector3]] = Array(capacity=texts.length())
   let res_ids : Array[Int32] = []
-  let mut first = true
+  let mut expected_ca = -1
   for text in texts {
     let st = parse_pdb(text)
     let arr = web_structure_to_atomarray(st)
@@ -1523,11 +1545,16 @@ fn web_ep_traj_create(self : BioApiServer, req : WebRequest) -> WebResponse {
       return web_json_err(400, "frame with no ATOM records")
     }
     let (ca, rids) = web_srv_ca_of_arr(arr)
-    if first {
+    if expected_ca < 0 {
+      if ca.length() == 0 {
+        return web_json_err(400, "frame with no CA atoms")
+      }
+      expected_ca = ca.length()
       for r in rids {
         res_ids.push(r)
       }
-      first = false
+    } else if ca.length() != expected_ca {
+      return web_json_err(400, "frame CA count mismatch: expected \{expected_ca}, got \{ca.length()}")
     }
     ca_frames.push(ca)
   }
@@ -1657,9 +1684,21 @@ fn web_ep_traj_pca(self : BioApiServer, req : WebRequest) -> WebResponse {
 /// GET /api/trajectories/{id}/fel.svg?bins=.
 fn web_ep_traj_fel(self : BioApiServer, req : WebRequest) -> WebResponse {
   let id = web_captured(req, "/api/trajectories/{id}/fel.svg", 2)
-  let bins = web_q_int(req, "bins", 16)
+  // bins clamp: 用户可控参数不得直达网格分配 (越界/内存放大)
+  let mut bins = web_q_int(req, "bins", 16)
+  if bins < 2 {
+    bins = 2
+  }
+  if bins > 128 {
+    bins = 128
+  }
   match self.trajectories.get(id) {
     Some(frames) => {
+      // PCA 退化 (恒等轨迹/无 CA) → cv 为空 → FEL empty grid, 提前 400
+      let pca = flx_pca(frames, n_modes=2)
+      if pca.projections.length() == 0 {
+        return web_json_err(400, "degenerate trajectory: no PCA modes (identical frames or no CA)")
+      }
       let fel = flx_fel_traj_qpoints(frames, bins=bins, energy_unit="kBT")
       let minima = flx_fel_minima(fel, barrier=2.0)
       WebResponse::{

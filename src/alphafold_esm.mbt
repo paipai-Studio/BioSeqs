@@ -511,51 +511,68 @@ fn afesm_pae_from_matrix(
 pub fn alphafold_parse_pae_json(
   json : String,
 ) -> AlphafoldPae raise AlphafoldError {
-  let i = afesm_skip_ws(json, 0)
-  if i >= json.length() {
+  // 截断防护: 追加 8 个 ']' 哨兵 (覆盖 \u 转义的 5 字符前视窗口), 所有
+  // skip_ws/子解析返回的越界索引读到的都是非结构终止符 → 走受控 af_fail
+  // 而非数组越界 panic; 哨兵被消费 (next > 原长度) 即判定输入截断.
+  let orig_len = json.length()
+  let s = json + "]]]]]]]]"
+  let i = afesm_skip_ws(s, 0)
+  if i >= orig_len {
     af_fail("Empty PAE JSON payload")
   }
-  let c = json.unsafe_get(i).to_int()
+  let c = s.unsafe_get(i).to_int()
   if c == 91 {
-    let (matrix, _) = afesm_parse_json_matrix(json, i)
+    let (matrix, next) = afesm_parse_json_matrix(s, i)
+    if next > orig_len {
+      af_fail("Truncated PAE JSON payload")
+    }
     return afesm_pae_from_matrix(matrix)
   }
   if c != 123 {
     af_fail("Expected '[' or '{' in PAE JSON payload")
   }
-  let mut j = afesm_skip_ws(json, i + 1)
+  let mut j = afesm_skip_ws(s, i + 1)
   let mut matrix : Array[Array[Double]]? = None
   let mut max_err : Double? = None
-  if json.unsafe_get(j).to_int() == 125 {
+  if s.unsafe_get(j).to_int() == 125 {
     af_fail("PAE JSON object carries no error matrix")
   }
-  while j < json.length() {
-    if json.unsafe_get(j).to_int() != 34 {
+  while j < s.length() {
+    if s.unsafe_get(j).to_int() != 34 {
       af_fail("Malformed PAE JSON object: expected a key string")
     }
-    let (key, k1) = afesm_parse_json_string(json, j)
-    let k2 = afesm_skip_ws(json, k1)
-    if json.unsafe_get(k2).to_int() != 58 {
+    let (key, k1) = afesm_parse_json_string(s, j)
+    let k2 = afesm_skip_ws(s, k1)
+    if s.unsafe_get(k2).to_int() != 58 {
       af_fail("Malformed PAE JSON object: expected ':'")
     }
-    let k3 = afesm_skip_ws(json, k2 + 1)
+    let k3 = afesm_skip_ws(s, k2 + 1)
     if key == "predicted_aligned_error" || key == "pae" || key == "pae_matrix" {
-      if json.unsafe_get(k3).to_int() != 91 {
+      if s.unsafe_get(k3).to_int() != 91 {
         af_fail("Key '" + key + "' is not an array")
       }
-      let (m, _) = afesm_parse_json_matrix(json, k3)
+      let (m, next) = afesm_parse_json_matrix(s, k3)
+      if next > orig_len {
+        af_fail("Truncated PAE JSON payload")
+      }
       matrix = Some(m)
-      j = afesm_skip_ws(json, afesm_skip_json_value(json, k3))
+      j = afesm_skip_ws(s, afesm_skip_json_value(s, k3))
     } else if key == "max_predicted_aligned_error" {
-      let (v, _) = afesm_parse_json_number(json, k3)
+      let (v, _) = afesm_parse_json_number(s, k3)
       max_err = Some(v)
-      j = afesm_skip_ws(json, afesm_skip_json_value(json, k3))
+      j = afesm_skip_ws(s, afesm_skip_json_value(s, k3))
     } else {
-      j = afesm_skip_ws(json, afesm_skip_json_value(json, k3))
+      j = afesm_skip_ws(s, afesm_skip_json_value(s, k3))
     }
-    let d = json.unsafe_get(j).to_int()
+    if j > orig_len {
+      af_fail("Truncated PAE JSON payload")
+    }
+    let d = s.unsafe_get(j).to_int()
     if d == 44 {
-      j = afesm_skip_ws(json, j + 1)
+      j = afesm_skip_ws(s, j + 1)
+      if j > orig_len {
+        af_fail("Truncated PAE JSON payload")
+      }
     } else if d == 125 {
       break
     } else {

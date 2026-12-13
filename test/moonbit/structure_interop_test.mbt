@@ -449,3 +449,55 @@ test "sti_export_empty_structure" {
   assert_true(report.passed)
   assert_eq(report.n_atoms, 0)
 }
+
+// --- P0 regression: mmCIF missing-marker exemption + multi-chain ordering ----
+
+///|
+test "sti_cif_missing_marker_exempt" {
+  // HETATM 的 label_seq_id 按规范为 "." — 不得误报 non-numeric
+  let cif = "data_x\nloop_\n_atom_site.group_PDB\n_atom_site.id\n_atom_site.type_symbol\n_atom_site.label_atom_id\n_atom_site.label_comp_id\n_atom_site.label_asym_id\n_atom_site.label_seq_id\n_atom_site.Cartn_x\n_atom_site.Cartn_y\n_atom_site.Cartn_z\n_atom_site.occupancy\n_atom_site.B_iso_or_equiv\n_atom_site.auth_seq_id\n_atom_site.auth_asym_id\n_atom_site.auth_atom_id\nATOM 1 N N ALA A 1 0.0 0.0 0.0 1.0 20.0 1 A N\nHETATM 2 O O HOH B . 5.0 5.0 5.0 1.0 20.0 1 B O\n#\n"
+  let report = @src.sti_cif_validate_dictionary(cif)
+  assert_true(report.passed)
+  assert_eq(report.n_errors, 0)
+}
+
+///|
+test "sti_pdb_validate_multichain_ordering" {
+  // 多链 resseq 重置 (PDB 惯例) 不得误报 numbering decreases
+  let atoms : Array[@src.Atom] = []
+  let mut i = 1
+  while i <= 3 {
+    atoms.push(
+      @src.Atom::new(
+        name="CA",
+        coord=@src.Vector3::new(i.to_double(), 0.0, 0.0),
+        resname="ALA",
+        chainid='A',
+        resseq=i,
+        element="C",
+      ),
+    )
+    i = i + 1
+  }
+  let mut j = 1
+  while j <= 3 {
+    atoms.push(
+      @src.Atom::new(
+        name="CA",
+        coord=@src.Vector3::new(50.0 + j.to_double(), 0.0, 0.0),
+        resname="ALA",
+        chainid='B',
+        resseq=j,
+        element="C",
+      ),
+    )
+    j = j + 1
+  }
+  let arr = @src.AtomArray::from_atoms(atoms)
+  let report = @src.sti_pdb_validate(arr)
+  for c in report.checks {
+    if c.name == "residue_ordering" {
+      assert_eq(c.n_warnings, 0)
+    }
+  }
+}

@@ -501,3 +501,81 @@ test "atomarray_flex_pca_and_fel_traj" {
   let minima = @src.flx_fel_minima(fel, barrier=2.0)
   assert_true(minima.length() >= 1)
 }
+
+// --- P0 regression: FlxFel shape invariant + frame-length normalization ------
+
+///|
+test "flx_fel_bins_lt2_empty_shape_no_crash" {
+  // bins<2 → empty 分支 (n_bins=0) — flx_fel_minima 不得以 n_bins 驱动空
+  // grid 的索引 (此前 bins=1 直接越界 panic)
+  let fel = @src.flx_fel([1.0, 2.0], [1.0, 2.0], bins=1)
+  assert_eq(fel.n_bins, 0)
+  assert_eq(fel.energy.length(), 0)
+  assert_true(@src.flx_fel_minima(fel, barrier=2.0).length() == 0)
+  let fel0 = @src.flx_fel([1.0, 2.0], [1.0, 2.0], bins=0)
+  assert_true(@src.flx_fel_minima(fel0, barrier=2.0).length() == 0)
+}
+
+///|
+test "flx_fel_minima_shape_guard_mismatch" {
+  // 直接构造形状不一致的 FlxFel (n_bins=2, grid 空) — 守卫拦截
+  let bad = @src.FlxFel::{
+    n_bins: 2,
+    range1: (0.0, 1.0),
+    range2: (0.0, 1.0),
+    energy: [],
+    sampled: [],
+    kbt: 1.0,
+    energy_unit: "kBT",
+    min_energy: 0.0,
+    n_frames: 0,
+  }
+  assert_true(@src.flx_fel_minima(bad, barrier=2.0).length() == 0)
+}
+
+///|
+test "flx_rmsf_aligned_frames_length_normalized" {
+  // 帧长不一致: 截断到最短帧 (此前 fr[i] 越界 panic)
+  let full = @src.tms_sample_helix(10)
+  let pts : Array[@src.Vector3] = []
+  for p in full {
+    pts.push(@src.Vector3::new(p.x, p.y, p.z))
+  }
+  let short : Array[@src.Vector3] = []
+  let mut si = 0
+  while si < 6 {
+    short.push(pts[si])
+    si = si + 1
+  }
+  let frames : Array[Array[@src.Vector3]] = [pts, short, pts]
+  let r = @src.flx_rmsf_aligned(frames)
+  assert_eq(r.n_atoms, 6)
+  assert_eq(r.rmsf_per_atom.length(), 6)
+}
+
+///|
+test "flx_pca_frames_length_normalized" {
+  let full = @src.tms_sample_helix(10)
+  let pts : Array[@src.Vector3] = []
+  for p in full {
+    pts.push(@src.Vector3::new(p.x, p.y, p.z))
+  }
+  // 真实形变 (后半段 z 梯度弯折) — 平移差异会被质心化抹掉导致 PCA 空
+  let deformed : Array[@src.Vector3] = []
+  let mut di = 0
+  for p in pts {
+    let dz = if di >= 2 { 2.0 * (di - 1).to_double() } else { 0.0 }
+    deformed.push(@src.Vector3::new(p.x, p.y, p.z + dz))
+    di = di + 1
+  }
+  let short : Array[@src.Vector3] = []
+  let mut si = 0
+  while si < 5 {
+    short.push(pts[si])
+    si = si + 1
+  }
+  let frames : Array[Array[@src.Vector3]] = [pts, deformed, short]
+  let pca = @src.flx_pca(frames, n_modes=2)
+  assert_eq(pca.n_atoms, 5)
+  assert_eq(pca.n_frames, 3)
+}

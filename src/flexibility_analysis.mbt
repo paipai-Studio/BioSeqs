@@ -322,13 +322,44 @@ pub fn flx_rmsf_aligned(
       n_frames: n_frames,
     }
   }
-  let n_atoms = frames[0].length()
+  // 帧长一致化: 帧间长度不一致会越界 — 截断到最短帧 (教学级契约, 混合
+  // 长度轨迹语义由调用方负责)
+  let mut min_len = frames[0].length()
+  for fr in frames {
+    if fr.length() < min_len {
+      min_len = fr.length()
+    }
+  }
+  if min_len == 0 {
+    return FlxRmsfResult::{
+      rmsf_per_atom: [],
+      frame_rmsds: [],
+      mean_structure: [],
+      n_atoms: 0,
+      n_frames: n_frames,
+    }
+  }
+  let normalized : Array[Array[Vector3]] = Array(capacity=n_frames)
+  for fr in frames {
+    if fr.length() == min_len {
+      normalized.push(fr)
+    } else {
+      let cut : Array[Vector3] = Array(capacity=min_len)
+      let mut k = 0
+      while k < min_len {
+        cut.push(fr[k])
+        k = k + 1
+      }
+      normalized.push(cut)
+    }
+  }
+  let n_atoms = normalized[0].length()
   let ref_coords = if reference.length() == n_atoms {
     reference
   } else {
-    frames[0]
+    normalized[0]
   }
-  let aligned = flx_kabsch_align(frames, ref_coords)
+  let aligned = flx_kabsch_align(normalized, ref_coords)
   // 逐帧 best-fit RMSD (对齐后相对参考)
   let rmsds : Array[Double] = Array(capacity=n_frames)
   for fr in aligned {
@@ -669,13 +700,34 @@ pub fn flx_pca(
   if n_frames < 2 || frames[0].length() == 0 {
     return empty
   }
-  let n_atoms = frames[0].length()
+  // 帧长一致化: 帧间长度不一致会越界 — 截断到最短帧 (教学级契约)
+  let mut min_len = frames[0].length()
+  for fr in frames {
+    if fr.length() < min_len {
+      min_len = fr.length()
+    }
+  }
+  let normalized : Array[Array[Vector3]] = Array(capacity=n_frames)
+  for fr in frames {
+    if fr.length() == min_len {
+      normalized.push(fr)
+    } else {
+      let cut : Array[Vector3] = Array(capacity=min_len)
+      let mut k = 0
+      while k < min_len {
+        cut.push(fr[k])
+        k = k + 1
+      }
+      normalized.push(cut)
+    }
+  }
+  let n_atoms = normalized[0].length()
   let dim = 3 * n_atoms
   // 对齐
   let aligned = if rotate {
-    flx_kabsch_align(flx_center_frames(frames), frames[0])
+    flx_kabsch_align(flx_center_frames(normalized), normalized[0])
   } else {
-    flx_center_frames(frames)
+    flx_center_frames(normalized)
   }
   let mean = flx_mean_structure(aligned)
   // 协方差 (3N×3N, 样本 n_frames−1 归一 — 数值随特征值等比缩放, 不影响 PCA)
@@ -1025,6 +1077,15 @@ pub fn flx_fel(
   energy_unit~ : String = "kcal/mol",
   smooth~ : Bool = false,
 ) -> FlxFel {
+  // bins 上限 clamp: 网格内存为 bins² — 杜绝任何调用路径的内存放大
+  // (web 端点已 clamp 2..=128, 库级兜底 2..=256)
+  let bins = if bins < 2 {
+    bins
+  } else if bins > 256 {
+    256
+  } else {
+    bins
+  }
   let n = if cv1.length() < cv2.length() {
     cv1.length()
   } else {
@@ -1038,7 +1099,9 @@ pub fn flx_fel(
     0.0019872041 * temperature
   }
   let empty = FlxFel::{
-    n_bins: bins,
+    // 形状不变量: n_bins == energy.length() 或 0 (empty) — 防止下游
+    // flx_fel_minima/plot 以 bins 驱动循环索引空 grid 越界
+    n_bins: 0,
     range1: (0.0, 1.0),
     range2: (0.0, 1.0),
     energy: [],
@@ -1219,6 +1282,10 @@ pub fn flx_fel_minima(
   fel : FlxFel,
   barrier~ : Double = 2.0,
 ) -> Array[FlxFelMinimum] {
+  // 形状守卫: empty grid (n_bins=0 或 grid 与 n_bins 不一致) 直接返回
+  if fel.n_bins <= 0 || fel.energy.length() != fel.n_bins.to_int() {
+    return []
+  }
   let nb = fel.n_bins.to_int()
   let minima : Array[FlxFelMinimum] = []
   let mut i = 0

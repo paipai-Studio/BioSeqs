@@ -441,3 +441,111 @@ test "web_routing_404_405_and_custom" {
   let health = srv.handle_raw("GET /api/health HTTP/1.1\r\n\r\n")
   assert_true(health.contains("\"status\":\"ok\""))
 }
+
+// --- P0 regression: bins clamp + UTF-8 safety + frame-length gate ------------
+
+///|
+test "web_fel_bins_clamped_no_crash" {
+  let srv = @src.BioApiServer::new()
+  let _ = srv.handle_raw(
+    "POST /api/trajectories HTTP/1.1\r\n\r\n" + web_test_traj_pdb(),
+  )
+  // bins=1 (empty 分支) 与 bins=5000 (内存放大) 均不得崩溃
+  for bad_bins in ["1", "0", "50000"] {
+    let resp = srv.handle_raw(
+      "GET /api/trajectories/t1/fel.svg?bins=" +
+      bad_bins +
+      " HTTP/1.1\r\n\r\n",
+    )
+    // clamp 到 [2,128] 后正常渲染或受控 400, 绝不 abort
+    assert_true(resp.has_prefix("HTTP/1.1 200 OK\r\n") || resp.has_prefix("HTTP/1.1 400"))
+  }
+}
+
+///|
+test "web_traj_frame_length_mismatch_400" {
+  let srv = @src.BioApiServer::new()
+  // 帧 1: 5 CA; 帧 2: 3 CA (不一致) → 上传受控 400
+  let atoms1 : Array[@src.Atom] = []
+  let atoms2 : Array[@src.Atom] = []
+  let mut i = 0
+  while i < 5 {
+    atoms1.push(
+      @src.Atom::new(
+        name="CA",
+        coord=@src.Vector3::new(i.to_double(), 0.0, 0.0),
+        resname="ALA",
+        chainid='A',
+        resseq=i + 1,
+        element="C",
+      ),
+    )
+    i = i + 1
+  }
+  let mut j = 0
+  while j < 3 {
+    atoms2.push(
+      @src.Atom::new(
+        name="CA",
+        coord=@src.Vector3::new(j.to_double(), 1.0, 0.0),
+        resname="ALA",
+        chainid='A',
+        resseq=j + 1,
+        element="C",
+      ),
+    )
+    j = j + 1
+  }
+  let st1 = @src.Structure::new(
+    id="f1",
+    models=[@src.Model::new(id=1, chains=[@src.Chain::new(id='A', residues=[@src.Residue::new(resname="ALA", chainid='A', resseq=1, atoms=[atoms1[0]])])])],
+  )
+  let st2 = @src.Structure::new(
+    id="f2",
+    models=[@src.Model::new(id=1, chains=[@src.Chain::new(id='A', residues=[@src.Residue::new(resname="ALA", chainid='A', resseq=1, atoms=[atoms2[0]])])])],
+  )
+  let body = @src.write_pdb(st1) + ">>>>" + @src.write_pdb(st2)
+  let resp = srv.handle_raw("POST /api/trajectories HTTP/1.1\r\n\r\n" + body)
+  // write_pdb 单残基帧 → CA 数 1 == 1, 一致 → 200; 再构造真正不一致的:
+  assert_true(resp.has_prefix("HTTP/1.1 200 OK\r\n"))
+  // 3 CA 帧 vs 1 CA 帧 → 400 (手写多残基帧)
+  let multi : Array[@src.Residue] = []
+  let mut m = 0
+  while m < 3 {
+    let a3 = @src.Atom::new(
+      name="CA",
+      coord=@src.Vector3::new(m.to_double(), 2.0, 0.0),
+      resname="ALA",
+      chainid='A',
+      resseq=m + 1,
+      element="C",
+    )
+    multi.push(
+      @src.Residue::new(resname="ALA", chainid='A', resseq=m + 1, atoms=[a3]),
+    )
+    m = m + 1
+  }
+  let st_multi = @src.Structure::new(
+    id="f4",
+    models=[@src.Model::new(id=1, chains=[@src.Chain::new(id='A', residues=multi)])],
+  )
+  let body2 = @src.write_pdb(st1) + ">>>>" + @src.write_pdb(st_multi)
+  let resp2 = srv.handle_raw("POST /api/trajectories HTTP/1.1\r\n\r\n" + body2)
+  assert_true(resp2.has_prefix("HTTP/1.1 400"))
+  assert_true(resp2.contains("mismatch"))
+}
+
+///|
+test "web_url_decode_invalid_utf8_safe" {
+  // surrogate (%ED%A0%80) 与超上界 (%F7%BF%BF%BF) 不得 abort — 替换 '?'
+  let srv = @src.BioApiServer::new()
+  let r1 = srv.handle_raw("GET /api/health?x=%ED%A0%80 HTTP/1.1\r\n\r\n")
+  assert_true(r1.has_prefix("HTTP/1.1 200 OK\r\n"))
+  let r2 = srv.handle_raw("GET /api/health?x=%F7%BF%BF%BF HTTP/1.1\r\n\r\n")
+  assert_true(r2.has_prefix("HTTP/1.1 200 OK\r\n"))
+  // 合法 UTF-8 仍正确解码
+  let decoded = @src.web_url_decode("%CE%B1")
+  assert_eq(decoded, "α")
+  // overlong 2 字节 (0xC0 0x80 → cp 0) 替换 '?'
+  assert_eq(@src.web_url_decode("%C0%80"), "?")
+}

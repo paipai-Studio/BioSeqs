@@ -292,7 +292,7 @@ pub fn sti_cif_validate_block(block : MmcifDataBlock) -> StiCifValidationReport 
           )
         }
       }
-      // 值域检查
+      // 值域检查 (mmCIF 缺失标记 "." 与 "?" 视为合法缺失, 不参与判定)
       for item in sti_cif_numeric_atom_site() {
         let col = sti_cif_item_col(headers, item)
         if col < 0 {
@@ -300,7 +300,10 @@ pub fn sti_cif_validate_block(block : MmcifDataBlock) -> StiCifValidationReport 
         }
         let mut bad = false
         for row in rows {
-          if col < row.length() && (sti_parse_double(row[col]) is None) {
+          if col < row.length() &&
+            row[col] != "." &&
+            row[col] != "?" &&
+            (sti_parse_double(row[col]) is None) {
             bad = true
             break
           }
@@ -316,12 +319,12 @@ pub fn sti_cif_validate_block(block : MmcifDataBlock) -> StiCifValidationReport 
           )
         }
       }
-      // occupancy ∈ [0,1]
+      // occupancy ∈ [0,1] (缺失标记豁免)
       let occ_col = sti_cif_item_col(headers, "occupancy")
       if occ_col >= 0 {
         let mut bad = false
         for row in rows {
-          if occ_col < row.length() {
+          if occ_col < row.length() && row[occ_col] != "." && row[occ_col] != "?" {
             match sti_parse_double(row[occ_col]) {
               Some(v) => {
                 if v < 0.0 || v > 1.0 {
@@ -343,12 +346,12 @@ pub fn sti_cif_validate_block(block : MmcifDataBlock) -> StiCifValidationReport 
           )
         }
       }
-      // B_iso >= 0
+      // B_iso >= 0 (缺失标记豁免)
       let b_col = sti_cif_item_col(headers, "B_iso_or_equiv")
       if b_col >= 0 {
         let mut bad = false
         for row in rows {
-          if b_col < row.length() {
+          if b_col < row.length() && row[b_col] != "." && row[b_col] != "?" {
             match sti_parse_double(row[b_col]) {
               Some(v) => {
                 if v < 0.0 {
@@ -689,13 +692,13 @@ pub fn sti_pdb_validate(
     }
     ri = ri + 1
   }
-  // ---- 6. 残基编号顺序 ----
+  // ---- 6. 残基编号顺序 (仅同链内比较 — 多链 resseq 重置是 PDB 惯例) ----
   let order_issues : Array[String] = []
   ri = 1
   while ri < n_res {
     let prev = arr.res_ids[res_starts[ri - 1]]
     let cur = arr.res_ids[res_starts[ri]]
-    if cur < prev {
+    if cur < prev && arr.chain_ids[res_starts[ri]] == arr.chain_ids[res_starts[ri - 1]] {
       order_issues.push(
         "residue numbering decreases at \{arr.res_names[res_starts[ri]]}\{cur} (chain \{arr.chain_ids[res_starts[ri]]})",
       )

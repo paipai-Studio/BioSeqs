@@ -445,3 +445,45 @@ test "alphafold_plot_pae_svg_manual_scale" {
   let svg = @src.alphafold_plot_pae(pae, max_value=32.0)
   assert_true(svg.contains("rgb("))
 }
+
+// --- P0 regression: truncated/malformed PAE JSON must raise, not crash -------
+
+///|
+/// 截断/畸形 PAE JSON 输入应受控 raise AlphafoldError 而非数组越界 panic
+/// (此前 "{"/"[[1.0"/"[[" 等输入直接触发 RuntimeError 进程终止).
+fn sti_af_expect_err(payload : String) -> String {
+  let result = @src.alphafold_parse_pae_json(payload) catch {
+    _ => return "raised"
+  }
+  let _ = result
+  "returned"
+}
+
+///|
+test "alphafold_pae_json_truncated_inputs_raise" {
+  assert_eq(sti_af_expect_err("{"), "raised")
+  assert_eq(sti_af_expect_err("[[1.0"), "raised")
+  assert_eq(sti_af_expect_err("[["), "raised")
+  assert_eq(sti_af_expect_err("{\"ptm\": 0.5"), "raised")
+  assert_eq(sti_af_expect_err("{\"a\""), "raised")
+  assert_eq(sti_af_expect_err(""), "raised")
+  assert_eq(sti_af_expect_err("   "), "raised")
+  // 截断但恰好闭合的输入 (哨兵消费) 也判定截断
+  assert_eq(sti_af_expect_err("[[1.0, 2.0"), "raised")
+}
+
+///|
+test "alphafold_pae_json_valid_still_works_after_sentinel" {
+  // 正常输入在哨兵修复后仍解析正确 (next 未消费哨兵)
+  let pae = @src.alphafold_parse_pae_json("[[0.5, 1.2], [1.2, 0.4]]") catch {
+    _ => abort("valid matrix should parse")
+  }
+  assert_eq(pae.n_res, 2)
+  let obj = @src.alphafold_parse_pae_json(
+    "{\"pae\": [[1.0, 2.0], [2.0, 1.0]], \"max_predicted_aligned_error\": 31.75}",
+  ) catch {
+    _ => abort("valid object should parse")
+  }
+  assert_eq(obj.n_res, 2)
+  assert_true(obj.max_predicted_aligned_error is Some(_))
+}
