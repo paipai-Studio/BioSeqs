@@ -442,3 +442,19 @@ test "blosum62_rd_pair_standard_value" {
   assert_eq(m.score("R", "D"), -2)
   assert_eq(m.score("D", "R"), -2)
 }
+
+///|
+test "blosum62_t_row_and_symmetry_snapshot" {
+  // NCBI 标准 BLOSUM62 快照 (T 行 H/I 列此前 -2, V 行 H 列此前 -3)
+  let m = @src.biopython_blosum62()
+  assert_eq(m.score("T", "H"), -1)
+  assert_eq(m.score("H", "T"), -1)
+  assert_eq(m.score("T", "I"), -1)
+  assert_eq(m.score("I", "T"), -1)
+  assert_eq(m.score("V", "H"), -2)
+  assert_eq(m.score("H", "V"), -2)
+  // 对角与常见替换抽查
+  assert_eq(m.score("W", "W"), 11)
+  assert_eq(m.score("C", "C"), 9)
+  assert_eq(m.score("A", "A"), 4)
+}

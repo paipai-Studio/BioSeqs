@@ -176,6 +176,14 @@ pub(all) struct DockResidueScore {
 /// labels 与 receptor 平行, 给出每个受体原子的 (残基名, 残基编号);
 /// 未接触 (12A 外且无贡献) 的残基不出现在结果中. 结果按残基编号升序,
 /// 同编号按残基名字典序.
+/// 打分的逐残基归属.
+///
+/// labels 与 receptor 平行, 给出每个受体原子的 (残基名, 残基编号);
+/// 未接触 (12A 外且无贡献) 的残基不出现在结果中. 结果按残基编号升序,
+/// 同编号按残基名字典序.
+///
+/// 已知限制: labels 无链 ID — 多链受体中不同链的同号残基会被聚合为
+/// 同一结果 (plot 着色亦然); 多链场景请按链拆分 receptor/labels 分次调用.
 pub fn docking_score_per_residue(
   receptor : Array[DockAtom],
   ligand : Array[DockAtom],
@@ -392,6 +400,10 @@ fn dkp_residue_color(v : Double, scale : Double) -> String {
 ///|
 /// 逐残基贡献着色 SVG: 配体-受体接触残基的 CA x/y 投影按贡献着色
 /// (蓝吸引 -> 白中性 -> 红排斥), 无贡献残基灰色, 附双色图例.
+/// 残基打分 CA 投影 SVG (蓝吸引 → 白 → 红排斥 + 色条).
+///
+/// 已知限制: 着色按 res_id 查 score — 多链同号残基相互覆盖 (与
+/// docking_score_per_residue 同源限制, 多链请按链拆分调用).
 pub fn docking_plot_residue_scores(
   array : AtomArray,
   scores : Array[DockResidueScore],
