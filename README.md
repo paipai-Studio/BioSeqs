@@ -875,6 +875,7 @@ MD 轨迹分析另提供与 MDAnalysis 的 Python 对拍基准：`test/python/md
 | **序列设计 / 突变效应预测(ESM zero-shot)** | ESM-1v / ESM-2 (Meier et al. 2021) | `esm_design.mbt`：蛋白质语言模型驱动的突变效应预测与序列设计——**注入式 token 打分器**（`EsmTokenScorer.logits(seq, pos)` 返回 20 AA log-prob，0-based 位置；真实 ESM 推理由宿主提供，模块负责解析/聚合/可视化，离线可测）、**zero-shot 打分**（`esm_zero_shot_score` / `esm_marginal_scores`：Masked-Marginal（掩码前向，论文推荐默认）与 WildType-Marginal 双策略，分数 = log p(mut) − log p(wt)，位点越界/WT 不匹配/非标准残基校验）、**饱和突变扫描**（`esm_saturate`：全位点或子集 × 20 AA 枚举 → `EsmSaturationMatrix`（zero-shot 化行，WT 基线 0），`score_at`/`row`/`summarize` 逐位 best/worst/mean、`top_variants`/`bottom_variants` 排名、`esm_gain_variants`/`esm_deleterious_variants` 热区提取）、**BLOSUM62 代理打分器**（`esm_blosum_proxy_scorer`：BLOSUM half-bit 语义 logits，无 PLM 环境的管道验证，仅 WildTypeMarginal 下语义正确）、**SVG**（饱和矩阵热图 20 AA 行 × 位点列发散色标 红有害→白→蓝有利 + AA/位点标尺、单位点 profile 条形图 WT 标注）；诚实声明：模块不做真实 PLM 推理（打分分辨率与 ESM 无可比性），代理打分器非 PLM，筛查/教学级 |
 | **进化约束打分(GERP/phastCons-lite 计算端)** | GERP++ / phastCons / phyloP | `conservation_scores.mbt`：从 MSA 计算逐列约束打分（补全 genomic_scores.mbt"只存不算"的计算端）——GERP-lite 拒绝打分 RS = tree_length × (1 − H_obs/ln4)（熵代理，诚实声明：GERP++ 为中性树似然差；保守列满分、可变列趋零、gap/N 排除与 min_effective 过滤）、phastCons-lite 保守后验（发射对数似然比：conserved 中心模型 p_keep=0.95 vs 均匀中性，logistic 压缩 0-1）、两状态 Viterbi 解码保守区段（固定转移概率 + 逐位后验均值）、GenomicScores 容器写入闭环（`conservation_to_gscores` + score_at/range_score 检索）、TSV/JSON 导出 |
 | **Web/API 服务化(传输无关 HTTP)** | FastAPI / Flask 服务化惯例（原生 Biotite 缺失） | `web_api.mbt`：结构解析/比对/可视化封装成 HTTP 服务——**传输无关核心**（`web_parse_request` 原始请求文本解析（request line + headers trim + query URL 解码 UTF-8 感知 + body）、`web_render_response` 响应构造、`handle_raw` 字节进字节出为宿主接入点，真实 socket/WASM host 由宿主桥接，与注入式 fetch 客户端惯例互为镜像）、**BioApiServer 内存服务**（结构库 ID 引用 s1/s2... + 轨迹库 t1...、`register_route` 自定义端点、`/a/{id}/b` 通配路由 + 404/405 语义）、**解析域端点**（POST /api/structures 上传 PDB → 摘要 JSON（atoms/residues/chains/mean_bfactor）、GET 列表/单个、GET .../sequence FASTA、DELETE）、**比对域端点**（POST /api/align/tm?ref&mob TM-align JSON、GET /api/align/matrix?ids 批量 TM 矩阵、GET /api/search?query&k top-k 近邻、GET /api/clusters?cutoff 折叠聚类）、**可视化域端点**（GET /api/viz/{id}/ca.svg CA 投影、/api/viz/align.svg 对齐距离 profile、/api/clusters.svg 聚类热图、/api/search.svg 检索条形图，image/svg+xml）、**轨迹域端点**（POST /api/trajectories 多帧 PDB（`>>>>` 分隔）→ GET .../{id}/rmsf.svg / pca.json（含 cosine content）/ fel.svg，复用 flexibility_analysis）；错误统一 JSON {"error":...}；诚实声明：HTTP/1.1 教学级子集（无 chunked/gzip/TLS/并发/鉴权/持久化，内存态重启即失）、CA 提取与 TM-align O(n²) 教学级成本、多帧为自定义分隔格式、筛查/教学/原型级 |
+| **格式互操作: mmCIF 字典校验 + PDB 验证 + 查看器导出** | wwPDB validation / mmCIF dictionary / PyMOL / ChimeraX | `structure_interop.mbt`：格式与互操作三件套——**mmCIF 字典校验**（`sti_cif_validate_dictionary`/`sti_cif_validate_block`：教学级 mmCIF 词典白名单子集——loop 列数一致性、_atom_site 必填 item（group_PDB/id/type_symbol/label_atom_id/label_comp_id/Cartn_xyz/occupancy/B_iso 等 15 项）、数值/值域规则（occupancy ∈ [0,1]、B_iso ≥ 0、group_PDB ∈ {ATOM,HETATM}、非数值 error）、未知 category 警告 + issue 列表（error/warning 分级）与 wwPDB 风格文本报告）、**PDB 验证报告**（`sti_pdb_validate`：格式/完整性层 8 项检查——坐标有限性（NaN/超界）、occupancy 范围、B 因子范围（负 error/>500 警告）、元素字段、标准残基主链原子完整性（CA-only 轨迹自动跳过，含 N/C/O 才检查）、残基编号顺序、未知残基白名单、原子间距冲突复用 structure_validate.detect_clashes → `sti_pdb_report_text`）、**查看器脚本导出**（`sti_export_pymol`(.pml)/`sti_export_chimerax`(.cxc)：load/open + 样式枚举（Cartoon/Sticks/Surface/BallStick）+ 着色枚举（Spectrum/ByChain/ByElement/Single）+ 残基高亮（`sti_merge_resi_ranges` 连续区段自动合并 "5-7,12"）+ 对象名清洗 + 统计注释头）；诚实声明：mmCIF 词典为教学级白名单子集（非官方 mmcif.4.x 万余 item）、PDB 验证不含 RSRZ/进阶几何指标、冲突检测 O(n²) 建议 ≤2000 原子、导出命令为教学级近似映射、筛查/教学/原型级 |
 
 ## 架构设计
 
@@ -883,7 +884,7 @@ MD 轨迹分析另提供与 MDAnalysis 的 Python 对拍基准：`test/python/md
 ```
 IvanAXu/BioSeqs/
 ├── moon.mod                          # 模块配置 (name="IvanAXu/BioSeqs", version=0.1.16)
-├── src/                              # 源代码（1356 个 .mbt 模块）
+├── src/                              # 源代码（1357 个 .mbt 模块）
 │   ├── seq.mbt                       # Bio.Seq 序列对象
 │   ├── seqio.mbt / fasta_io.mbt / ... # 序列 I/O（30+ 种格式）
 │   ├── alignment.mbt / align_*.mbt   # 比对算法 + 20+ 种比对格式严格 API
@@ -903,11 +904,11 @@ IvanAXu/BioSeqs/
 │   ├── umi.mbt / codon_optimizer.mbt / read_simulator.mbt / variant_benchmark.mbt / phylo_clock.mbt / kraken_lite.mbt # 第五、六阶段: UMI/密码子优化/读段模拟/变异检出基准/分子钟/宏基因组丰度
 │   ├── phase_lite.mbt / assembly_graph.mbt / gvcf.mbt / pedigree_qc.mbt / gwas_regression.mbt # 第七阶段: VCF 定相 / 组装图简化与抛光 / gVCF 联合分型 / 家系一致性 QC / GWAS 回归闭环
 │   ├── mutect_lite.mbt / bam_postprocess.mbt / transcript_assembly.mbt / methylation_caller.mbt / foldx_lite.mbt / vg_lite.mbt # 第八阶段: 体细胞变异检出(Mutect2 LOD) / BAM 后处理(fixmate/markdup/BQSR) / 转录本组装(剪接图流) / 甲基化调用器(Bismark extractor) / 蛋白稳定性 ΔΔG(FoldX-lite) / 泛基因组变异图分型(vg-lite)
-│   ├── acmg.mbt / qtlseq.mbt / circrna.mbt / docking.mbt / docking_pocket.mbt / esm_design.mbt / conservation_scores.mbt / structure_search.mbt / flexibility_analysis.mbt / web_api.mbt # 第九阶段: ACMG 2015 临床致病性自动化分级 + ClinVar 摄取 / QTL-seq 混池分离定位(SNP-index) / circRNA 检测(反向剪接 BSJ) / 蛋白-配体刚体对接(Vina-lite) / 打分分解可视化+fpocket 类口袋检测 / ESM zero-shot 突变效应打分+饱和突变扫描 / 进化约束打分(GERP/phastCons-lite) / 结构聚类与检索(TM-align 批量叠合+折叠聚类+近邻搜索) / 轨迹柔性分析(对齐 RMSF+PCA+FEL 自由能景观) / Web/API 服务化(传输无关 HTTP+REST 端点)
+│   ├── acmg.mbt / qtlseq.mbt / circrna.mbt / docking.mbt / docking_pocket.mbt / esm_design.mbt / conservation_scores.mbt / structure_search.mbt / flexibility_analysis.mbt / web_api.mbt / structure_interop.mbt # 第九阶段: ACMG 2015 临床致病性自动化分级 + ClinVar 摄取 / QTL-seq 混池分离定位(SNP-index) / circRNA 检测(反向剪接 BSJ) / 蛋白-配体刚体对接(Vina-lite) / 打分分解可视化+fpocket 类口袋检测 / ESM zero-shot 突变效应打分+饱和突变扫描 / 进化约束打分(GERP/phastCons-lite) / 结构聚类与检索(TM-align 批量叠合+折叠聚类+近邻搜索) / 轨迹柔性分析(对齐 RMSF+PCA+FEL 自由能景观) / Web/API 服务化(传输无关 HTTP+REST 端点) / 格式互操作(mmCIF 字典校验+PDB 验证+PyMOL/ChimeraX 导出)
 │   ├── hla_typing.mbt / sv_caller.mbt # 第十阶段 K 系列: HLA 分型(NGS 读取水平) / 长读长 SV 检测(CIGAR + SA tag)
 │   ├── statistics.mbt / kmeans.mbt / hmm.mbt / neural_network.mbt / ... # ML 与统计
 │   └── utils.mbt / data.mbt / ...    # 通用工具与常量
-├── examples/                         # 示例程序（571 个演示 demo）
+├── examples/                         # 示例程序（572 个演示 demo）
 │   ├── basic_seq/                    # 基础序列操作
 │   ├── seqcode_demo/ / seq_utils_demo/ # SeqUtils 序列工具（gc_fraction/GC123/nt_search/六框翻译/seq3/seq1）
 │   ├── codon_utils_demo/               # CodonUtils 密码子分析（NCBI 27 表/GC123/六框翻译/CAI/Nc Wright 1990/表元数据）
@@ -965,11 +966,11 @@ IvanAXu/BioSeqs/
 │   ├── umi_demo/ / codon_optimizer_demo/ / read_simulator_demo/ / variant_benchmark_demo/ / treetime_demo/ / kraken_lite_demo/ # 第五、六阶段（UMI/密码子优化/读段模拟/变异检出基准/分子钟/TreeTime/宏基因组丰度）
 │   ├── phase_demo/ / assembly_graph_demo/ / gvcf_demo/ / pedigree_qc_demo/ / gwas_regression_demo/ # 第七阶段（读段定相；组装图简化与抛光；gVCF 联合分型；家系一致性 QC；GWAS 回归闭环）
 │   ├── mutect_lite_demo/ / bam_postprocess_demo/ / transcript_assembly_demo/ / methylation_caller_demo/ / foldx_lite_demo/ / vg_lite_demo/ # 第八阶段（体细胞变异检出：LOD/过滤/TMB/VCF/突变签名闭环；BAM 后处理：fixmate/markdup/BQSR 链；转录本组装：junction/贪心流/GTF/FPKM 闭环；甲基化调用：转化读段→逐位点计数→bsseq 统计链闭环；蛋白稳定性：单点 ΔΔG→饱和扫描→文库排名闭环；变异图分型：VCF→图→路径→GT 闭环）
-│   ├── acmg_demo/ / qtlseq_demo/ / circrna_demo/ / docking_demo/ / docking_pocket_demo/ / esm_design_demo/ / conservation_demo/ / structure_search_demo/ / flexibility_analysis_demo/ / web_api_demo/ # 第九阶段（临床变异解读：ClinVar 摄取→证据推导→五级分类→报告闭环；QTL-seq 定位：双池 SNP-index→ΔSNP-index 滑窗→候选区间 BED 闭环；circRNA 检测：BSJ split-read→聚合过滤→circRNA 记录闭环；蛋白对接：口袋检测→构象枚举→能量排名→姿势输出闭环；口袋+打分：打分分解→逐残基归属→α 球口袋→SVG 可视化闭环；序列设计：zero-shot 打分→饱和扫描→top/热区→SVG 闭环；约束打分：MSA→GERP-lite→后验→保守区段→打分容器闭环；结构检索：TM 批量矩阵→折叠聚类→近邻 top-k→SVG 闭环；柔性分析：对齐 RMSF→柔性段→B-factor 验证→PCA→FEL 双盆地→SVG 闭环；Web/API：上传→解析→比对→检索→SVG→轨迹→自定义端点闭环）
+│   ├── acmg_demo/ / qtlseq_demo/ / circrna_demo/ / docking_demo/ / docking_pocket_demo/ / esm_design_demo/ / conservation_demo/ / structure_search_demo/ / flexibility_analysis_demo/ / web_api_demo/ / structure_interop_demo/ # 第九阶段（临床变异解读：ClinVar 摄取→证据推导→五级分类→报告闭环；QTL-seq 定位：双池 SNP-index→ΔSNP-index 滑窗→候选区间 BED 闭环；circRNA 检测：BSJ split-read→聚合过滤→circRNA 记录闭环；蛋白对接：口袋检测→构象枚举→能量排名→姿势输出闭环；口袋+打分：打分分解→逐残基归属→α 球口袋→SVG 可视化闭环；序列设计：zero-shot 打分→饱和扫描→top/热区→SVG 闭环；约束打分：MSA→GERP-lite→后验→保守区段→打分容器闭环；结构检索：TM 批量矩阵→折叠聚类→近邻 top-k→SVG 闭环；柔性分析：对齐 RMSF→柔性段→B-factor 验证→PCA→FEL 双盆地→SVG 闭环；Web/API：上传→解析→比对→检索→SVG→轨迹→自定义端点闭环；互操作：mmCIF 校验→PDB 验证报告→.pml/.cxc 导出闭环）
 │   ├── hla_typing_demo/ / sv_caller_demo/ # 第十阶段 K 系列（HLA 分型：参考序列库→读取比对→GL String 闭环；SV 检测：CIGAR/SA tag→DEL/INS/DUP/INV/BND→深度置信度闭环）
 │   └── ... （更多 examples/*_demo/）
 ├── test/
-│   ├── moonbit/                      # MoonBit 单元测试（992 个测试文件，18576 用例）
+│   ├── moonbit/                      # MoonBit 单元测试（993 个测试文件，18589 用例）
 │   │   ├── bio_seq_test.mbt / seqio_wb_test.mbt / ...
 │   │   ├── alignment_test.mbt / pdb_test.mbt / phylo_test.mbt / ...
 │   │   ├── deseq2_test.mbt / rankprod_test.mbt / seurat_test.mbt / scran_test.mbt / ...
@@ -1006,7 +1007,7 @@ IvanAXu/BioSeqs/
 
 ```bash
 moon build                                              # ✅ 成功
-moon test                                               # ✅ 18576 个测试全部通过（test/moonbit 包）
+moon test                                               # ✅ 18589 个测试全部通过（test/moonbit 包）
 ```
 
 ---
@@ -1041,7 +1042,7 @@ moon test                                               # ✅ 18576 个测试全
 ```bash
 moon build                              # 构建项目（默认 wasm-gc）
 moon build --target native              # 指定后端构建
-moon test                               # 运行全部测试 (18576 个测试用例，test/moonbit 包)
+moon test                               # 运行全部测试 (18589 个测试用例，test/moonbit 包)
 moon test --target native               # 指定后端运行测试
 ```
 
