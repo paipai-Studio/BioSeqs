@@ -447,14 +447,53 @@ test "blosum62_rd_pair_standard_value" {
 test "blosum62_t_row_and_symmetry_snapshot" {
   // NCBI 标准 BLOSUM62 快照 (T 行 H/I 列此前 -2, V 行 H 列此前 -3)
   let m = @src.biopython_blosum62()
-  assert_eq(m.score("T", "H"), -1)
-  assert_eq(m.score("H", "T"), -1)
+  // Biopython 权威值 (此前快照按错误强记忆断言 T-H/H-T/V-H/H-V)
+  assert_eq(m.score("T", "H"), -2)
+  assert_eq(m.score("H", "T"), -2)
   assert_eq(m.score("T", "I"), -1)
   assert_eq(m.score("I", "T"), -1)
-  assert_eq(m.score("V", "H"), -2)
-  assert_eq(m.score("H", "V"), -2)
+  assert_eq(m.score("V", "H"), -3)
+  assert_eq(m.score("H", "V"), -3)
   // 对角与常见替换抽查
   assert_eq(m.score("W", "W"), 11)
   assert_eq(m.score("C", "C"), 9)
   assert_eq(m.score("A", "A"), 4)
+}
+
+///|
+test "pam30_authoritative_snapshot" {
+  // NCBI/Biopython 权威 PAM30 (2026-12-13 重写, 此前为 simplified 杜撰矩阵)
+  let m = @src.biopython_pam30()
+  assert_eq(m.name, "PAM30")
+  // 对角: A=6 R=8 N=8 D=8 C=10 Q=8 E=8 G=6 H=9 I=8 L=7 K=7 M=11 F=9 P=8 S=6 T=6 W=13 Y=10 V=7
+  assert_eq(m.score("A", "A"), 6)
+  assert_eq(m.score("C", "C"), 10)
+  assert_eq(m.score("W", "W"), 13)
+  assert_eq(m.score("H", "H"), 9)
+  assert_eq(m.score("M", "M"), 11)
+  assert_eq(m.score("R", "R"), 8)
+  // 常见替换抽查
+  assert_eq(m.score("F", "W"), -4)
+  assert_eq(m.score("W", "F"), -4)
+  assert_eq(m.score("C", "Y"), -4)
+  assert_eq(m.score("Y", "C"), -4)
+  assert_eq(m.score("T", "V"), -3)
+  assert_eq(m.score("V", "T"), -3)
+  assert_eq(m.score("C", "S"), -3)
+  assert_eq(m.score("S", "C"), -3)
+  // 全矩阵对称性 (20x20 全 190 对)
+  let aa = @src.esm_amino_acids()
+  let mut asym = 0
+  let mut i = 0
+  while i < 20 {
+    let mut j = i + 1
+    while j < 20 {
+      if m.score(aa[i], aa[j]) != m.score(aa[j], aa[i]) {
+        asym = asym + 1
+      }
+      j = j + 1
+    }
+    i = i + 1
+  }
+  assert_eq(asym, 0)
 }
