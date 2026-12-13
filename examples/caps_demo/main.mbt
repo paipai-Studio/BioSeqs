@@ -109,6 +109,50 @@ fn main {
     println("  Blocked in: " + array_to_string(dc.blocked_in()))
   }
 
+  println("")
+  println("=== PCR-RFLP fragment length polymorphism ===")
+  let profiles = m3.fragment_profiles(amp_start=1, amp_end=-1)
+  for p in profiles {
+    let mut cut_str = ""
+    for c in p.cut_positions {
+      if cut_str != "" {
+        cut_str = cut_str + ","
+      }
+      cut_str = cut_str + c.to_string()
+    }
+    let mut frag_str = ""
+    for f in p.fragments {
+      if frag_str != "" {
+        frag_str = frag_str + ","
+      }
+      frag_str = frag_str + f.to_string()
+    }
+    println(
+      "  seq\{p.seq_index}: cuts=[\{cut_str}] fragments=[\{frag_str}] polymorphic=\{p.polymorphic}",
+    )
+  }
+
+  println("")
+  println("=== dCAPS: introduce a mutation, scan for created/destroyed sites ===")
+  // 在野生型首个 G (pos g_pos) 引入 G→A: EcoRI 位点被破坏 (教学演示)
+  let wt = m3.sequences()[0]
+  let mut g_pos = 1
+  let mut idx = 0
+  let g_found = false
+  while idx < wt.length() {
+    if wt.unsafe_get(idx).unsafe_to_char().to_string() == "G" {
+      g_pos = idx + 1
+      break
+    }
+    idx = idx + 1
+  }
+  let _ = g_found
+  let hits = @bio.caps_dcaps_scan(wt, snp_pos=g_pos, mut_base="A")
+  println("  SNP at pos \{g_pos} (G→A): \{hits.length()} differential sites")
+  for h in hits {
+    println("    \{h.enzyme} (\{h.recognition}): \{h.effect} at \{h.cut_pos}")
+  }
+
   println("\n=== Demo Complete ===")
 }
 

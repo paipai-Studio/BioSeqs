@@ -273,3 +273,85 @@ test "caps_no_enzymes" {
   assert_eq(m.dcut_count(), 0)
   assert_eq(m.enzymes().length(), 0)
 }
+
+// --- P10 补全: 片段长度多态性 + dCAPS ----------------------------------------
+
+///|
+test "caps_fragment_profiles_polymorphism" {
+  // seq0/seq1: EcoRI 切点存在; seq2: SNP 破坏 GAATTC → 片段剖面不同
+  let common = "ACGTACGTACGT"
+  let seq0 = common + "GAATTC" + "TTTTTTTTTTTT"
+  let seq1 = common + "GAATTC" + "GGGGGGGGGGGG"
+  let seq2 = common + "GAATTC" + "GAATTCGGGGGG"  // 同样含 GAATTC
+  let enzymes = [
+    @src.restriction_enzyme("EcoRI", "GAATTC", 1, "", ""),
+    @src.restriction_enzyme("BamHI", "GGATCC", 1, "", ""),
+  ]
+  let caps = @src.caps_map([seq0, seq1, seq2], enzymes)
+  let profiles = caps.fragment_profiles(amp_start=1, amp_end=seq0.length())
+  assert_eq(profiles.length(), 3)
+  // seq0/seq1 在切点前有 12bp 片段 (EcoRI 切点位置一致)
+  // seq2 第二个 GAATTC 引入新切点 → 多态
+  let mut poly_count = 0
+  for p in profiles {
+    if p.polymorphic {
+      poly_count = poly_count + 1
+    }
+  }
+  assert_true(poly_count >= 1)
+  // seq0 的切点应含 EcoRI 切点
+  assert_true(profiles[0].cut_positions.length() >= 1)
+}
+
+///|
+test "caps_dcaps_scan_creates_and_destroys" {
+  // WT 含 EcoRI 位点 GAATTC; SNP (G→C at 位点首) 破坏之
+  let wt = "TTTTTTTTGAATTCGGGGGGGG"
+  // SNP 在 GAATTC 的第 1 位 (pos 10): G→A → AAATTC (EcoRI 失效)
+  let hits = @src.caps_dcaps_scan(wt, snp_pos=9, mut_base="A")
+  let mut destroyed = false
+  for h in hits {
+    if h.enzyme == "EcoRI" && h.effect == "destroyed" {
+      destroyed = true
+      assert_eq(h.recognition, "GAATTC")
+    }
+  }
+  assert_true(destroyed)
+  // 反向: 突变创建 BamHI 位点 GGATCC
+  // WT ...GAATTC... 在 pos 13 (T→G): GGAATTC → 含 GGATTC? 非 GGATCC
+  // 直接构造创建场景: WT 无位点, SNP 使 GGATCC 出现
+  let wt2 = "TTTTTTTTGGATCTGGGGGGGG"  // GGATCT (BamHI 差 1 碱基)
+  // GGATCT 位于 pos 9..14, 第 6 碱基 T (pos 14) → C 后形成 GGATCC
+  let hits2 = @src.caps_dcaps_scan(wt2, snp_pos=14, mut_base="C")
+  let mut created = false
+  for h in hits2 {
+    if h.enzyme == "BamHI" && h.effect == "created" {
+      created = true
+      assert_eq(h.recognition, "GGATCC")
+    }
+  }
+  assert_true(created)
+}
+
+///|
+test "caps_dcaps_scan_edge_cases" {
+  let wt = "AAAAAA"
+  // 越界 snp_pos → 受控 SeqError
+  let r1 = try Some(
+    @src.caps_dcaps_scan(wt, snp_pos=0, mut_base="C"),
+  ) catch {
+    _ => None
+  }
+  assert_true(r1 is None)
+  // 多字符 mut_base → 受控 SeqError
+  let r2 = try Some(
+    @src.caps_dcaps_scan(wt, snp_pos=1, mut_base="CC"),
+  ) catch {
+    _ => None
+  }
+  assert_true(r2 is None)
+  // 指定酶集为空 → 无差异
+  let empty_names : Array[String] = []
+  let hits = @src.caps_dcaps_scan(wt, snp_pos=1, mut_base="C", enzymes=Some(empty_names))
+  assert_eq(hits.length(), 0)
+}

@@ -474,3 +474,97 @@ test "TrackFeature - default values" {
   assert_eq(feat.color(), "#FF6B6B")
   assert_eq(feat.shape().to_string(), "rectangle")
 }
+
+// --- P9 补全: GC 曲线轨道 + 环形渲染 ------------------------------------------
+
+///|
+test "gd_gc_skew_known_pattern" {
+  // 前 6 位 GC 富集 (GCGCGC → skew 0), 后 6 位 AT 富集 (AAAAAA → skew 0)
+  // 中间窗口 GTGTAT → G=2 C=1 → skew = 1/3
+  let seq = "GCGCGCGTGTATAAAAAA"
+  let pts = @src.gd_gc_skew(seq, window=6, step=6)
+  assert_true(pts.length() >= 2)
+  // 全 G/C 窗口 skew = 0 (G=C)
+  assert_true(@moonbit.assert_close_e6(pts[0].1, 0.0))
+  // 全 A/T 窗口 skew = 0
+  let mut at_zero = false
+  for kv in pts {
+    if kv.1 == 0.0 && kv.0 > 3.0 {
+      at_zero = true
+    }
+  }
+  assert_true(at_zero)
+}
+
+///|
+test "gd_gc_content_range" {
+  let seq = "GCGCGCGCGCAAAAAAAA"
+  let pts = @src.gd_gc_content(seq, window=6, step=6)
+  assert_true(pts.length() >= 2)
+  assert_true(@moonbit.assert_close_e6(pts[0].1, 1.0))
+  assert_true(@moonbit.assert_close_e6(pts[pts.length() - 1].1, 0.0))
+}
+
+///|
+test "gd_circular_render_with_graph" {
+  // circular 样式 + graph 轨道 → 环形 SVG (此前只有线性渲染)
+  let seq = @src.gd_demo_sequence(400)
+  let diagram = @src.gd_create_diagram("plasmid", 1, 400)
+  // 外部构造 CDS 轨道 (自定义颜色/箭头 feature)
+  let cds_track = @src.Track::new("CDS").add_feature(
+    @src.TrackFeature::new(
+      10,
+      120,
+      strand="+",
+      label="geneA",
+      color="#4DAF4A",
+      shape=@src.gd_arrow_shape(),
+    ),
+  ).add_feature(
+    @src.TrackFeature::new(
+      200,
+      300,
+      strand="-",
+      label="geneB",
+      color="#377EB8",
+      shape=@src.gd_arrow_shape(),
+    ),
+  )
+  // GC skew 曲线轨道
+  let skew = @src.gd_gc_skew(seq, window=50, step=25)
+  let skew_track = @src.Track::new("GC skew").set_graph(
+    @src.DiagramGraph::{
+      points: skew,
+      color: "#2166AC",
+      fill: false,
+      baseline: 0.0,
+    },
+  )
+  // 嵌入轨道 + 环形样式
+  let styled = @src.Diagram::add_track_object(
+    @src.Diagram::add_track_object(diagram, cds_track),
+    skew_track,
+  ).with_style(@src.DiagramStyle::new(circular=true))
+  // 线性渲染仍含 feature 与 graph polyline
+  let svg_linear = styled.to_svg(900, 400)
+  assert_true(svg_linear.contains("geneA"))
+  assert_true(svg_linear.contains("GC skew"))
+  // 环形渲染: 刻度环 circle + feature 弧 path + 曲线 polyline + 图名
+  let circular = styled.to_svg(640, 640)
+  assert_true(circular.contains("<circle"))
+  assert_true(circular.contains("geneA"))
+  assert_true(circular.contains("<path"))
+  assert_true(circular.contains("<polyline"))
+  assert_true(circular.contains("plasmid"))
+}
+
+///|
+test "gd_circular_empty_safe" {
+  let diagram = @src.gd_create_diagram("empty", 1, 100)
+  let styled = @src.Diagram::with_style(
+    diagram,
+    @src.DiagramStyle::new(circular=true),
+  )
+  let svg = styled.to_svg(480, 480)
+  assert_true(svg.contains("<circle"))
+}
