@@ -30,10 +30,9 @@ fn demo_structure() -> @src.Structure {
     )
     i = i + 1
   }
-  @src.Structure::new(
-    id="1ABC",
-    models=[@src.Model::new(id=1, chains=[@src.Chain::new(id='A', residues=residues)])],
-  )
+  @src.Structure::new(id="1ABC", models=[
+    @src.Model::new(id=1, chains=[@src.Chain::new(id='A', residues~)]),
+  ])
 }
 
 ///|

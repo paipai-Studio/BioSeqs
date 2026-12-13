@@ -64,21 +64,9 @@ pub(all) struct StiCifValidationReport {
 /// 无下划线前缀).
 fn sti_cif_known_categories() -> Array[String] {
   [
-    "atom_site",
-    "entry",
-    "entity",
-    "cell",
-    "struct_asym",
-    "chem_comp",
-    "struct",
-    "symmetry",
-    "struct_conf",
-    "struct_sheet",
-    "atom_site_anisotrop",
-    "pdbx_struct_assembly",
-    "pdbx_struct_assembly_gen",
-    "em_entity_assembly",
-    "refine",
+    "atom_site", "entry", "entity", "cell", "struct_asym", "chem_comp", "struct",
+    "symmetry", "struct_conf", "struct_sheet", "atom_site_anisotrop", "pdbx_struct_assembly",
+    "pdbx_struct_assembly_gen", "em_entity_assembly", "refine",
   ]
 }
 
@@ -86,28 +74,19 @@ fn sti_cif_known_categories() -> Array[String] {
 /// _atom_site 必填 item (不含 category 前缀).
 fn sti_cif_required_atom_site() -> Array[String] {
   [
-    "group_PDB",
-    "id",
-    "type_symbol",
-    "label_atom_id",
-    "label_comp_id",
-    "label_asym_id",
-    "label_seq_id",
-    "Cartn_x",
-    "Cartn_y",
-    "Cartn_z",
-    "occupancy",
-    "B_iso_or_equiv",
-    "auth_seq_id",
-    "auth_asym_id",
-    "auth_atom_id",
+    "group_PDB", "id", "type_symbol", "label_atom_id", "label_comp_id", "label_asym_id",
+    "label_seq_id", "Cartn_x", "Cartn_y", "Cartn_z", "occupancy", "B_iso_or_equiv",
+    "auth_seq_id", "auth_asym_id", "auth_atom_id",
   ]
 }
 
 ///|
 /// 必须可解析为数值的 _atom_site item.
 fn sti_cif_numeric_atom_site() -> Array[String] {
-  ["id", "label_seq_id", "label_entity_id", "Cartn_x", "Cartn_y", "Cartn_z", "occupancy", "B_iso_or_equiv", "auth_seq_id"]
+  [
+    "id", "label_seq_id", "label_entity_id", "Cartn_x", "Cartn_y", "Cartn_z", "occupancy",
+    "B_iso_or_equiv", "auth_seq_id",
+  ]
 }
 
 ///|
@@ -157,7 +136,10 @@ fn sti_parse_double(v : String) -> Double? {
   let mut exponent = 0.0
   let mut exp_sign = 1.0
   if i < v.length() &&
-    (v.unsafe_get(i).unsafe_to_char() == 'e' || v.unsafe_get(i).unsafe_to_char() == 'E') {
+    (
+      v.unsafe_get(i).unsafe_to_char() == 'e' ||
+      v.unsafe_get(i).unsafe_to_char() == 'E'
+    ) {
     let mut k = i + 1
     if k < v.length() {
       let sc = v.unsafe_get(k).unsafe_to_char()
@@ -210,7 +192,7 @@ fn sti_cif_has_item(headers : Array[String], item : String) -> Bool {
 
 ///|
 /// item 在 headers 中的列下标 (缺失 -1).
-fn sti_cif_item_col(headers : Array[String], item : String) -> Int {
+fn sti_cif_item_col(headers : Array[String], item : String) -> Int32 {
   let mut col = -1
   let mut i = 0
   while i < headers.length() {
@@ -314,14 +296,12 @@ pub fn sti_cif_validate_block(block : MmcifDataBlock) -> StiCifValidationReport 
     // loop 列数一致性
     for row in rows {
       if headers.length() > 0 && row.length() != headers.length() {
-        issues.push(
-          StiCifIssue::{
-            severity: 0,
-            category: cat,
-            item: "",
-            message: "loop row length \{row.length()} != \{headers.length()} columns",
-          },
-        )
+        issues.push(StiCifIssue::{
+          severity: 0,
+          category: cat,
+          item: "",
+          message: "loop row length \{row.length()} != \{headers.length()} columns",
+        })
         break
       }
     }
@@ -343,25 +323,21 @@ pub fn sti_cif_validate_block(block : MmcifDataBlock) -> StiCifValidationReport 
         a = a + 1
       }
       if dup {
-        issues.push(
-          StiCifIssue::{
-            severity: 0,
-            category: cat,
-            item: "",
-            message: "duplicate loop header",
-          },
-        )
+        issues.push(StiCifIssue::{
+          severity: 0,
+          category: cat,
+          item: "",
+          message: "duplicate loop header",
+        })
       }
       for req in sti_cif_required_atom_site() {
         if !sti_cif_has_item(headers, req) {
-          issues.push(
-            StiCifIssue::{
-              severity: 0,
-              category: cat,
-              item: req,
-              message: "required item missing",
-            },
-          )
+          issues.push(StiCifIssue::{
+            severity: 0,
+            category: cat,
+            item: req,
+            message: "required item missing",
+          })
         }
       }
       // 值域检查 (mmCIF 缺失标记 "." 与 "?" 视为合法缺失, 不参与判定)
@@ -375,20 +351,18 @@ pub fn sti_cif_validate_block(block : MmcifDataBlock) -> StiCifValidationReport 
           if col < row.length() &&
             row[col] != "." &&
             row[col] != "?" &&
-            (sti_parse_double(row[col]) is None) {
+            sti_parse_double(row[col]) is None {
             bad = true
             break
           }
         }
         if bad {
-          issues.push(
-            StiCifIssue::{
-              severity: 0,
-              category: cat,
-              item,
-              message: "non-numeric value in numeric item",
-            },
-          )
+          issues.push(StiCifIssue::{
+            severity: 0,
+            category: cat,
+            item,
+            message: "non-numeric value in numeric item",
+          })
         }
       }
       // occupancy ∈ [0,1] (缺失标记豁免)
@@ -396,27 +370,26 @@ pub fn sti_cif_validate_block(block : MmcifDataBlock) -> StiCifValidationReport 
       if occ_col >= 0 {
         let mut bad = false
         for row in rows {
-          if occ_col < row.length() && row[occ_col] != "." && row[occ_col] != "?" {
+          if occ_col < row.length() &&
+            row[occ_col] != "." &&
+            row[occ_col] != "?" {
             match sti_parse_double(row[occ_col]) {
-              Some(v) => {
+              Some(v) =>
                 // NaN 对比较恒 false — 显式捕获
                 if v != v || v < 0.0 || v > 1.0 {
                   bad = true
                 }
-              }
               None => bad = true
             }
           }
         }
         if bad {
-          issues.push(
-            StiCifIssue::{
-              severity: 0,
-              category: cat,
-              item: "occupancy",
-              message: "occupancy outside [0,1]",
-            },
-          )
+          issues.push(StiCifIssue::{
+            severity: 0,
+            category: cat,
+            item: "occupancy",
+            message: "occupancy outside [0,1]",
+          })
         }
       }
       // B_iso >= 0 (缺失标记豁免)
@@ -426,24 +399,18 @@ pub fn sti_cif_validate_block(block : MmcifDataBlock) -> StiCifValidationReport 
         for row in rows {
           if b_col < row.length() && row[b_col] != "." && row[b_col] != "?" {
             match sti_parse_double(row[b_col]) {
-              Some(v) => {
-                if v != v || v < 0.0 {
-                  bad = true
-                }
-              }
+              Some(v) => if v != v || v < 0.0 { bad = true }
               None => bad = true
             }
           }
         }
         if bad {
-          issues.push(
-            StiCifIssue::{
-              severity: 0,
-              category: cat,
-              item: "B_iso_or_equiv",
-              message: "negative B factor",
-            },
-          )
+          issues.push(StiCifIssue::{
+            severity: 0,
+            category: cat,
+            item: "B_iso_or_equiv",
+            message: "negative B factor",
+          })
         }
       }
       // group_PDB ∈ {ATOM, HETATM}
@@ -451,20 +418,19 @@ pub fn sti_cif_validate_block(block : MmcifDataBlock) -> StiCifValidationReport 
       if g_col >= 0 {
         let mut bad = false
         for row in rows {
-          if g_col < row.length() && !(row[g_col] == "ATOM" || row[g_col] == "HETATM") {
+          if g_col < row.length() &&
+            !(row[g_col] == "ATOM" || row[g_col] == "HETATM") {
             bad = true
             break
           }
         }
         if bad {
-          issues.push(
-            StiCifIssue::{
-              severity: 0,
-              category: cat,
-              item: "group_PDB",
-              message: "value not in {ATOM, HETATM}",
-            },
-          )
+          issues.push(StiCifIssue::{
+            severity: 0,
+            category: cat,
+            item: "group_PDB",
+            message: "value not in {ATOM, HETATM}",
+          })
         }
       }
     }
@@ -486,14 +452,12 @@ pub fn sti_cif_validate_block(block : MmcifDataBlock) -> StiCifValidationReport 
     found
   }
   if !has_atom_site {
-    issues.push(
-      StiCifIssue::{
-        severity: 0,
-        category: "atom_site",
-        item: "",
-        message: "required category missing",
-      },
-    )
+    issues.push(StiCifIssue::{
+      severity: 0,
+      category: "atom_site",
+      item: "",
+      message: "required category missing",
+    })
   }
   // 未知 category 探测 (教学级词典子集之外的常见 category 抽查)
   for extra in ["software", "citation", "diffrn", "reflns", "em_experiment"] {
@@ -502,14 +466,12 @@ pub fn sti_cif_validate_block(block : MmcifDataBlock) -> StiCifValidationReport 
       None => false
     }
     if present && !known_fn(extra) {
-      issues.push(
-        StiCifIssue::{
-          severity: 1,
-          category: extra,
-          item: "",
-          message: "category not in teaching dictionary subset",
-        },
-      )
+      issues.push(StiCifIssue::{
+        severity: 1,
+        category: extra,
+        item: "",
+        message: "category not in teaching dictionary subset",
+      })
     }
   }
   // 统计
@@ -601,15 +563,18 @@ pub(all) struct StiPdbValidationReport {
 /// 标准氨基酸三字母白名单.
 fn sti_std_amino_acids() -> Array[String] {
   [
-    "ALA", "ARG", "ASN", "ASP", "CYS", "GLN", "GLU", "GLY", "HIS", "ILE",
-    "LEU", "LYS", "MET", "PHE", "PRO", "SER", "THR", "TRP", "TYR", "VAL",
+    "ALA", "ARG", "ASN", "ASP", "CYS", "GLN", "GLU", "GLY", "HIS", "ILE", "LEU",
+    "LYS", "MET", "PHE", "PRO", "SER", "THR", "TRP", "TYR", "VAL",
   ]
 }
 
 ///|
 /// 常见非氨基酸配体/水/离子白名单.
 fn sti_common_het() -> Array[String] {
-  ["HOH", "H2O", "DOD", "WAT", "SO4", "PO4", "GOL", "EDO", "ACE", "NME", "CL", "NA", "MG", "ZN", "CA", "K", "FE"]
+  [
+    "HOH", "H2O", "DOD", "WAT", "SO4", "PO4", "GOL", "EDO", "ACE", "NME", "CL", "NA",
+    "MG", "ZN", "CA", "K", "FE",
+  ]
 }
 
 ///|
@@ -670,7 +635,9 @@ pub fn sti_pdb_validate(
     if !(c.x == c.x) || !(c.y == c.y) || !(c.z == c.z) {
       coord_issues.push("atom \{i} (\{arr.names[i]}) has NaN coordinate")
     } else if c.x.abs() > 1.0e8 || c.y.abs() > 1.0e8 || c.z.abs() > 1.0e8 {
-      coord_issues.push("atom \{i} (\{arr.names[i]}) has implausible coordinate magnitude")
+      coord_issues.push(
+        "atom \{i} (\{arr.names[i]}) has implausible coordinate magnitude",
+      )
     }
     i = i + 1
   }
@@ -696,7 +663,9 @@ pub fn sti_pdb_validate(
     } else if b < 0.0 {
       bf_issues.push("atom \{i} (\{arr.names[i]}) negative B factor \{b}")
     } else if b > 500.0 {
-      bf_issues.push("atom \{i} (\{arr.names[i]}) unusually large B factor \{b}")
+      bf_issues.push(
+        "atom \{i} (\{arr.names[i]}) unusually large B factor \{b}",
+      )
     }
     i = i + 1
   }
@@ -773,7 +742,8 @@ pub fn sti_pdb_validate(
   while ri < n_res {
     let prev = arr.res_ids[res_starts[ri - 1]]
     let cur = arr.res_ids[res_starts[ri]]
-    if cur < prev && arr.chain_ids[res_starts[ri]] == arr.chain_ids[res_starts[ri - 1]] {
+    if cur < prev &&
+      arr.chain_ids[res_starts[ri]] == arr.chain_ids[res_starts[ri - 1]] {
       order_issues.push(
         "residue numbering decreases at \{arr.res_names[res_starts[ri]]}\{cur} (chain \{arr.chain_ids[res_starts[ri]]})",
       )
@@ -813,78 +783,62 @@ pub fn sti_pdb_validate(
   }
   // ---- 组装报告 ----
   let checks : Array[StiPdbCheck] = []
-  checks.push(
-    StiPdbCheck::{
-      name: "coordinates_finite",
-      passed: coord_issues.length() == 0,
-      n_errors: coord_issues.length(),
-      n_warnings: 0,
-      issues: coord_issues,
-    },
-  )
-  checks.push(
-    StiPdbCheck::{
-      name: "occupancy_range",
-      passed: occ_issues.length() == 0,
-      n_errors: occ_issues.length(),
-      n_warnings: 0,
-      issues: occ_issues,
-    },
-  )
-  checks.push(
-    StiPdbCheck::{
-      name: "bfactor_range",
-      passed: bf_issues.length() == 0,
-      n_errors: bf_issues.length(),
-      n_warnings: 0,
-      issues: bf_issues,
-    },
-  )
-  checks.push(
-    StiPdbCheck::{
-      name: "element_field",
-      passed: true,
-      n_errors: 0,
-      n_warnings: elem_issues.length(),
-      issues: elem_issues,
-    },
-  )
-  checks.push(
-    StiPdbCheck::{
-      name: "backbone_complete",
-      passed: backbone_issues.length() == 0,
-      n_errors: backbone_issues.length(),
-      n_warnings: 0,
-      issues: backbone_issues,
-    },
-  )
-  checks.push(
-    StiPdbCheck::{
-      name: "residue_ordering",
-      passed: true,
-      n_errors: 0,
-      n_warnings: order_issues.length(),
-      issues: order_issues,
-    },
-  )
-  checks.push(
-    StiPdbCheck::{
-      name: "known_residues",
-      passed: true,
-      n_errors: 0,
-      n_warnings: resname_issues.length(),
-      issues: resname_issues,
-    },
-  )
-  checks.push(
-    StiPdbCheck::{
-      name: "steric_clashes",
-      passed: clash_issues.length() == 0,
-      n_errors: clash_issues.length(),
-      n_warnings: 0,
-      issues: clash_issues,
-    },
-  )
+  checks.push(StiPdbCheck::{
+    name: "coordinates_finite",
+    passed: coord_issues.length() == 0,
+    n_errors: coord_issues.length(),
+    n_warnings: 0,
+    issues: coord_issues,
+  })
+  checks.push(StiPdbCheck::{
+    name: "occupancy_range",
+    passed: occ_issues.length() == 0,
+    n_errors: occ_issues.length(),
+    n_warnings: 0,
+    issues: occ_issues,
+  })
+  checks.push(StiPdbCheck::{
+    name: "bfactor_range",
+    passed: bf_issues.length() == 0,
+    n_errors: bf_issues.length(),
+    n_warnings: 0,
+    issues: bf_issues,
+  })
+  checks.push(StiPdbCheck::{
+    name: "element_field",
+    passed: true,
+    n_errors: 0,
+    n_warnings: elem_issues.length(),
+    issues: elem_issues,
+  })
+  checks.push(StiPdbCheck::{
+    name: "backbone_complete",
+    passed: backbone_issues.length() == 0,
+    n_errors: backbone_issues.length(),
+    n_warnings: 0,
+    issues: backbone_issues,
+  })
+  checks.push(StiPdbCheck::{
+    name: "residue_ordering",
+    passed: true,
+    n_errors: 0,
+    n_warnings: order_issues.length(),
+    issues: order_issues,
+  })
+  checks.push(StiPdbCheck::{
+    name: "known_residues",
+    passed: true,
+    n_errors: 0,
+    n_warnings: resname_issues.length(),
+    issues: resname_issues,
+  })
+  checks.push(StiPdbCheck::{
+    name: "steric_clashes",
+    passed: clash_issues.length() == 0,
+    n_errors: clash_issues.length(),
+    n_warnings: 0,
+    issues: clash_issues,
+  })
   let mut n_err = 0
   let mut passed = true
   for c in checks {
@@ -915,7 +869,9 @@ pub fn sti_pdb_report_text(report : StiPdbValidationReport) -> String {
   sb.write_string("  chains  : \{report.n_chains}\n")
   for c in report.checks {
     let tag = if c.passed { "PASS " } else { "FAIL " }
-    sb.write_string("  [\{tag}] \{c.name} (E=\{c.n_errors}, W=\{c.n_warnings})\n")
+    sb.write_string(
+      "  [\{tag}] \{c.name} (E=\{c.n_errors}, W=\{c.n_warnings})\n",
+    )
     for iss in c.issues {
       sb.write_string("        - \{iss}\n")
     }
@@ -989,15 +945,7 @@ pub fn sti_merge_resi_ranges(res_ids : Array[Int32]) -> Array[(Int32, Int32)] {
   for v in res_ids {
     sorted.push(v)
   }
-  sorted.sort_by(fn(a, b) {
-    if a < b {
-      -1
-    } else if a > b {
-      1
-    } else {
-      0
-    }
-  })
+  sorted.sort_by(fn(a, b) { if a < b { -1 } else if a > b { 1 } else { 0 } })
   let out : Array[(Int32, Int32)] = []
   let mut i = 0
   while i < sorted.length() {
@@ -1058,14 +1006,20 @@ fn sti_sanitize_name(name : String) -> String {
 }
 
 ///|
-/// 从 AtomArray 收集链 ID (保持首现顺序).
-fn sti_chain_list(arr : AtomArray) -> Array[Char] {
-  let out : Array[Char] = []
+/// 从 AtomArray 收集链 ID 文本 (保持首现顺序, 逗号分隔) — 返回 String
+/// 避免 Array 插值触发已废弃的 Show 约定.
+fn sti_chain_list(arr : AtomArray) -> String {
   let starts = arr.get_chain_starts()
-  for s in starts {
-    out.push(arr.chain_ids[s])
+  let out = StringBuilder()
+  let mut i = 0
+  while i < starts.length() {
+    if i > 0 {
+      out.write_char(',')
+    }
+    out.write_char(arr.chain_ids[starts[i]])
+    i = i + 1
   }
-  out
+  out.to_string()
 }
 
 ///|
@@ -1086,9 +1040,7 @@ pub fn sti_export_pymol(arr : AtomArray, options~ : StiExportOptions) -> String 
   match options.style {
     Cartoon => sb.write_string("show cartoon, \{obj}\n")
     Sticks => sb.write_string("show sticks, \{obj}\n")
-    Surface => {
-      sb.write_string("show surface, \{obj}\n")
-    }
+    Surface => sb.write_string("show surface, \{obj}\n")
     BallStick => {
       sb.write_string("show spheres, \{obj}\n")
       sb.write_string("show sticks, \{obj}\n")
@@ -1116,12 +1068,17 @@ pub fn sti_export_pymol(arr : AtomArray, options~ : StiExportOptions) -> String 
 
 ///|
 /// 导出 ChimeraX `.cxc` 脚本.
-pub fn sti_export_chimerax(arr : AtomArray, options~ : StiExportOptions) -> String {
+pub fn sti_export_chimerax(
+  arr : AtomArray,
+  options~ : StiExportOptions,
+) -> String {
   let obj = sti_sanitize_name(options.object_name)
-  let label = sti_sanitize_name(options.highlight_label)
+  // ChimeraX 选择语法用模型名而非自定义标签 — highlight_label 不适用
   let color = sti_sanitize_name(options.single_color)
   let sb = StringBuilder()
-  sb.write_string("# ChimeraX script generated by BioSeqs (structure_interop)\n")
+  sb.write_string(
+    "# ChimeraX script generated by BioSeqs (structure_interop)\n",
+  )
   sb.write_string(
     "# chains: \{sti_chain_list(arr)}  atoms: \{arr.len()}  residues: \{arr.get_residue_starts().length()}\n",
   )
@@ -1130,12 +1087,8 @@ pub fn sti_export_chimerax(arr : AtomArray, options~ : StiExportOptions) -> Stri
   match options.style {
     Cartoon => sb.write_string("style protein cartoon\n")
     Sticks => sb.write_string("style stick\n")
-    Surface => {
-      sb.write_string("surface\n")
-    }
-    BallStick => {
-      sb.write_string("style ball\n")
-    }
+    Surface => sb.write_string("surface\n")
+    BallStick => sb.write_string("style ball\n")
   }
   // 着色 (ChimeraX: rainbow / bychain / byelement / color <name>)
   match options.coloring {
@@ -1147,9 +1100,7 @@ pub fn sti_export_chimerax(arr : AtomArray, options~ : StiExportOptions) -> Stri
   // 高亮
   if options.highlight_resi.length() > 0 {
     let ranges = sti_merge_resi_ranges(options.highlight_resi)
-    sb.write_string(
-      "select add #\{obj}:\{sti_ranges_text(ranges)}\n",
-    )
+    sb.write_string("select add #\{obj}:\{sti_ranges_text(ranges)}\n")
     sb.write_string("style sel stick\n")
     sb.write_string("color sel orange\n")
   }

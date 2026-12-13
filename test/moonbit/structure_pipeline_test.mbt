@@ -26,10 +26,9 @@ fn stp_test_pdb(n : Int32) -> String {
     )
     i = i + 1
   }
-  let st = @src.Structure::new(
-    id="t",
-    models=[@src.Model::new(id=1, chains=[@src.Chain::new(id='A', residues=residues)])],
-  )
+  let st = @src.Structure::new(id="t", models=[
+    @src.Model::new(id=1, chains=[@src.Chain::new(id='A', residues~)]),
+  ])
   @src.write_pdb(st)
 }
 
@@ -52,17 +51,18 @@ fn stp_test_fs() -> @src.StpFileSystem {
 
 ///|
 /// 下载任务列表 (root 下 n 个 pdb).
-fn stp_test_specs(n : Int32, root~ : String = "dl") -> Array[@src.StpDownloadSpec] {
+fn stp_test_specs(
+  n : Int32,
+  root~ : String = "dl",
+) -> Array[@src.StpDownloadSpec] {
   let specs : Array[@src.StpDownloadSpec] = []
   let mut i = 1
   while i <= n {
-    specs.push(
-      @src.StpDownloadSpec::{
-        id: "pdb" + i.to_string(),
-        url: "https://files.example.org/pdb" + i.to_string() + ".pdb",
-        dest: root + "/pdb" + i.to_string() + ".pdb",
-      },
-    )
+    specs.push(@src.StpDownloadSpec::{
+      id: "pdb" + i.to_string(),
+      url: "https://files.example.org/pdb" + i.to_string() + ".pdb",
+      dest: root + "/pdb" + i.to_string() + ".pdb",
+    })
     i = i + 1
   }
   specs
@@ -265,7 +265,12 @@ test "stp_journal_pending_and_fs" {
 test "stp_download_all_success_waves" {
   let fs = @src.stp_mem_fs()
   let specs = stp_test_specs(6)
-  let report = @src.stp_batch_download(specs, fs=fs, fetch=stp_test_fetch(), concurrency=2)
+  let report = @src.stp_batch_download(
+    specs,
+    fs~,
+    fetch=stp_test_fetch(),
+    concurrency=2,
+  )
   assert_eq(report.n_total, 6)
   assert_eq(report.n_done, 6)
   assert_eq(report.n_failed, 0)
@@ -293,7 +298,7 @@ test "stp_download_checkpoint_resume" {
   // 首次: pdb3 下载失败
   let r1 = @src.stp_batch_download(
     specs,
-    fs=fs,
+    fs~,
     fetch=stp_test_fetch(fail_urls=["https://files.example.org/pdb3.pdb"]),
     concurrency=2,
     journal_path="jobs/j.tsv",
@@ -309,7 +314,7 @@ test "stp_download_checkpoint_resume" {
   let restored = @src.StpBatchJournal::load(fs, "jobs/j.tsv").unwrap()
   let r2 = @src.stp_batch_download(
     specs,
-    fs=fs,
+    fs~,
     fetch=stp_test_fetch(),
     journal=Some(restored),
     concurrency=2,
@@ -340,7 +345,7 @@ test "stp_download_retry_failed_off" {
   // retry_failed=false → failed 任务不重试; pending 的 pdb3 正常执行
   let report = @src.stp_batch_download(
     specs,
-    fs=fs,
+    fs~,
     fetch=stp_test_fetch(),
     journal=Some(j),
     retry_failed=false,
@@ -350,7 +355,12 @@ test "stp_download_retry_failed_off" {
   assert_eq(report.n_failed, 1)
   assert_eq(report.n_waves, 1)
   // retry_failed=true (默认) → 仅 failed 的 pdb1 重试; pdb2/pdb3 skipped
-  let report2 = @src.stp_batch_download(specs, fs=fs, fetch=stp_test_fetch(), journal=Some(j))
+  let report2 = @src.stp_batch_download(
+    specs,
+    fs~,
+    fetch=stp_test_fetch(),
+    journal=Some(j),
+  )
   assert_eq(report2.n_done, 1)
   assert_eq(report2.n_skipped, 2)
   assert_eq(report2.n_failed, 0)
@@ -363,7 +373,7 @@ test "stp_download_fetch_none_and_edges" {
   let specs = stp_test_specs(2)
   let r = @src.stp_batch_download(
     specs,
-    fs=fs,
+    fs~,
     fetch=fn(_url) { None },
     concurrency=1,
   )
@@ -372,11 +382,16 @@ test "stp_download_fetch_none_and_edges" {
     assert_true(o.error.contains("fetch returned none"))
   }
   // 空 specs
-  let empty = @src.stp_batch_download([], fs=fs, fetch=stp_test_fetch())
+  let empty = @src.stp_batch_download([], fs~, fetch=stp_test_fetch())
   assert_eq(empty.n_total, 0)
   assert_eq(empty.n_waves, 0)
   // concurrency 0 → clamp 1
-  let r2 = @src.stp_batch_download(stp_test_specs(2), fs=fs, fetch=stp_test_fetch(), concurrency=0)
+  let r2 = @src.stp_batch_download(
+    stp_test_specs(2),
+    fs~,
+    fetch=stp_test_fetch(),
+    concurrency=0,
+  )
   assert_eq(r2.n_done, 2)
   assert_eq(r2.n_waves, 2)
 }
@@ -385,7 +400,12 @@ test "stp_download_fetch_none_and_edges" {
 test "stp_download_writes_parseable_pdb" {
   let fs = @src.stp_mem_fs()
   let specs = stp_test_specs(1)
-  let _ = @src.stp_batch_download(specs, fs=fs, fetch=stp_test_fetch(), concurrency=1)
+  let _ = @src.stp_batch_download(
+    specs,
+    fs~,
+    fetch=stp_test_fetch(),
+    concurrency=1,
+  )
   // 下载内容为 3 行 ATOM → 索引扫描应计入 n_atoms=3
   let idx = @src.StpLocalStructureIndex::new(root="dl")
   let _ = idx.scan(fs)
@@ -401,7 +421,10 @@ test "stp_download_writes_parseable_pdb" {
 test "stp_download_journal_none_loads_existing_file" {
   let fs = @src.stp_mem_fs()
   // 预置历史断点 (3 done + 1 failed)
-  let old_j = @src.StpBatchJournal::new(["pdb1", "pdb2", "pdb3", "pdb4"], run_id="old")
+  let old_j = @src.StpBatchJournal::new(
+    ["pdb1", "pdb2", "pdb3", "pdb4"],
+    run_id="old",
+  )
   old_j.mark("pdb1", status="done")
   old_j.mark("pdb2", status="done")
   old_j.mark("pdb3", status="done")
@@ -409,11 +432,11 @@ test "stp_download_journal_none_loads_existing_file" {
   let _ = old_j.save(fs, "jobs/j.tsv")
   // specs 只含失败项 + 调用方忘记 load → load-or-create 不得覆盖历史
   let specs : Array[@src.StpDownloadSpec] = [
-    @src.StpDownloadSpec::{ id: "pdb4", url: "u4", dest: "dl/p4.pdb" },
+    @src.StpDownloadSpec::{ id: "pdb4", url: "u4", dest: "dl/p4.pdb", },
   ]
   let report = @src.stp_batch_download(
     specs,
-    fs=fs,
+    fs~,
     fetch=stp_test_fetch(),
     journal_path="jobs/j.tsv",
     retry_failed=true,
@@ -445,12 +468,11 @@ test "stp_journal_mark_unknown_id_auto_registers" {
   let text = j.save_text()
   assert_true(text.contains("ghost"))
   match @src.StpBatchJournal::load_text(text) {
-    Some(j2) => {
+    Some(j2) =>
       match j2.tasks.get("ghost") {
         Some(st) => assert_eq(st.status, "done")
         None => abort("ghost should be registered")
       }
-    }
     None => abort("journal should restore")
   }
 }

@@ -7,7 +7,10 @@
 
 ///|
 /// 拼接两个坐标集.
-fn tms_join(a : Array[@src.QsPoint], b : Array[@src.QsPoint]) -> Array[@src.QsPoint] {
+fn tms_join(
+  a : Array[@src.QsPoint],
+  b : Array[@src.QsPoint],
+) -> Array[@src.QsPoint] {
   let out : Array[@src.QsPoint] = Array(capacity=a.length() + b.length())
   for p in a {
     out.push(p)
@@ -112,10 +115,7 @@ test "tm_align_rigid_perturbed" {
   assert_true(r.rmsd < 0.9)
   // 双向对称 TM 均值
   assert_true(
-    @moonbit.assert_close_e6(
-      r.symmetric_tm(),
-      (r.tm_ref + r.tm_mob) / 2.0,
-    ),
+    @moonbit.assert_close_e6(r.symmetric_tm(), (r.tm_ref + r.tm_mob) / 2.0),
   )
   // 对齐残基数与距离数组平行
   assert_eq(r.aligned_dists.length(), r.n_aligned)
@@ -392,10 +392,7 @@ test "tm_plot_fold_clusters_svg" {
 
 ///|
 test "tm_plot_search_svg" {
-  let library = [
-    @src.tms_sample_helix(20),
-    @src.tms_sample_beta(20),
-  ]
+  let library = [@src.tms_sample_helix(20), @src.tms_sample_beta(20)]
   let hits = @src.tm_neighbor_search(@src.tms_sample_helix(20), library, k=2)
   let svg = @src.tm_plot_search(hits, query_name="4HHB_A")
   assert_true(svg.contains("<svg"))

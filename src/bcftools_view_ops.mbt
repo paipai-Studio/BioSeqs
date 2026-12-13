@@ -124,14 +124,6 @@ pub fn vcf_view_select_region(file : VcfFile, region : String) -> VcfFile {
 }
 
 ///|
-fn vcf_view_qual(rec : VcfRecord) -> Double {
-  match rec.qual {
-    Some(q) => q
-    None => -1.0
-  }
-}
-
-///|
 /// Keep records whose expression result equals `keep_matching`. `-i` passes
 /// `true`, `-e` passes `false`. The expression is parsed once and evaluated
 /// per record with the bcftools semantics implemented in `bcftools_expr.mbt`;

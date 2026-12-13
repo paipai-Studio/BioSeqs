@@ -46,7 +46,11 @@ fn flx_test_bent_helix(n : Int32) -> Array[@src.Vector3] {
 
 ///|
 /// 确定性低频噪声 (相邻残基相关, 模拟构象波动).
-fn flx_test_noise(pts : Array[@src.Vector3], amp : Double, seed : Int32) -> Array[@src.Vector3] {
+fn flx_test_noise(
+  pts : Array[@src.Vector3],
+  amp : Double,
+  seed : Int32,
+) -> Array[@src.Vector3] {
   let out : Array[@src.Vector3] = Array(capacity=pts.length())
   let mut i = 0
   while i < pts.length() {
@@ -209,10 +213,14 @@ test "flx_bfactor_correlation_positive" {
   assert_true(r > 0.98)
   assert_true(rho > 0.98)
   // 反相关
-  let (r2, _) = @src.flx_bfactor_correlation(rmsf, [8.0, 6.0, 5.0, 4.0, 3.0, 2.5, 2.0, 1.0])
+  let (r2, _) = @src.flx_bfactor_correlation(rmsf, [
+    8.0, 6.0, 5.0, 4.0, 3.0, 2.5, 2.0, 1.0,
+  ])
   assert_true(r2 < -0.95)
   // 常数输入 → 0
-  let (r3, rho3) = @src.flx_bfactor_correlation(rmsf, [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0])
+  let (r3, rho3) = @src.flx_bfactor_correlation(rmsf, [
+    1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0,
+  ])
   assert_true(@moonbit.assert_close_e6(r3, 0.0))
   assert_true(@moonbit.assert_close_e6(rho3, 0.0))
 }
@@ -229,7 +237,8 @@ test "flx_pca_two_state_separation" {
   assert_true(pca.eigenvalues.length() >= 1)
   // PC1 方差占比大于 PC2 (满秩轨迹)
   assert_true(
-    pca.variance_explained[0] > (if pca.variance_explained.length() > 1 {
+    pca.variance_explained[0] >
+    (if pca.variance_explained.length() > 1 {
       pca.variance_explained[1]
     } else {
       0.0
@@ -369,9 +378,27 @@ test "flx_fel_single_basin" {
 test "flx_fel_energy_units" {
   let cv1 : Array[Double] = [0.0, 1.0, 2.0, 3.0, 4.0]
   let cv2 : Array[Double] = [0.0, 0.5, 1.0, 1.5, 2.0]
-  let fel_kbt = @src.flx_fel(cv1, cv2, bins=10, energy_unit="kBT", temperature=300.0)
-  let fel_kcal = @src.flx_fel(cv1, cv2, bins=10, energy_unit="kcal/mol", temperature=300.0)
-  let fel_kj = @src.flx_fel(cv1, cv2, bins=10, energy_unit="kJ/mol", temperature=300.0)
+  let fel_kbt = @src.flx_fel(
+    cv1,
+    cv2,
+    bins=10,
+    energy_unit="kBT",
+    temperature=300.0,
+  )
+  let fel_kcal = @src.flx_fel(
+    cv1,
+    cv2,
+    bins=10,
+    energy_unit="kcal/mol",
+    temperature=300.0,
+  )
+  let fel_kj = @src.flx_fel(
+    cv1,
+    cv2,
+    bins=10,
+    energy_unit="kJ/mol",
+    temperature=300.0,
+  )
   // kBT=1, kcal ≈ 0.5932, kJ ≈ 2.494
   assert_true(@moonbit.assert_close_e6(fel_kbt.kbt, 1.0))
   assert_true(fel_kcal.kbt > 0.59 && fel_kcal.kbt < 0.60)
@@ -429,7 +456,7 @@ test "flx_plot_fel_svg" {
   }
   let fel = @src.flx_fel(cv1, cv2, bins=24, energy_unit="kBT")
   let minima = @src.flx_fel_minima(fel, barrier=2.0)
-  let svg = @src.flx_plot_fel(fel, minima=minima, cv1_name="PC1", cv2_name="PC2")
+  let svg = @src.flx_plot_fel(fel, minima~, cv1_name="PC1", cv2_name="PC2")
   assert_true(svg.contains("<svg"))
   assert_true(svg.contains("rect"))
   assert_true(svg.contains("line"))
@@ -477,11 +504,7 @@ test "atomarray_flex_pca_and_fel_traj" {
   let frames : Array[@src.AtomArray] = []
   let mut f = 0
   while f < 16 {
-    let base = if f < 8 {
-      flx_test_helix(18)
-    } else {
-      flx_test_bent_helix(18)
-    }
+    let base = if f < 8 { flx_test_helix(18) } else { flx_test_bent_helix(18) }
     frames.push(flx_test_ca_frame(flx_test_noise(base, 0.1, f)))
     f = f + 1
   }
@@ -489,7 +512,8 @@ test "atomarray_flex_pca_and_fel_traj" {
   assert_eq(pca.n_frames, 16)
   assert_true(pca.variance_explained.length() >= 1)
   assert_true(
-    pca.variance_explained[0] > (if pca.variance_explained.length() > 1 {
+    pca.variance_explained[0] >
+    (if pca.variance_explained.length() > 1 {
       pca.variance_explained[1]
     } else {
       0.0
@@ -634,9 +658,9 @@ test "flx_ms_all_16_cases_no_nan" {
   let values = [0.0, 10.0]
   let mut vi = 0
   while vi < 16 {
-    let b = values[(vi / 8) % 2]
-    let r = values[(vi / 4) % 2]
-    let t = values[(vi / 2) % 2]
+    let b = values[vi / 8 % 2]
+    let r = values[vi / 4 % 2]
+    let t = values[vi / 2 % 2]
     let q = values[vi % 2]
     let fel = flx_ms_grid(b, r, t, q)
     let svg = @src.flx_plot_fel(fel, minima=[], cv1_name="PC1", cv2_name="PC2")

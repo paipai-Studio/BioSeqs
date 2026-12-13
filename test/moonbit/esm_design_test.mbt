@@ -298,29 +298,37 @@ test "esm_gain_and_deleterious_variants" {
 test "esm_blosum_proxy_scorer" {
   let scorer = @src.esm_blosum_proxy_scorer()
   // MaskedMarginal 下 proxy 必须报错 (mask 占位无法读出野生型)
-  let masked_result = try Some(
-    @src.esm_zero_shot_score(scorer, "AKL", 1, "R"),
-  ) catch {
+  let masked_result = Some(@src.esm_zero_shot_score(scorer, "AKL", 1, "R")) catch {
     _ => None
   }
   assert_true(masked_result is None)
   // WildTypeMarginal 下语义正确: WT A at position 1:
   // logits[A] = 4/2 = 2.0, logits[R] = -1/2 = -0.5
-  let score = @src.esm_zero_shot_score(scorer, "AKL", 1, "R", strategy=WildTypeMarginal) catch {
+  let score = @src.esm_zero_shot_score(
+    scorer,
+    "AKL",
+    1,
+    "R",
+    strategy=WildTypeMarginal,
+  ) catch {
     _ => abort("valid mutation should score")
   }
   assert_true(@moonbit.assert_close_e6(score, -0.5 - 2.0))
   // mutation to a conserved-like residue (A->V, BLOSUM62 = 0 for A-V? no:
   // A row: V = 0) scores (0 - 4)/2 = -2.0
-  let score_v = @src.esm_zero_shot_score(scorer, "AKL", 1, "V", strategy=WildTypeMarginal) catch {
+  let score_v = @src.esm_zero_shot_score(
+    scorer,
+    "AKL",
+    1,
+    "V",
+    strategy=WildTypeMarginal,
+  ) catch {
     _ => abort("valid mutation should score")
   }
   assert_true(@moonbit.assert_close_e6(score_v, 0.0 - 2.0))
   // masked-marginal proxy: the proxy cannot read the WT residue from the
   // masked sequence's '-' — 现在受控 raise (此前静默回退 A 行产出错误打分)
-  let masked_result = try Some(
-    @src.esm_zero_shot_score(scorer, "AKL", 1, "R"),
-  ) catch {
+  let masked_result = Some(@src.esm_zero_shot_score(scorer, "AKL", 1, "R")) catch {
     _ => None
   }
   assert_true(masked_result is None)
@@ -376,7 +384,13 @@ test "esm_blosum_proxy_masked_position_raises" {
   assert_true(sti_esm_proxy_masked_raises())
   // WildTypeMarginal 下语义正确: G->V = (S(G,V)-S(G,G))/2 = (-3-6)/2 = -4.5
   let scorer = @src.esm_blosum_proxy_scorer()
-  let s = @src.esm_zero_shot_score(scorer, "GKL", 1, "V", strategy=WildTypeMarginal) catch {
+  let s = @src.esm_zero_shot_score(
+    scorer,
+    "GKL",
+    1,
+    "V",
+    strategy=WildTypeMarginal,
+  ) catch {
     _ => abort("WT marginal should not raise")
   }
   assert_true(@moonbit.assert_close_e6(s, -4.5))
@@ -385,7 +399,7 @@ test "esm_blosum_proxy_masked_position_raises" {
 ///|
 test "esm_blosum_proxy_invalid_residue_raises" {
   let scorer = @src.esm_blosum_proxy_scorer()
-  let result = try Some(
+  let result = Some(
     @src.esm_zero_shot_score(scorer, "GXL", 1, "V", strategy=WildTypeMarginal),
   ) catch {
     _ => None

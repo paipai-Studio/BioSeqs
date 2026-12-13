@@ -147,11 +147,9 @@ fn flx_kabsch_align(
 /// 平均结构 (逐原子坐标平均).
 fn flx_mean_structure(frames : Array[Array[Vector3]]) -> Array[Vector3] {
   let n_frames = frames.length()
-  let mean : Array[Vector3] = Array(capacity=if n_frames > 0 {
-    frames[0].length()
-  } else {
-    0
-  })
+  let mean : Array[Vector3] = Array(
+    capacity=if n_frames > 0 { frames[0].length() } else { 0 },
+  )
   if n_frames == 0 {
     return mean
   }
@@ -219,7 +217,7 @@ fn flx_spearman(a : Array[Double], b : Array[Double]) -> Double {
   }
   // 平均秩
   fn avg_ranks(v : Array[Double]) -> Array[Double] {
-    let order : Array[Int] = Array(capacity=n)
+    let order : Array[Int32] = Array(capacity=n)
     let mut i = 0
     while i < n {
       order.push(i)
@@ -319,7 +317,7 @@ pub fn flx_rmsf_aligned(
       frame_rmsds: [],
       mean_structure: [],
       n_atoms: 0,
-      n_frames: n_frames,
+      n_frames,
     }
   }
   // 帧长一致化: 帧间长度不一致会越界 — 截断到最短帧 (教学级契约, 混合
@@ -336,7 +334,7 @@ pub fn flx_rmsf_aligned(
       frame_rmsds: [],
       mean_structure: [],
       n_atoms: 0,
-      n_frames: n_frames,
+      n_frames,
     }
   }
   let normalized : Array[Array[Vector3]] = Array(capacity=n_frames)
@@ -435,8 +433,8 @@ pub(all) struct FlxFlexSegment {
   length : Int32
   /// 起始/结束在输入数组中的下标 (多链 res_ids 重复时高亮定位用索引
   /// 而非 res_id 回查).
-  start_idx : Int
-  end_idx : Int
+  start_idx : Int32
+  end_idx : Int32
 }
 
 ///|
@@ -487,16 +485,14 @@ pub fn flx_flexible_segments(
         }
         i = i + 1
       }
-      segs.push(
-        FlxFlexSegment::{
-          start_res: res_ids[start],
-          end_res: res_ids[i - 1],
-          peak_rmsf: peak,
-          length: (i - start),
-          start_idx: start,
-          end_idx: i - 1,
-        },
-      )
+      segs.push(FlxFlexSegment::{
+        start_res: res_ids[start],
+        end_res: res_ids[i - 1],
+        peak_rmsf: peak,
+        length: i - start,
+        start_idx: start,
+        end_idx: i - 1,
+      })
     } else {
       i = i + 1
     }
@@ -704,7 +700,7 @@ pub fn flx_pca(
   let n_frames = frames.length()
   let empty = FlxPcaResult::{
     n_atoms: 0,
-    n_frames: n_frames,
+    n_frames,
     eigenvalues: [],
     variance_explained: [],
     projections: [],
@@ -810,13 +806,7 @@ pub fn flx_pca(
   let ve : Array[Double] = Array(capacity=n_kept)
   let mut k = 0
   while k < n_kept {
-    ve.push(
-      if eig_sum > 0.0 {
-        eigvals[k] / eig_sum
-      } else {
-        0.0
-      },
-    )
+    ve.push(if eig_sum > 0.0 { eigvals[k] / eig_sum } else { 0.0 })
     k = k + 1
   }
   // 投影
@@ -858,7 +848,9 @@ pub fn flx_pca(
     let mut a = 0
     while a < n_atoms {
       let d0 = 3 * a
-      mv.push(Vector3::new(eigvecs[d0][k], eigvecs[d0 + 1][k], eigvecs[d0 + 2][k]))
+      mv.push(
+        Vector3::new(eigvecs[d0][k], eigvecs[d0 + 1][k], eigvecs[d0 + 2][k]),
+      )
       a = a + 1
     }
     mode_vecs.push(mv)
@@ -891,7 +883,9 @@ pub fn flx_cosine_content(proj : Array[Double], mode~ : Int32 = 1) -> Double {
   let mut sum_c2 = 0.0
   let mut t = 0
   while t < t_len {
-    let c = @math.cos(2.0 * @math.PI * mode.to_double() * t.to_double() / t_len_d)
+    let c = @math.cos(
+      2.0 * @math.PI * mode.to_double() * t.to_double() / t_len_d,
+    )
     num = num + proj[t] * c
     sum_x2 = sum_x2 + proj[t] * proj[t]
     sum_c2 = sum_c2 + c * c
@@ -1094,18 +1088,8 @@ pub fn flx_fel(
 ) -> FlxFel {
   // bins 上限 clamp: 网格内存为 bins² — 杜绝任何调用路径的内存放大
   // (web 端点已 clamp 2..=128, 库级兜底 2..=256)
-  let bins = if bins < 2 {
-    bins
-  } else if bins > 256 {
-    256
-  } else {
-    bins
-  }
-  let n = if cv1.length() < cv2.length() {
-    cv1.length()
-  } else {
-    cv2.length()
-  }
+  let bins = if bins < 2 { bins } else if bins > 256 { 256 } else { bins }
+  let n = if cv1.length() < cv2.length() { cv1.length() } else { cv2.length() }
   let kbt = if energy_unit == "kBT" {
     1.0
   } else if energy_unit == "kJ/mol" {
@@ -1196,9 +1180,15 @@ pub fn flx_fel(
         let mut acc = 4.0 * counts[i][j]
         // 完整 3x3 邻域 (8 邻, 权重 1) — 此前漏掉 NE/SW 两对角且归一化
         // 系数错误 (除数 8 对 10c 应为 12)
-        let offsets : Array[(Int, Int)] = [
-          (-1, -1), (-1, 0), (-1, 1), (0, -1),
-          (0, 1), (1, -1), (1, 0), (1, 1),
+        let offsets : Array[(Int32, Int32)] = [
+          (-1, -1),
+          (-1, 0),
+          (-1, 1),
+          (0, -1),
+          (0, 1),
+          (1, -1),
+          (1, 0),
+          (1, 1),
         ]
         for (a, b) in offsets {
           let ni = i + a
@@ -1328,16 +1318,14 @@ pub fn flx_fel_minima(
           }
         }
         if is_min {
-          minima.push(
-            FlxFelMinimum::{
-              bin1: i,
-              bin2: j,
-              cv1: 0.0,
-              cv2: 0.0,
-              energy: fel.energy[i][j],
-              basin_size: 0,
-            },
-          )
+          minima.push(FlxFelMinimum::{
+            bin1: i,
+            bin2: j,
+            cv1: 0.0,
+            cv2: 0.0,
+            energy: fel.energy[i][j],
+            basin_size: 0,
+          })
         }
       }
       j = j + 1
@@ -1355,7 +1343,7 @@ pub fn flx_fel_minima(
     }
   })
   // 洪泛盆地 (BFS, 按 ΔF 阈值) — 不可变字段, 最后一次性构造
-  let owner : Array[Array[Int]] = Array::make(nb, [])
+  let owner : Array[Array[Int32]] = Array::make(nb, [])
   let mut i2 = 0
   while i2 < nb {
     owner[i2] = Array::make(nb, -1)
@@ -1367,7 +1355,7 @@ pub fn flx_fel_minima(
   let out : Array[FlxFelMinimum] = []
   let mut m = 0
   for min in minima {
-    let queue : Array[(Int, Int)] = [(min.bin1, min.bin2)]
+    let queue : Array[(Int32, Int32)] = [(min.bin1, min.bin2)]
     owner[min.bin1][min.bin2] = m
     let mut head = 0
     let mut size = 0
@@ -1399,16 +1387,14 @@ pub fn flx_fel_minima(
         }
       }
     }
-    out.push(
-      FlxFelMinimum::{
-        bin1: min.bin1,
-        bin2: min.bin2,
-        cv1: fel.range1.0 + (min.bin1.to_double() + 0.5) * cv1_span / e0,
-        cv2: fel.range2.0 + (min.bin2.to_double() + 0.5) * cv2_span / e0,
-        energy: min.energy,
-        basin_size: size,
-      },
-    )
+    out.push(FlxFelMinimum::{
+      bin1: min.bin1,
+      bin2: min.bin2,
+      cv1: fel.range1.0 + (min.bin1.to_double() + 0.5) * cv1_span / e0,
+      cv2: fel.range2.0 + (min.bin2.to_double() + 0.5) * cv2_span / e0,
+      energy: min.energy,
+      basin_size: size,
+    })
     m = m + 1
   }
   out
@@ -1422,7 +1408,7 @@ fn flx_ms_segments(
   level : Double,
 ) -> Array[(Double, Double, Double, Double)] {
   let nb = fel.n_bins.to_int()
-  let val = fn(i : Int, j : Int) -> Double {
+  let val = fn(i : Int32, j : Int32) -> Double {
     if i >= 0 && i < nb && j >= 0 && j < nb && fel.sampled[i][j] {
       fel.energy[i][j]
     } else {
@@ -1445,7 +1431,7 @@ fn flx_ms_segments(
         j = j + 1
         continue
       }
-      let c = fn(b : Bool, r : Bool, t : Bool, q : Bool) -> Int {
+      let c = fn(b : Bool, r : Bool, t : Bool, q : Bool) -> Int32 {
         let mut acc = 0
         if b {
           acc = acc + 1
@@ -1768,7 +1754,9 @@ pub fn flx_plot_fel(
 
 ///|
 /// 逐帧提取 CA 坐标 (轨迹帧为 AtomArray 数组, 每帧各自 residue_starts 解析).
-pub fn AtomArray::flex_ca_frames(frames : Array[AtomArray]) -> Array[Array[Vector3]] {
+pub fn AtomArray::flex_ca_frames(
+  frames : Array[AtomArray],
+) -> Array[Array[Vector3]] {
   let out : Array[Array[Vector3]] = Array(capacity=frames.length())
   for fr in frames {
     let cas = fr.filter_ca()

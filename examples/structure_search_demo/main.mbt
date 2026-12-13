@@ -21,7 +21,7 @@ fn joined(
 }
 
 ///|
-fn pad_left(s : String, width : Int) -> String {
+fn pad_left(s : String, width : Int32) -> String {
   let mut out = s
   let mut k = s.length()
   while k < width {
@@ -103,7 +103,9 @@ fn main {
     ci = ci + 1
   }
 
-  println("\n=== 3. Neighbor search: query (helix variant) vs library, top-3 ===")
+  println(
+    "\n=== 3. Neighbor search: query (helix variant) vs library, top-3 ===",
+  )
   let hits = @src.tm_neighbor_search(query, structs, k=3)
   let mut rank = 0
   for nb in hits {
@@ -119,15 +121,21 @@ fn main {
   println(
     "tm_ref=\{r.tm_ref} tm_mob=\{r.tm_mob} rmsd=\{r.rmsd} n_aligned=\{r.n_aligned} iters=\{r.iterations}",
   )
-  println("aligned refs (first 6): \{first6(r.ref_map)} / mobs: \{first6(r.mob_map)}")
+  println(
+    "aligned refs (first 6): \{first6(r.ref_map)} / mobs: \{first6(r.mob_map)}",
+  )
 
-  println("\n=== 4b. Partial homology: 45-residue helix+beta chimera vs library ===")
+  println(
+    "\n=== 4b. Partial homology: 45-residue helix+beta chimera vs library ===",
+  )
   let rp = @src.tm_align(chimera, structs[top.index])
   println(
     "chimera(45) vs \{names[top.index]}(30): n_aligned=\{rp.n_aligned} tm_ref=\{rp.tm_ref} tm_mob=\{rp.tm_mob}",
   )
 
-  println("\n=== 5. AtomArray CA-level pipeline (structure retrieval on PDB-like data) ===")
+  println(
+    "\n=== 5. AtomArray CA-level pipeline (structure retrieval on PDB-like data) ===",
+  )
   let arrs : Array[@src.AtomArray] = []
   for pts in structs {
     let atoms : Array[@src.Atom] = []
@@ -156,10 +164,12 @@ fn main {
     lab_str = lab_str + c2.labels[k].to_string()
     k = k + 1
   }
-  println("AtomArray clustering: \{c2.clusters.length()} clusters (labels \{lab_str}])")
+  println(
+    "AtomArray clustering: \{c2.clusters.length()} clusters (labels \{lab_str}])",
+  )
 
   println("\n=== 6. SVG rendering (sizes) ===")
-  let svg_heat = @src.tm_plot_fold_clusters(c, names=names)
+  let svg_heat = @src.tm_plot_fold_clusters(c, names~)
   let svg_search = @src.tm_plot_search(hits, query_name="chimera_45")
   let svg_align = @src.tm_plot_alignment(
     r,

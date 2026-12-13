@@ -39,13 +39,11 @@ fn main {
     if i == 4 {
       fail_urls.set(url, true)
     }
-    specs.push(
-      @src.StpDownloadSpec::{
-        id: "pdb" + i.to_string(),
-        url,
-        dest: "structures/pdb" + i.to_string() + ".pdb",
-      },
-    )
+    specs.push(@src.StpDownloadSpec::{
+      id: "pdb" + i.to_string(),
+      url,
+      dest: "structures/pdb" + i.to_string() + ".pdb",
+    })
     i = i + 1
   }
   let fs_dyn = fs
@@ -69,7 +67,9 @@ fn main {
     "run 1: total=\{r1.n_total} done=\{r1.n_done} failed=\{r1.n_failed} skipped=\{r1.n_skipped} waves=\{r1.n_waves}",
   )
   for o in r1.outcomes {
-    println("  \{o.id}: \{o.status} (wave \{o.wave}, \{o.bytes} bytes) \{o.error}")
+    println(
+      "  \{o.id}: \{o.status} (wave \{o.wave}, \{o.bytes} bytes) \{o.error}",
+    )
   }
 
   println("\n=== 2. Journal checkpoint (persisted per wave) ===")
@@ -114,18 +114,24 @@ fn main {
     "scan : added=\{scan.added} updated=\{scan.updated} removed=\{scan.removed} unchanged=\{scan.unchanged} total=\{scan.total}",
   )
   let (n_files, total_bytes, n_pdb, n_cif) = idx.stats()
-  println("stats: files=\{n_files} bytes=\{total_bytes} pdb=\{n_pdb} cif=\{n_cif}")
+  println(
+    "stats: files=\{n_files} bytes=\{total_bytes} pdb=\{n_pdb} cif=\{n_cif}",
+  )
   for e in idx.list() {
     println("  \{e.id} [\{e.format}] atoms=\{e.n_atoms} size=\{e.size_bytes}")
   }
   // 增量刷新 (无变化)
   let scan2 = idx.scan(fs_dyn)
-  println("rescan: added=\{scan2.added} updated=\{scan2.updated} unchanged=\{scan2.unchanged}")
+  println(
+    "rescan: added=\{scan2.added} updated=\{scan2.updated} unchanged=\{scan2.unchanged}",
+  )
 
   println("\n=== 5. Load structure from index ===")
   match idx.load_file(fs_dyn, "pdb1") {
     Some(arr) =>
-      println("pdb1 loaded: atoms=\{arr.len()} residues=\{arr.get_residue_starts().length()}")
+      println(
+        "pdb1 loaded: atoms=\{arr.len()} residues=\{arr.get_residue_starts().length()}",
+      )
     None => println("pdb1 load failed")
   }
   match idx.load_file(fs_dyn, "nonexistent") {

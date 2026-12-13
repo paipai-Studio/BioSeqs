@@ -44,7 +44,11 @@ pub fn tms_sample_helix(n : Int32) -> Array[QsPoint] {
   while i < n {
     let theta = i.to_double() * twist
     pts.push(
-      QsPoint::new(r * @math.cos(theta), r * @math.sin(theta), 1.5 * i.to_double()),
+      QsPoint::new(
+        r * @math.cos(theta),
+        r * @math.sin(theta),
+        1.5 * i.to_double(),
+      ),
     )
     i = i + 1
   }
@@ -140,10 +144,7 @@ fn tms_reverse(arr : Array[Int32]) -> Array[Int32] {
 
 ///|
 /// 两组等长对应点的逐对距离.
-fn tms_pair_dists(
-  a : Array[QsPoint],
-  b : Array[QsPoint],
-) -> Array[Double] {
+fn tms_pair_dists(a : Array[QsPoint], b : Array[QsPoint]) -> Array[Double] {
   let out : Array[Double] = Array(capacity=a.length())
   let n = if a.length() < b.length() { a.length() } else { b.length() }
   let mut i = 0
@@ -170,11 +171,11 @@ fn tms_nw(
   let nr = n_ref
   let nm = n_mob
   let dp : Array[Array[Double]] = Array(capacity=(nr + 1).to_int())
-  let bt : Array[Array[Int]] = Array(capacity=(nr + 1).to_int())
+  let bt : Array[Array[Int32]] = Array(capacity=(nr + 1).to_int())
   let mut i = 0
   while i <= nr {
     let row : Array[Double] = Array::make((nm + 1).to_int(), 0.0)
-    let brow : Array[Int] = Array::make((nm + 1).to_int(), 0)
+    let brow : Array[Int32] = Array::make((nm + 1).to_int(), 0)
     row[0] = -gap * i.to_double()
     brow[0] = 2
     dp.push(row)
@@ -306,7 +307,9 @@ fn tms_gapless_best(
   let seed0 = tms_diag_dp(n_ref, n_mob)
   let mut best_ref = seed0.0
   let mut best_mob = seed0.1
-  let mut best_score = tms_eval_pair(ref_pts, mob_pts, best_ref, best_mob, l_max)
+  let mut best_score = tms_eval_pair(
+    ref_pts, mob_pts, best_ref, best_mob, l_max,
+  )
   let mut off = 0
   // 方向 1: ref[off+t] ↔ mob[t]
   while off <= n_ref - l {
@@ -519,13 +522,7 @@ fn tms_fmt2(x : Double) -> String {
 ///|
 /// TM 值 → 蓝白红发散色 (0.0 蓝 #2166AC, 0.5 白 #F7F7F7, 1.0 红 #B2182B).
 fn tms_heat_color(t : Double) -> String {
-  let tc = if t < 0.0 {
-    0.0
-  } else if t > 1.0 {
-    1.0
-  } else {
-    t
-  }
+  let tc = if t < 0.0 { 0.0 } else if t > 1.0 { 1.0 } else { t }
   let u = if tc < 0.5 { tc * 2.0 } else { (tc - 0.5) * 2.0 }
   let r = if tc < 0.5 { 33.0 + 214.0 * u } else { 247.0 - 69.0 * u }
   let g = if tc < 0.5 { 102.0 + 145.0 * u } else { 247.0 - 223.0 * u }
@@ -533,7 +530,7 @@ fn tms_heat_color(t : Double) -> String {
   let ri = @math.floor(r + 0.5).to_int()
   let gi = @math.floor(g + 0.5).to_int()
   let bi = @math.floor(b + 0.5).to_int()
-  let hex = fn(v : Int) -> String {
+  let hex = fn(v : Int32) -> String {
     let h = "0123456789ABCDEF"
     let hi = v / 16
     let lo = v % 16
@@ -749,7 +746,10 @@ pub(all) struct TmsFoldClustering {
 
 ///|
 /// 簇内 medoid 与全对平均 TM.
-fn tms_medoid(tm : Array[Array[Double]], members : Array[Int32]) -> (Int32, Double) {
+fn tms_medoid(
+  tm : Array[Array[Double]],
+  members : Array[Int32],
+) -> (Int32, Double) {
   let k = members.length()
   if k == 1 {
     return (members[0], 1.0)
@@ -780,11 +780,7 @@ fn tms_medoid(tm : Array[Array[Double]], members : Array[Int32]) -> (Int32, Doub
     }
     a = a + 1
   }
-  let mean = if n_pairs == 0 {
-    1.0
-  } else {
-    sum_all / n_pairs.to_double()
-  }
+  let mean = if n_pairs == 0 { 1.0 } else { sum_all / n_pairs.to_double() }
   (rep, mean)
 }
 
@@ -879,7 +875,7 @@ pub fn tm_fold_clusters(
   let n = structs.length()
   let tm = tm_similarity_matrix(structs)
   if n == 0 {
-    return TmsFoldClustering::{ clusters: [], labels: [], tm_matrix: tm }
+    return TmsFoldClustering::{ clusters: [], labels: [], tm_matrix: tm, }
   }
   let dist : Array[Array[Double]] = Array(capacity=n)
   let mut i = 0
@@ -919,15 +915,17 @@ pub fn tm_fold_clusters(
       None => []
     }
     let (rep, mean) = tms_medoid(tm, members)
-    clusters.push(
-      TmsFoldCluster::{ members, representative: rep, mean_tm: mean },
-    )
+    clusters.push(TmsFoldCluster::{
+      members,
+      representative: rep,
+      mean_tm: mean,
+    })
     for m in members {
       labels[m] = ci
     }
     ci = ci + 1
   }
-  TmsFoldClustering::{ clusters, labels, tm_matrix: tm }
+  TmsFoldClustering::{ clusters, labels, tm_matrix: tm, }
 }
 
 // ---------------------------------------------------------------------------
@@ -961,15 +959,13 @@ pub fn tm_neighbor_search(
   let mut j = 0
   while j < library.length() {
     let r = tm_align(query, library[j])
-    cands.push(
-      TmsNeighbor::{
-        index: j,
-        tm: r.tm_ref,
-        tm_sym: (r.tm_ref + r.tm_mob) / 2.0,
-        rmsd: r.rmsd,
-        n_aligned: r.n_aligned,
-      },
-    )
+    cands.push(TmsNeighbor::{
+      index: j,
+      tm: r.tm_ref,
+      tm_sym: (r.tm_ref + r.tm_mob) / 2.0,
+      rmsd: r.rmsd,
+      n_aligned: r.n_aligned,
+    })
     j = j + 1
   }
   cands.sort_by(fn(a, b) {
@@ -1028,7 +1024,10 @@ pub fn AtomArray::ca_qpoints(self : AtomArray) -> Array[QsPoint] {
 ///|
 /// CA 级 TM-align: self 作为 mobile 叠合到参考 `other` (与 superimpose_to
 /// 的 self→target 语义一致). 映射索引为两结构的 CA 序号.
-pub fn AtomArray::tm_align_to(self : AtomArray, other : AtomArray) -> TmAlignResult {
+pub fn AtomArray::tm_align_to(
+  self : AtomArray,
+  other : AtomArray,
+) -> TmAlignResult {
   tm_align(other.ca_qpoints(), self.ca_qpoints())
 }
 
@@ -1064,7 +1063,11 @@ pub fn AtomArray::tm_search(
   library : Array[AtomArray],
   k~ : Int32 = 5,
 ) -> Array[TmsNeighbor] {
-  tm_neighbor_search(self.ca_qpoints(), library.map(fn(a) { a.ca_qpoints() }), k~)
+  tm_neighbor_search(
+    self.ca_qpoints(),
+    library.map(fn(a) { a.ca_qpoints() }),
+    k~,
+  )
 }
 
 // ---------------------------------------------------------------------------
@@ -1091,7 +1094,11 @@ pub fn tm_plot_fold_clusters(
   let cell_w = (width.to_double() - 90.0) / n.to_double()
   let cell_h = (height.to_double() - 120.0) / n.to_double()
   let cell = if cell_w < cell_h {
-    if cell_w < 4.0 { 4.0 } else { cell_w }
+    if cell_w < 4.0 {
+      4.0
+    } else {
+      cell_w
+    }
   } else if cell_h < 4.0 {
     4.0
   } else {
@@ -1342,11 +1349,13 @@ pub fn tm_plot_alignment(
     sb.write_string("</svg>\n")
     return sb.to_string()
   }
-  let d0 = tm_score_d0(if result.ref_len > result.mob_len {
-    result.ref_len
-  } else {
-    result.mob_len
-  })
+  let d0 = tm_score_d0(
+    if result.ref_len > result.mob_len {
+      result.ref_len
+    } else {
+      result.mob_len
+    },
+  )
   let mut dmax = 0.0
   for d in result.aligned_dists {
     if d > dmax {
@@ -1362,7 +1371,7 @@ pub fn tm_plot_alignment(
   let plot_w = width.to_double() - ox - 16.0
   let plot_h = height.to_double() - oy - 40.0
   let denom = if n - 1 > 0 { (n - 1).to_double() } else { 1.0 }
-  let px = fn(k : Int) -> Double { ox + k.to_double() * plot_w / denom }
+  let px = fn(k : Int32) -> Double { ox + k.to_double() * plot_w / denom }
   let py = fn(d : Double) -> Double { oy + (1.0 - d / y_max) * plot_h }
   // d0 参考虚线
   sb.write_string(
@@ -1390,7 +1399,10 @@ pub fn tm_plot_alignment(
     if k > 0 {
       points = points + " "
     }
-    points = points + tms_fmt1(px(k)) + "," + tms_fmt1(py(result.aligned_dists[k]))
+    points = points +
+      tms_fmt1(px(k)) +
+      "," +
+      tms_fmt1(py(result.aligned_dists[k]))
     k = k + 1
   }
   sb.write_string(

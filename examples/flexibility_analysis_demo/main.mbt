@@ -49,7 +49,11 @@ fn bent_helix(n : Int32) -> Array[@src.Vector3] {
 }
 
 ///|
-fn noise(pts : Array[@src.Vector3], amp : Double, seed : Int32) -> Array[@src.Vector3] {
+fn noise(
+  pts : Array[@src.Vector3],
+  amp : Double,
+  seed : Int32,
+) -> Array[@src.Vector3] {
   let out : Array[@src.Vector3] = []
   let mut i = 0
   while i < pts.length() {
@@ -72,7 +76,13 @@ fn ca_frame(pts : Array[@src.Vector3]) -> @src.AtomArray {
   let mut i = 0
   for p in pts {
     atoms.push(
-      @src.Atom::new(name="CA", coord=p, resname="ALA", resseq=i + 1, element="C"),
+      @src.Atom::new(
+        name="CA",
+        coord=p,
+        resname="ALA",
+        resseq=i + 1,
+        element="C",
+      ),
     )
     i = i + 1
   }
@@ -86,11 +96,7 @@ fn main {
   let frames : Array[Array[@src.Vector3]] = []
   let mut f = 0
   while f < n_frames {
-    let base = if f < n_frames / 2 {
-      helix(20)
-    } else {
-      bent_helix(20)
-    }
+    let base = if f < n_frames / 2 { helix(20) } else { bent_helix(20) }
     frames.push(noise(base, 0.12, f))
     f = f + 1
   }
@@ -106,7 +112,9 @@ fn main {
   // CA-only 轨迹: 每残基 1 原子, 逐残基 RMSF = 逐原子 RMSF
   let segs = @src.flx_flexible_segments(res_ids, rmsf.rmsf_per_atom)
   println("frames=\{rmsf.n_frames} atoms=\{rmsf.n_atoms}")
-  println("frame RMSD: first=\{rmsf.frame_rmsds[0]} last=\{rmsf.frame_rmsds[rmsf.frame_rmsds.length() - 1]}")
+  println(
+    "frame RMSD: first=\{rmsf.frame_rmsds[0]} last=\{rmsf.frame_rmsds[rmsf.frame_rmsds.length() - 1]}",
+  )
   let mut peak = 0.0
   let mut peak_idx = 0
   let mut s = 0.0
@@ -167,7 +175,9 @@ fn main {
     }
     mi = mi + 1
   }
-  println("mode-1 mobility: sum=\{mob_sum} (unit eigvec), peak atom \{mob_peak_idx + 1}")
+  println(
+    "mode-1 mobility: sum=\{mob_sum} (unit eigvec), peak atom \{mob_peak_idx + 1}",
+  )
 
   println("\n=== 4. Free energy landscape (PC1 vs PC2) ===")
   let cv1 : Array[Double] = []
@@ -224,7 +234,9 @@ fn main {
       n_real2 = n_real2 + 1
     }
   }
-  println("end-to-end FEL: minima=\{minima2.length()} (basins >= 2 cells: \{n_real2})")
+  println(
+    "end-to-end FEL: minima=\{minima2.length()} (basins >= 2 cells: \{n_real2})",
+  )
   let rg = @src.flx_radius_of_gyration(frames[0])
   println("Rg(state A frame 0) = \{rg} A (helper demo)")
 
@@ -234,19 +246,18 @@ fn main {
     aframes.push(ca_frame(fr))
   }
   let (rmsf2, res_ids2) = @src.AtomArray::flex_rmsf_traj(aframes)
-  println("flex_rmsf_traj: atoms=\{rmsf2.n_atoms} res_ids=\{res_ids2.length()} (first \{res_ids2[0]}, last \{res_ids2[res_ids2.length() - 1]})")
+  println(
+    "flex_rmsf_traj: atoms=\{rmsf2.n_atoms} res_ids=\{res_ids2.length()} (first \{res_ids2[0]}, last \{res_ids2[res_ids2.length() - 1]})",
+  )
   let fel3 = @src.AtomArray::flex_fel_traj(aframes, bins=20, energy_unit="kBT")
-  println("flex_fel_traj: grid=\{fel3.n_bins}x\{fel3.n_bins} minima=\{@src.flx_fel_minima(fel3).length()}")
+  println(
+    "flex_fel_traj: grid=\{fel3.n_bins}x\{fel3.n_bins} minima=\{@src.flx_fel_minima(fel3).length()}",
+  )
 
   println("\n=== 7. SVG rendering (sizes) ===")
   let svg_rmsf = @src.flx_plot_rmsf(res_ids, rmsf.rmsf_per_atom, segments=segs)
   let svg_scatter = @src.flx_plot_pca_scatter(pca)
-  let svg_fel = @src.flx_plot_fel(
-    fel,
-    minima=minima,
-    cv1_name="PC1",
-    cv2_name="PC2",
-  )
+  let svg_fel = @src.flx_plot_fel(fel, minima~, cv1_name="PC1", cv2_name="PC2")
   println("rmsf curve SVG     : \{svg_rmsf.length()} bytes")
   println("pca scatter SVG    : \{svg_scatter.length()} bytes")
   println("fel landscape SVG  : \{svg_fel.length()} bytes")

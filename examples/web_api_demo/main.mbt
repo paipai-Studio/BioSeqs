@@ -29,10 +29,9 @@ fn helix_pdb(n : Int32) -> String {
     )
     i = i + 1
   }
-  let st = @src.Structure::new(
-    id="demo",
-    models=[@src.Model::new(id=1, chains=[@src.Chain::new(id='A', residues=residues)])],
-  )
+  let st = @src.Structure::new(id="demo", models=[
+    @src.Model::new(id=1, chains=[@src.Chain::new(id='A', residues~)]),
+  ])
   @src.write_pdb(st)
 }
 
@@ -74,10 +73,9 @@ fn bent_pdb(n : Int32) -> String {
     )
     i = i + 1
   }
-  let st = @src.Structure::new(
-    id="bent",
-    models=[@src.Model::new(id=1, chains=[@src.Chain::new(id='A', residues=residues)])],
-  )
+  let st = @src.Structure::new(id="bent", models=[
+    @src.Model::new(id=1, chains=[@src.Chain::new(id='A', residues~)]),
+  ])
   @src.write_pdb(st)
 }
 
@@ -108,10 +106,9 @@ fn traj_pdb(n_frames : Int32) -> String {
       )
       i = i + 1
     }
-    let st = @src.Structure::new(
-      id="f" + f.to_string(),
-      models=[@src.Model::new(id=1, chains=[@src.Chain::new(id='A', residues=residues)])],
-    )
+    let st = @src.Structure::new(id="f" + f.to_string(), models=[
+      @src.Model::new(id=1, chains=[@src.Chain::new(id='A', residues~)]),
+    ])
     if f > 0 {
       joined.write_string(">>>>")
     }
@@ -165,12 +162,16 @@ fn main {
   }
 
   println("\n=== 2. TM-align (POST /api/align/tm) ===")
-  let align = srv.handle_raw("POST /api/align/tm?ref=s1&mob=s3 HTTP/1.1\r\n\r\n")
+  let align = srv.handle_raw(
+    "POST /api/align/tm?ref=s1&mob=s3 HTTP/1.1\r\n\r\n",
+  )
   println(status_line(align))
   println(body_of(align))
 
   println("\n=== 3. Batch matrix (GET /api/align/matrix) ===")
-  let matrix = srv.handle_raw("GET /api/align/matrix?ids=s1,s2,s3 HTTP/1.1\r\n\r\n")
+  let matrix = srv.handle_raw(
+    "GET /api/align/matrix?ids=s1,s2,s3 HTTP/1.1\r\n\r\n",
+  )
   println(body_of(matrix))
 
   println("\n=== 4. Neighbor search (GET /api/search) ===")
@@ -184,12 +185,20 @@ fn main {
   println("\n=== 6. SVG visualization endpoints ===")
   let svgs : Array[(String, String)] = [
     ("ca.svg", srv.handle_raw("GET /api/viz/s1/ca.svg HTTP/1.1\r\n\r\n")),
-    ("align.svg", srv.handle_raw("GET /api/viz/align.svg?ref=s1&mob=s3 HTTP/1.1\r\n\r\n")),
+    (
+      "align.svg",
+      srv.handle_raw("GET /api/viz/align.svg?ref=s1&mob=s3 HTTP/1.1\r\n\r\n"),
+    ),
     ("clusters.svg", srv.handle_raw("GET /api/clusters.svg HTTP/1.1\r\n\r\n")),
-    ("search.svg", srv.handle_raw("GET /api/search.svg?query=s3&k=2 HTTP/1.1\r\n\r\n")),
+    (
+      "search.svg",
+      srv.handle_raw("GET /api/search.svg?query=s3&k=2 HTTP/1.1\r\n\r\n"),
+    ),
   ]
   for (name, resp) in svgs {
-    println("\{name}: \{status_line(resp)} (\{resp.length()} bytes, svg=\{resp.contains("<svg")})")
+    println(
+      "\{name}: \{status_line(resp)} (\{resp.length()} bytes, svg=\{resp.contains("<svg")})",
+    )
   }
 
   println("\n=== 7. Trajectory endpoints ===")
@@ -197,31 +206,33 @@ fn main {
     "POST /api/trajectories?name=md_run HTTP/1.1\r\n\r\n" + traj_pdb(8),
   )
   println("upload: \{status_line(traj)} → \{body_of(traj)}")
-  let rmsf = srv.handle_raw("GET /api/trajectories/t1/rmsf.svg HTTP/1.1\r\n\r\n")
+  let rmsf = srv.handle_raw(
+    "GET /api/trajectories/t1/rmsf.svg HTTP/1.1\r\n\r\n",
+  )
   println("rmsf.svg: \{status_line(rmsf)} (\{rmsf.length()} bytes)")
   let pca = srv.handle_raw("GET /api/trajectories/t1/pca.json HTTP/1.1\r\n\r\n")
   println("pca.json: \{body_of(pca)}")
-  let fel = srv.handle_raw("GET /api/trajectories/t1/fel.svg?bins=14 HTTP/1.1\r\n\r\n")
+  let fel = srv.handle_raw(
+    "GET /api/trajectories/t1/fel.svg?bins=14 HTTP/1.1\r\n\r\n",
+  )
   println("fel.svg: \{status_line(fel)} (\{fel.length()} bytes)")
 
   println("\n=== 8. Custom endpoint (register_route) ===")
-  srv.register_route(
-    http_method="GET",
-    path="/api/ping/{word}",
-    handler=fn(req) {
-      let segs = req.path.split("/").collect()
-      let obj : Map[String, @src.JsonValue] = Map([])
-      obj.set(
-        "pong",
-        @src.JsonStr(if segs.length() > 3 { segs[3].to_owned() } else { "" }),
-      )
-      @src.WebResponse::{
-        status: 200,
-        content_type: "application/json",
-        body: @src.json_to_string(@src.JsonObj(obj)),
-      }
-    },
-  )
+  srv.register_route(http_method="GET", path="/api/ping/{word}", handler=fn(
+    req,
+  ) {
+    let segs = req.path.split("/").collect()
+    let obj : Map[String, @src.JsonValue] = Map([])
+    obj.set(
+      "pong",
+      @src.JsonStr(if segs.length() > 3 { segs[3].to_owned() } else { "" }),
+    )
+    @src.WebResponse::{
+      status: 200,
+      content_type: "application/json",
+      body: @src.json_to_string(@src.JsonObj(obj)),
+    }
+  })
   let ping = srv.handle_raw("GET /api/ping/bioseqs HTTP/1.1\r\n\r\n")
   println(status_line(ping))
   println(body_of(ping))

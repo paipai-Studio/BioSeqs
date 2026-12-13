@@ -43,7 +43,7 @@ pub(all) struct StpFileSystem {
   /// 写文本文件 (成功 true).
   write_file : (String, String) -> Bool
   /// 文件字节数 (失败 -1).
-  file_size : (String) -> Int
+  file_size : (String) -> Int32
   /// 文件 mtime (秒; 失败 -1.0).
   file_mtime : (String) -> Double
 }
@@ -135,11 +135,11 @@ pub(all) struct StpIndexEntry {
   /// 格式 ("pdb" 或 "cif").
   format : String
   /// 字节数.
-  size_bytes : Int
+  size_bytes : Int32
   /// mtime (宿主语义).
   mtime : Double
   /// ATOM/HETATM 行计数 (PDB 与 mmCIF 数据行通用).
-  n_atoms : Int
+  n_atoms : Int32
 }
 
 ///|
@@ -172,13 +172,10 @@ pub struct StpLocalStructureIndex {
 
 ///|
 /// 创建空索引.
-pub fn StpLocalStructureIndex::new(root~ : String = "structures") -> StpLocalStructureIndex {
-  StpLocalStructureIndex::{
-    root,
-    entries: Map([]),
-    order: [],
-    n_scans: 0,
-  }
+pub fn StpLocalStructureIndex::new(
+  root~ : String = "structures",
+) -> StpLocalStructureIndex {
+  StpLocalStructureIndex::{ root, entries: Map([]), order: [], n_scans: 0, }
 }
 
 ///|
@@ -203,7 +200,7 @@ fn stp_split_name(file_name : String) -> (String, String)? {
 
 ///|
 /// ATOM/HETATM 前缀行计数 (PDB 与 mmCIF 数据行通用).
-fn stp_count_atom_lines(content : String) -> Int {
+fn stp_count_atom_lines(content : String) -> Int32 {
   let n = content.length()
   let mut count = 0
   let mut line_start = 0
@@ -260,7 +257,7 @@ pub fn StpLocalStructureIndex::scan(
         let size = (fs.file_size)(path)
         let mtime = (fs.file_mtime)(path)
         match self.entries.get(id) {
-          Some(old) => {
+          Some(old) =>
             // 增量: mtime 与 size 均不变则跳过
             if old.mtime == mtime && old.size_bytes == size {
               unchanged = unchanged + 1
@@ -269,36 +266,29 @@ pub fn StpLocalStructureIndex::scan(
                 Some(c) => stp_count_atom_lines(c)
                 None => old.n_atoms
               }
-              self.entries.set(
-                id,
-                StpIndexEntry::{
-                  id,
-                  file_path: path,
-                  format: fmt,
-                  size_bytes: size,
-                  mtime,
-                  n_atoms: meta,
-                },
-              )
-              updated = updated + 1
-            }
-          }
-          None => {
-            let meta = match (fs.read_file)(path) {
-              Some(c) => stp_count_atom_lines(c)
-              None => 0
-            }
-            self.entries.set(
-              id,
-              StpIndexEntry::{
+              self.entries.set(id, StpIndexEntry::{
                 id,
                 file_path: path,
                 format: fmt,
                 size_bytes: size,
                 mtime,
                 n_atoms: meta,
-              },
-            )
+              })
+              updated = updated + 1
+            }
+          None => {
+            let meta = match (fs.read_file)(path) {
+              Some(c) => stp_count_atom_lines(c)
+              None => 0
+            }
+            self.entries.set(id, StpIndexEntry::{
+              id,
+              file_path: path,
+              format: fmt,
+              size_bytes: size,
+              mtime,
+              n_atoms: meta,
+            })
             self.order.push(id)
             added = added + 1
           }
@@ -331,10 +321,10 @@ pub fn StpLocalStructureIndex::scan(
   }
   let removed = removed_ids.length()
   StpScanReport::{
-    added: added,
-    updated: updated,
-    removed: removed,
-    unchanged: unchanged,
+    added,
+    updated,
+    removed,
+    unchanged,
     total: self.order.length(),
   }
 }
@@ -350,7 +340,9 @@ pub fn StpLocalStructureIndex::get(
 
 ///|
 /// 全部条目 (扫描顺序).
-pub fn StpLocalStructureIndex::list(self : StpLocalStructureIndex) -> Array[StpIndexEntry] {
+pub fn StpLocalStructureIndex::list(
+  self : StpLocalStructureIndex,
+) -> Array[StpIndexEntry] {
   let out : Array[StpIndexEntry] = []
   for id in self.order {
     match self.entries.get(id) {
@@ -363,7 +355,9 @@ pub fn StpLocalStructureIndex::list(self : StpLocalStructureIndex) -> Array[StpI
 
 ///|
 /// 索引统计 (文件数 / 总字节 / 格式分布).
-pub fn StpLocalStructureIndex::stats(self : StpLocalStructureIndex) -> (Int32, Int, Int32, Int32) {
+pub fn StpLocalStructureIndex::stats(
+  self : StpLocalStructureIndex,
+) -> (Int32, Int32, Int32, Int32) {
   let entries = self.list()
   let mut total_bytes = 0
   let mut n_pdb = 0
@@ -450,13 +444,19 @@ pub struct StpBatchJournal {
 
 ///|
 /// 新建账本 (全部 pending).
-pub fn StpBatchJournal::new(ids : Array[String], run_id~ : String = "run") -> StpBatchJournal {
-  let j = StpBatchJournal::{ tasks: Map([]), order: [], run_id }
+pub fn StpBatchJournal::new(
+  ids : Array[String],
+  run_id~ : String = "run",
+) -> StpBatchJournal {
+  let j = StpBatchJournal::{ tasks: Map([]), order: [], run_id, }
   for id in ids {
-    j.tasks.set(
+    j.tasks.set(id, StpTaskState::{
       id,
-      StpTaskState::{ id, status: "pending", attempts: 0, error: "", result_ref: "" },
-    )
+      status: "pending",
+      attempts: 0,
+      error: "",
+      result_ref: "",
+    })
     j.order.push(id)
   }
   j
@@ -487,13 +487,24 @@ pub fn StpBatchJournal::mark(
     None => {
       // 未知 id 自动注册 (specs 含 journal 外的新任务时增量生效)
       self.order.push(id)
-      (if status == "done" || status == "failed" { 1 } else { 0 }, error, result_ref)
+      (
+        if status == "done" || status == "failed" {
+          1
+        } else {
+          0
+        },
+        error,
+        result_ref,
+      )
     }
   }
-  self.tasks.set(
+  self.tasks.set(id, StpTaskState::{
     id,
-    StpTaskState::{ id, status, attempts, error: keep_err, result_ref: keep_ref },
-  )
+    status,
+    attempts,
+    error: keep_err,
+    result_ref: keep_ref,
+  })
 }
 
 ///|
@@ -581,7 +592,7 @@ pub fn StpBatchJournal::load_text(text : String) -> StpBatchJournal? {
       break
     }
   }
-  let j = StpBatchJournal::{ tasks: Map([]), order: [], run_id }
+  let j = StpBatchJournal::{ tasks: Map([]), order: [], run_id, }
   let mut any = false
   for line in lines {
     let l = line.to_owned()
@@ -600,10 +611,13 @@ pub fn StpBatchJournal::load_text(text : String) -> StpBatchJournal? {
     }
     let error = if parts.length() > 3 { parts[3].to_owned() } else { "" }
     let result = if parts.length() > 4 { parts[4].to_owned() } else { "" }
-    j.tasks.set(
+    j.tasks.set(id, StpTaskState::{
       id,
-      StpTaskState::{ id, status, attempts: attempts, error, result_ref: result },
-    )
+      status,
+      attempts,
+      error,
+      result_ref: result,
+    })
     j.order.push(id)
     any = true
   }
@@ -659,7 +673,7 @@ pub(all) struct StpDownloadOutcome {
   /// "done" / "failed" / "skipped" (journal 已 done).
   status : String
   /// 写入字节数 (skipped/failed 0).
-  bytes : Int
+  bytes : Int32
   /// 所属 wave (1-based; skipped 0).
   wave : Int32
   /// 失败原因.
@@ -726,27 +740,28 @@ pub fn stp_batch_download(
   let todo : Array[StpDownloadSpec] = []
   for sp in specs {
     match jrn.tasks.get(sp.id) {
-      Some(st) => {
+      Some(st) =>
         if st.status == "done" {
-          outcomes.push(
-            StpDownloadOutcome::{ id: sp.id, status: "skipped", bytes: 0, wave: 0, error: "" },
-          )
+          outcomes.push(StpDownloadOutcome::{
+            id: sp.id,
+            status: "skipped",
+            bytes: 0,
+            wave: 0,
+            error: "",
+          })
           n_skipped = n_skipped + 1
         } else if st.status == "failed" && !retry_failed {
-          outcomes.push(
-            StpDownloadOutcome::{
-              id: sp.id,
-              status: "failed",
-              bytes: 0,
-              wave: 0,
-              error: st.error,
-            },
-          )
+          outcomes.push(StpDownloadOutcome::{
+            id: sp.id,
+            status: "failed",
+            bytes: 0,
+            wave: 0,
+            error: st.error,
+          })
           n_failed = n_failed + 1
         } else {
           todo.push(sp)
         }
-      }
       None => todo.push(sp)
     }
   }
@@ -766,41 +781,35 @@ pub fn stp_batch_download(
           let ok = (fs.write_file)(sp.dest, content)
           if ok {
             jrn.mark(sp.id, status="done", result_ref=sp.dest)
-            outcomes.push(
-              StpDownloadOutcome::{
-                id: sp.id,
-                status: "done",
-                bytes: content.length(),
-                wave: wave,
-                error: "",
-              },
-            )
+            outcomes.push(StpDownloadOutcome::{
+              id: sp.id,
+              status: "done",
+              bytes: content.length(),
+              wave,
+              error: "",
+            })
             n_done = n_done + 1
           } else {
             jrn.mark(sp.id, status="failed", error="write failed: " + sp.dest)
-            outcomes.push(
-              StpDownloadOutcome::{
-                id: sp.id,
-                status: "failed",
-                bytes: 0,
-                wave: wave,
-                error: "write failed",
-              },
-            )
+            outcomes.push(StpDownloadOutcome::{
+              id: sp.id,
+              status: "failed",
+              bytes: 0,
+              wave,
+              error: "write failed",
+            })
             n_failed = n_failed + 1
           }
         }
         None => {
           jrn.mark(sp.id, status="failed", error="fetch returned none")
-          outcomes.push(
-            StpDownloadOutcome::{
-              id: sp.id,
-              status: "failed",
-              bytes: 0,
-              wave: wave,
-              error: "fetch returned none",
-            },
-          )
+          outcomes.push(StpDownloadOutcome::{
+            id: sp.id,
+            status: "failed",
+            bytes: 0,
+            wave,
+            error: "fetch returned none",
+          })
           n_failed = n_failed + 1
         }
       }
@@ -814,9 +823,9 @@ pub fn stp_batch_download(
   }
   StpDownloadReport::{
     n_total: specs.length(),
-    n_done: n_done,
-    n_failed: n_failed,
-    n_skipped: n_skipped,
+    n_done,
+    n_failed,
+    n_skipped,
     n_waves: wave,
     outcomes,
   }

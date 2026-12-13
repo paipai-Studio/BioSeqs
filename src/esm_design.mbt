@@ -534,7 +534,7 @@ pub fn esm_saturate(
       // 去重 (集合语义: 重复位点只扫描一次)
       let deduped : Array[Int32] = []
       for p in list {
-        if !(deduped.contains(p)) {
+        if !deduped.contains(p) {
           deduped.push(p)
         }
       }
@@ -589,12 +589,13 @@ pub fn esm_saturate(
 pub fn esm_blosum_proxy_scorer() -> EsmTokenScorer {
   let m = biopython_blosum62()
   EsmTokenScorer::{
-    logits: fn(seq : String, pos : Int32) -> Array[Double] raise EsmDesignError {
+    logits: fn(
+      seq : String,
+      pos : Int32,
+    ) -> Array[Double] raise EsmDesignError {
       let row : Array[Double] = Array(capacity=20)
       if pos < 0 || pos >= seq.length() {
-        raise EsmDesignError(
-          "blosum proxy scorer: position out of range",
-        )
+        raise EsmDesignError("blosum proxy scorer: position out of range")
       }
       let c = seq.unsafe_get(pos).unsafe_to_char().to_string()
       if c == "-" {

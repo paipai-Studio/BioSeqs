@@ -6,7 +6,11 @@
 
 ///|
 /// 构造单链多残基 CA 结构 → write_pdb 文本 (列格式由 writer 保证).
-fn web_test_pdb(n : Int32, bent~ : Bool = false, name~ : String = "test") -> String {
+fn web_test_pdb(
+  n : Int32,
+  bent~ : Bool = false,
+  name~ : String = "test",
+) -> String {
   let qs = @src.tms_sample_helix(n)
   let pts : Array[@src.Vector3] = []
   for p in qs {
@@ -55,7 +59,7 @@ fn web_test_pdb(n : Int32, bent~ : Bool = false, name~ : String = "test") -> Str
     )
     i = i + 1
   }
-  let chain = @src.Chain::new(id='A', residues=residues)
+  let chain = @src.Chain::new(id='A', residues~)
   let model = @src.Model::new(id=1, chains=[chain])
   let st = @src.Structure::new(id=name, models=[model])
   @src.write_pdb(st)
@@ -101,7 +105,7 @@ fn web_test_traj_pdb() -> String {
       )
       i = i + 1
     }
-    let chain = @src.Chain::new(id='A', residues=residues)
+    let chain = @src.Chain::new(id='A', residues~)
     let model = @src.Model::new(id=1, chains=[chain])
     let st = @src.Structure::new(id="f" + f.to_string(), models=[model])
     frames.push(@src.write_pdb(st))
@@ -185,7 +189,11 @@ test "web_parse_request" {
 
 ///|
 test "web_render_response_format" {
-  let resp = @src.WebResponse::{ status: 200, content_type: "application/json", body: "{}" }
+  let resp = @src.WebResponse::{
+    status: 200,
+    content_type: "application/json",
+    body: "{}",
+  }
   let raw = @src.web_render_response(resp)
   assert_true(raw.has_prefix("HTTP/1.1 200 OK\r\n"))
   assert_true(raw.contains("Content-Type: application/json\r\n"))
@@ -207,10 +215,9 @@ test "web_health_endpoint" {
   assert_true(raw.contains("\"status\":\"ok\""))
   assert_true(raw.contains("BioSeqsTest"))
   match @src.web_parse_request(raw) {
-    Some(req) => {
+    Some(req) =>
       // 响应文本不是请求 — 仅校验 body 提取 (以空行分隔)
       assert_true(req.body.contains("\"status\""))
-    }
     None => abort("response should parse as http-ish text")
   }
 }
@@ -281,17 +288,24 @@ test "web_align_tm_endpoint" {
     "POST /api/align/tm?ref=s1&mob=s1 HTTP/1.1\r\n\r\n",
   )
   assert_true(self_align.has_prefix("HTTP/1.1 200 OK\r\n"))
-  assert_true(self_align.contains("\"tm_sym\":1") || self_align.contains("\"tm_sym\":0.99"))
+  assert_true(
+    self_align.contains("\"tm_sym\":1") ||
+    self_align.contains("\"tm_sym\":0.99"),
+  )
   assert_true(self_align.contains("\"n_aligned\":20"))
   // 直螺旋 vs 弯曲 → 显著低相似
-  let cross = srv.handle_raw("POST /api/align/tm?ref=s1&mob=s2 HTTP/1.1\r\n\r\n")
+  let cross = srv.handle_raw(
+    "POST /api/align/tm?ref=s1&mob=s2 HTTP/1.1\r\n\r\n",
+  )
   assert_true(cross.contains("\"tm_sym\":0.1") == false)
   // 缺参数 → 400
   let bad = srv.handle_raw("POST /api/align/tm HTTP/1.1\r\n\r\n")
   assert_true(bad.has_prefix("HTTP/1.1 400"))
   assert_true(bad.contains("ref"))
   // 未知 id → 404
-  let missing = srv.handle_raw("POST /api/align/tm?ref=s9&mob=s1 HTTP/1.1\r\n\r\n")
+  let missing = srv.handle_raw(
+    "POST /api/align/tm?ref=s9&mob=s1 HTTP/1.1\r\n\r\n",
+  )
   assert_true(missing.has_prefix("HTTP/1.1 404"))
 }
 
@@ -301,7 +315,9 @@ test "web_align_matrix_endpoint" {
   let _ = srv.handle_raw(
     "POST /api/structures?name=helix_B HTTP/1.1\r\n\r\n" + web_test_pdb(20),
   )
-  let raw = srv.handle_raw("GET /api/align/matrix?ids=s1,s2,s3 HTTP/1.1\r\n\r\n")
+  let raw = srv.handle_raw(
+    "GET /api/align/matrix?ids=s1,s2,s3 HTTP/1.1\r\n\r\n",
+  )
   assert_true(raw.has_prefix("HTTP/1.1 200 OK\r\n"))
   // 3x3 矩阵, 对角为 1
   assert_true(raw.contains("\"ids\":[\"s1\",\"s2\",\"s3\"]"))
@@ -340,7 +356,9 @@ test "web_clusters_endpoint" {
   assert_true(raw.contains("\"mean_tm\""))
   // 结构不足 → 400
   let srv2 = @src.BioApiServer::new()
-  let _ = srv2.handle_raw("POST /api/structures HTTP/1.1\r\n\r\n" + web_test_pdb(10))
+  let _ = srv2.handle_raw(
+    "POST /api/structures HTTP/1.1\r\n\r\n" + web_test_pdb(10),
+  )
   let few = srv2.handle_raw("GET /api/clusters HTTP/1.1\r\n\r\n")
   assert_true(few.has_prefix("HTTP/1.1 400"))
 }
@@ -354,7 +372,9 @@ test "web_viz_svg_endpoints" {
   assert_true(ca.has_prefix("HTTP/1.1 200 OK\r\n"))
   assert_true(ca.contains("image/svg+xml"))
   assert_true(ca.contains("<svg"))
-  let align = srv.handle_raw("GET /api/viz/align.svg?ref=s1&mob=s2 HTTP/1.1\r\n\r\n")
+  let align = srv.handle_raw(
+    "GET /api/viz/align.svg?ref=s1&mob=s2 HTTP/1.1\r\n\r\n",
+  )
   assert_true(align.contains("<svg"))
   assert_true(align.contains("polyline"))
   let clusters = srv.handle_raw(
@@ -401,7 +421,9 @@ test "web_traj_pca_and_fel" {
   assert_true(pca.contains("\"eigenvalues\""))
   assert_true(pca.contains("\"variance_explained\""))
   assert_true(pca.contains("\"cosine_content_pc1\""))
-  let fel = srv.handle_raw("GET /api/trajectories/t1/fel.svg?bins=12 HTTP/1.1\r\n\r\n")
+  let fel = srv.handle_raw(
+    "GET /api/trajectories/t1/fel.svg?bins=12 HTTP/1.1\r\n\r\n",
+  )
   assert_true(fel.contains("image/svg+xml"))
   assert_true(fel.contains("<svg"))
   assert_true(fel.contains("FEL"))
@@ -424,17 +446,22 @@ test "web_routing_404_405_and_custom" {
   let bad = srv.handle_raw("GARBAGE")
   assert_true(bad.has_prefix("HTTP/1.1 400"))
   // 自定义端点
-  srv.register_route(
-    http_method="GET",
-    path="/api/echo/{word}",
-    handler=fn(req) {
-      let obj : Map[String, @src.JsonValue] = Map([])
-      // split 保留前导 "/" 产生的空首段: "/api/echo/hello" → ["", "api", "echo", "hello"]
-      let segs = req.path.split("/").collect()
-      obj.set("echo", @src.JsonStr(if segs.length() > 3 { segs[3].to_owned() } else { "" }))
-      @src.WebResponse::{ status: 200, content_type: "application/json", body: @src.json_to_string(@src.JsonObj(obj)) }
-    },
-  )
+  srv.register_route(http_method="GET", path="/api/echo/{word}", handler=fn(
+    req,
+  ) {
+    let obj : Map[String, @src.JsonValue] = Map([])
+    // split 保留前导 "/" 产生的空首段: "/api/echo/hello" → ["", "api", "echo", "hello"]
+    let segs = req.path.split("/").collect()
+    obj.set(
+      "echo",
+      @src.JsonStr(if segs.length() > 3 { segs[3].to_owned() } else { "" }),
+    )
+    @src.WebResponse::{
+      status: 200,
+      content_type: "application/json",
+      body: @src.json_to_string(@src.JsonObj(obj)),
+    }
+  })
   let echo = srv.handle_raw("GET /api/echo/hello HTTP/1.1\r\n\r\n")
   assert_true(echo.contains("\"echo\":\"hello\""))
   // 自定义通配段与内置路由互不干扰
@@ -453,12 +480,12 @@ test "web_fel_bins_clamped_no_crash" {
   // bins=1 (empty 分支) 与 bins=5000 (内存放大) 均不得崩溃
   for bad_bins in ["1", "0", "50000"] {
     let resp = srv.handle_raw(
-      "GET /api/trajectories/t1/fel.svg?bins=" +
-      bad_bins +
-      " HTTP/1.1\r\n\r\n",
+      "GET /api/trajectories/t1/fel.svg?bins=" + bad_bins + " HTTP/1.1\r\n\r\n",
     )
     // clamp 到 [2,128] 后正常渲染或受控 400, 绝不 abort
-    assert_true(resp.has_prefix("HTTP/1.1 200 OK\r\n") || resp.has_prefix("HTTP/1.1 400"))
+    assert_true(
+      resp.has_prefix("HTTP/1.1 200 OK\r\n") || resp.has_prefix("HTTP/1.1 400"),
+    )
   }
 }
 
@@ -496,14 +523,24 @@ test "web_traj_frame_length_mismatch_400" {
     )
     j = j + 1
   }
-  let st1 = @src.Structure::new(
-    id="f1",
-    models=[@src.Model::new(id=1, chains=[@src.Chain::new(id='A', residues=[@src.Residue::new(resname="ALA", chainid='A', resseq=1, atoms=[atoms1[0]])])])],
-  )
-  let st2 = @src.Structure::new(
-    id="f2",
-    models=[@src.Model::new(id=1, chains=[@src.Chain::new(id='A', residues=[@src.Residue::new(resname="ALA", chainid='A', resseq=1, atoms=[atoms2[0]])])])],
-  )
+  let st1 = @src.Structure::new(id="f1", models=[
+    @src.Model::new(id=1, chains=[
+      @src.Chain::new(id='A', residues=[
+        @src.Residue::new(resname="ALA", chainid='A', resseq=1, atoms=[
+          atoms1[0],
+        ]),
+      ]),
+    ]),
+  ])
+  let st2 = @src.Structure::new(id="f2", models=[
+    @src.Model::new(id=1, chains=[
+      @src.Chain::new(id='A', residues=[
+        @src.Residue::new(resname="ALA", chainid='A', resseq=1, atoms=[
+          atoms2[0],
+        ]),
+      ]),
+    ]),
+  ])
   let body = @src.write_pdb(st1) + ">>>>" + @src.write_pdb(st2)
   let resp = srv.handle_raw("POST /api/trajectories HTTP/1.1\r\n\r\n" + body)
   // write_pdb 单残基帧 → CA 数 1 == 1, 一致 → 200; 再构造真正不一致的:
@@ -525,10 +562,9 @@ test "web_traj_frame_length_mismatch_400" {
     )
     m = m + 1
   }
-  let st_multi = @src.Structure::new(
-    id="f4",
-    models=[@src.Model::new(id=1, chains=[@src.Chain::new(id='A', residues=multi)])],
-  )
+  let st_multi = @src.Structure::new(id="f4", models=[
+    @src.Model::new(id=1, chains=[@src.Chain::new(id='A', residues=multi)]),
+  ])
   let body2 = @src.write_pdb(st1) + ">>>>" + @src.write_pdb(st_multi)
   let resp2 = srv.handle_raw("POST /api/trajectories HTTP/1.1\r\n\r\n" + body2)
   assert_true(resp2.has_prefix("HTTP/1.1 400"))
@@ -561,7 +597,10 @@ test "web_parse_request_large_body_correct" {
     body = body + "ATOM      1  CA  ALA A    1       0.000   0.000   0.000\n"
     i = i + 1
   }
-  let raw = "POST /api/structures HTTP/1.1\r\nContent-Length: " + body.length().to_string() + "\r\n\r\n" + body
+  let raw = "POST /api/structures HTTP/1.1\r\nContent-Length: " +
+    body.length().to_string() +
+    "\r\n\r\n" +
+    body
   match @src.web_parse_request(raw) {
     Some(req) => assert_eq(req.body.length(), body.length())
     None => abort("large body should parse")
@@ -571,7 +610,11 @@ test "web_parse_request_large_body_correct" {
 ///|
 test "web_render_response_utf8_content_length" {
   // 非 ASCII body: Content-Length 必须为 UTF-8 字节数 (此前字符数)
-  let resp = @src.WebResponse::{ status: 200, content_type: "application/json", body: "{\"name\":\"αα\"}" }
+  let resp = @src.WebResponse::{
+    status: 200,
+    content_type: "application/json",
+    body: "{\"name\":\"αα\"}",
+  }
   let raw = @src.web_render_response(resp)
   // "αα" UTF-8 4 字节, 字符数 2 → 期望 body 字节数
   // {"name":"αα"} = 11 个 ASCII 字符 + α×2 各 2 字节 = 15 字节 (字符数 13)

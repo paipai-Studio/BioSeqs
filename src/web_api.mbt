@@ -61,7 +61,7 @@ pub(all) struct WebResponse {
 
 ///|
 /// 十六进制字符 → 0-15 (非法返回 -1).
-fn hex_val(c : Char) -> Int {
+fn hex_val(c : Char) -> Int32 {
   if c >= '0' && c <= '9' {
     c.to_int() - 48
   } else if c >= 'a' && c <= 'f' {
@@ -75,7 +75,7 @@ fn hex_val(c : Char) -> Int {
 
 ///|
 /// UTF-8 字节流 → 字符串 (教学级: 1-4 字节前缀解码, 非法序列替换 '?').
-fn web_bytes_to_string(bytes : Array[Int]) -> String {
+fn web_bytes_to_string(bytes : Array[Int32]) -> String {
   let out = StringBuilder()
   let mut i = 0
   while i < bytes.length() {
@@ -85,7 +85,9 @@ fn web_bytes_to_string(bytes : Array[Int]) -> String {
     if b0 < 0x80 {
       out.write_char(b0.unsafe_to_char())
       i = i + 1
-    } else if (b0 & 0xE0) == 0xC0 && i + 1 < bytes.length() && (bytes[i + 1] & 0xC0) == 0x80 {
+    } else if (b0 & 0xE0) == 0xC0 &&
+      i + 1 < bytes.length() &&
+      (bytes[i + 1] & 0xC0) == 0x80 {
       let cp = ((b0 & 0x1F) << 6) | (bytes[i + 1] & 0x3F)
       if cp >= 0x80 {
         out.write_char(cp.unsafe_to_char())
@@ -97,7 +99,9 @@ fn web_bytes_to_string(bytes : Array[Int]) -> String {
       i + 2 < bytes.length() &&
       (bytes[i + 1] & 0xC0) == 0x80 &&
       (bytes[i + 2] & 0xC0) == 0x80 {
-      let cp = ((b0 & 0x0F) << 12) | ((bytes[i + 1] & 0x3F) << 6) | (bytes[i + 2] & 0x3F)
+      let cp = ((b0 & 0x0F) << 12) |
+        ((bytes[i + 1] & 0x3F) << 6) |
+        (bytes[i + 2] & 0x3F)
       if cp >= 0x800 && !(cp >= 0xD800 && cp <= 0xDFFF) {
         out.write_char(cp.unsafe_to_char())
       } else {
@@ -109,7 +113,10 @@ fn web_bytes_to_string(bytes : Array[Int]) -> String {
       (bytes[i + 1] & 0xC0) == 0x80 &&
       (bytes[i + 2] & 0xC0) == 0x80 &&
       (bytes[i + 3] & 0xC0) == 0x80 {
-      let cp = ((b0 & 0x07) << 18) | ((bytes[i + 1] & 0x3F) << 12) | ((bytes[i + 2] & 0x3F) << 6) | (bytes[i + 3] & 0x3F)
+      let cp = ((b0 & 0x07) << 18) |
+        ((bytes[i + 1] & 0x3F) << 12) |
+        ((bytes[i + 2] & 0x3F) << 6) |
+        (bytes[i + 3] & 0x3F)
       if cp >= 0x10000 && cp <= 0x10FFFF {
         out.write_char(cp.unsafe_to_char())
       } else {
@@ -126,7 +133,7 @@ fn web_bytes_to_string(bytes : Array[Int]) -> String {
 
 ///|
 /// 码点 → UTF-8 字节追加.
-fn web_utf8_push(bytes : Array[Int], cp : Int) -> Unit {
+fn web_utf8_push(bytes : Array[Int32], cp : Int32) -> Unit {
   if cp < 0x80 {
     bytes.push(cp)
   } else if cp < 0x800 {
@@ -148,7 +155,7 @@ fn web_utf8_push(bytes : Array[Int], cp : Int) -> Unit {
 /// 路径段解码: 仅 %XX (RFC 3986 — path 段中 '+' 是字面量, 不同于
 /// query 的 form 编码). UTF-8 感知同 web_url_decode.
 pub fn web_path_decode(s : String) -> String {
-  let bytes : Array[Int] = []
+  let bytes : Array[Int32] = []
   let mut i = 0
   while i < s.length() {
     let c = s.unsafe_get(i).unsafe_to_char()
@@ -173,7 +180,7 @@ pub fn web_path_decode(s : String) -> String {
 ///|
 /// URL 解码: %XX 字节流 (UTF-8 感知) + '+' → 空格 (教学级).
 pub fn web_url_decode(s : String) -> String {
-  let bytes : Array[Int] = []
+  let bytes : Array[Int32] = []
   let mut i = 0
   while i < s.length() {
     let c = s.unsafe_get(i).unsafe_to_char()
@@ -265,11 +272,7 @@ pub fn web_parse_request(raw : String) -> WebRequest? {
   }
   // head/body 提取走 StringBuilder (此前逐字符 String 拼接 O(n²), 大 body
   // 上传呈平方级卡顿)
-  let head = if head_end >= 0 {
-    web_take_before(raw, 0, head_end)
-  } else {
-    raw
-  }
+  let head = if head_end >= 0 { web_take_before(raw, 0, head_end) } else { raw }
   let body = if head_end >= 0 {
     web_take_before(raw, head_end + sep_len, raw.length())
   } else {
@@ -387,14 +390,12 @@ pub fn web_parse_request(raw : String) -> WebRequest? {
     let m : Map[String, String] = Map([])
     m
   }
-  Some(
-    WebRequest::{ verb, path, query, headers, body },
-  )
+  Some(WebRequest::{ verb, path, query, headers, body, })
 }
 
 ///|
 /// 取字符串 [start, end) 的子串 (字符序).
-fn web_take_before(s : String, start : Int, end : Int) -> String {
+fn web_take_before(s : String, start : Int32, end : Int32) -> String {
   let out = StringBuilder()
   let mut k = start
   while k < end && k < s.length() {
@@ -443,8 +444,8 @@ pub fn web_reason_phrase(status : Int32) -> String {
 
 ///|
 /// 字符串的 UTF-8 字节数 (Content-Length 用; 字符数在非 ASCII 时小于字节数).
-fn web_utf8_byte_len(s : String) -> Int {
-  let bytes : Array[Int] = []
+fn web_utf8_byte_len(s : String) -> Int32 {
+  let bytes : Array[Int32] = []
   let mut i = 0
   while i < s.length() {
     web_utf8_push(bytes, s.unsafe_get(i).to_int())
@@ -474,7 +475,11 @@ pub fn web_render_response(resp : WebResponse) -> String {
 ///|
 /// JSON 成功响应 (200).
 fn web_json_ok(v : JsonValue) -> WebResponse {
-  WebResponse::{ status: 200, content_type: "application/json", body: json_to_string(v) }
+  WebResponse::{
+    status: 200,
+    content_type: "application/json",
+    body: json_to_string(v),
+  }
 }
 
 ///|
@@ -482,7 +487,11 @@ fn web_json_ok(v : JsonValue) -> WebResponse {
 fn web_json_err(status : Int32, msg : String) -> WebResponse {
   let obj : Map[String, JsonValue] = Map([])
   obj.set("error", JsonStr(msg))
-  WebResponse::{ status, content_type: "application/json", body: json_to_string(JsonObj(obj)) }
+  WebResponse::{
+    status,
+    content_type: "application/json",
+    body: json_to_string(JsonObj(obj)),
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -540,8 +549,12 @@ pub fn web_plot_ca_projection(
   while i < n {
     let p = coords[i]
     let u = if denom_x > 0.0 { i.to_double() / n.to_double() } else { 0.0 }
-    let x = ox + (p.x - x_min) / denom_x * plot_w + (plot_w - (x_max - x_min) / denom_x * plot_w) / 2.0
-    let y = oy + (1.0 - (p.y - y_min) / denom_x) * plot_h - (plot_h - (y_max - y_min) / denom_x * plot_h) / 2.0
+    let x = ox +
+      (p.x - x_min) / denom_x * plot_w +
+      (plot_w - (x_max - x_min) / denom_x * plot_w) / 2.0
+    let y = oy +
+      (1.0 - (p.y - y_min) / denom_x) * plot_h -
+      (plot_h - (y_max - y_min) / denom_x * plot_h) / 2.0
     sb.write_string(
       "<circle cx=\"" +
       dkp_fmt1(x) +
@@ -674,143 +687,105 @@ pub fn BioApiServer::new(service_name~ : String = "BioSeqs") -> BioApiServer {
   }
   let r = srv.routes
   // --- 服务管理 ---
-  r.push(
-    WebRoute::{
-      verb: "GET",
-      segments: web_split_path("/api/health"),
-      handler: fn(req) { web_ep_health(srv, req) },
-    },
-  )
+  r.push(WebRoute::{
+    verb: "GET",
+    segments: web_split_path("/api/health"),
+    handler: fn(req) { web_ep_health(srv, req) },
+  })
   // --- 解析域 ---
-  r.push(
-    WebRoute::{
-      verb: "GET",
-      segments: web_split_path("/api/structures"),
-      handler: fn(req) { web_ep_structures_list(srv, req) },
-    },
-  )
-  r.push(
-    WebRoute::{
-      verb: "POST",
-      segments: web_split_path("/api/structures"),
-      handler: fn(req) { web_ep_structure_create(srv, req) },
-    },
-  )
-  r.push(
-    WebRoute::{
-      verb: "GET",
-      segments: web_split_path("/api/structures/{id}/sequence"),
-      handler: fn(req) { web_ep_sequence(srv, req) },
-    },
-  )
-  r.push(
-    WebRoute::{
-      verb: "GET",
-      segments: web_split_path("/api/structures/{id}"),
-      handler: fn(req) { web_ep_structure_get(srv, req) },
-    },
-  )
-  r.push(
-    WebRoute::{
-      verb: "DELETE",
-      segments: web_split_path("/api/structures/{id}"),
-      handler: fn(req) { web_ep_structure_delete(srv, req) },
-    },
-  )
+  r.push(WebRoute::{
+    verb: "GET",
+    segments: web_split_path("/api/structures"),
+    handler: fn(req) { web_ep_structures_list(srv, req) },
+  })
+  r.push(WebRoute::{
+    verb: "POST",
+    segments: web_split_path("/api/structures"),
+    handler: fn(req) { web_ep_structure_create(srv, req) },
+  })
+  r.push(WebRoute::{
+    verb: "GET",
+    segments: web_split_path("/api/structures/{id}/sequence"),
+    handler: fn(req) { web_ep_sequence(srv, req) },
+  })
+  r.push(WebRoute::{
+    verb: "GET",
+    segments: web_split_path("/api/structures/{id}"),
+    handler: fn(req) { web_ep_structure_get(srv, req) },
+  })
+  r.push(WebRoute::{
+    verb: "DELETE",
+    segments: web_split_path("/api/structures/{id}"),
+    handler: fn(req) { web_ep_structure_delete(srv, req) },
+  })
   // --- 比对域 ---
-  r.push(
-    WebRoute::{
-      verb: "POST",
-      segments: web_split_path("/api/align/tm"),
-      handler: fn(req) { web_ep_align_tm(srv, req) },
-    },
-  )
-  r.push(
-    WebRoute::{
-      verb: "GET",
-      segments: web_split_path("/api/align/matrix"),
-      handler: fn(req) { web_ep_align_matrix(srv, req) },
-    },
-  )
-  r.push(
-    WebRoute::{
-      verb: "GET",
-      segments: web_split_path("/api/search"),
-      handler: fn(req) { web_ep_search(srv, req) },
-    },
-  )
-  r.push(
-    WebRoute::{
-      verb: "GET",
-      segments: web_split_path("/api/clusters"),
-      handler: fn(req) { web_ep_clusters(srv, req) },
-    },
-  )
+  r.push(WebRoute::{
+    verb: "POST",
+    segments: web_split_path("/api/align/tm"),
+    handler: fn(req) { web_ep_align_tm(srv, req) },
+  })
+  r.push(WebRoute::{
+    verb: "GET",
+    segments: web_split_path("/api/align/matrix"),
+    handler: fn(req) { web_ep_align_matrix(srv, req) },
+  })
+  r.push(WebRoute::{
+    verb: "GET",
+    segments: web_split_path("/api/search"),
+    handler: fn(req) { web_ep_search(srv, req) },
+  })
+  r.push(WebRoute::{
+    verb: "GET",
+    segments: web_split_path("/api/clusters"),
+    handler: fn(req) { web_ep_clusters(srv, req) },
+  })
   // --- 可视化域 ---
-  r.push(
-    WebRoute::{
-      verb: "GET",
-      segments: web_split_path("/api/viz/{id}/ca.svg"),
-      handler: fn(req) { web_ep_viz_ca(srv, req) },
-    },
-  )
-  r.push(
-    WebRoute::{
-      verb: "GET",
-      segments: web_split_path("/api/viz/align.svg"),
-      handler: fn(req) { web_ep_viz_align(srv, req) },
-    },
-  )
-  r.push(
-    WebRoute::{
-      verb: "GET",
-      segments: web_split_path("/api/clusters.svg"),
-      handler: fn(req) { web_ep_clusters_svg(srv, req) },
-    },
-  )
-  r.push(
-    WebRoute::{
-      verb: "GET",
-      segments: web_split_path("/api/search.svg"),
-      handler: fn(req) { web_ep_search_svg(srv, req) },
-    },
-  )
+  r.push(WebRoute::{
+    verb: "GET",
+    segments: web_split_path("/api/viz/{id}/ca.svg"),
+    handler: fn(req) { web_ep_viz_ca(srv, req) },
+  })
+  r.push(WebRoute::{
+    verb: "GET",
+    segments: web_split_path("/api/viz/align.svg"),
+    handler: fn(req) { web_ep_viz_align(srv, req) },
+  })
+  r.push(WebRoute::{
+    verb: "GET",
+    segments: web_split_path("/api/clusters.svg"),
+    handler: fn(req) { web_ep_clusters_svg(srv, req) },
+  })
+  r.push(WebRoute::{
+    verb: "GET",
+    segments: web_split_path("/api/search.svg"),
+    handler: fn(req) { web_ep_search_svg(srv, req) },
+  })
   // --- 轨迹域 ---
-  r.push(
-    WebRoute::{
-      verb: "GET",
-      segments: web_split_path("/api/trajectories"),
-      handler: fn(req) { web_ep_traj_list(srv, req) },
-    },
-  )
-  r.push(
-    WebRoute::{
-      verb: "POST",
-      segments: web_split_path("/api/trajectories"),
-      handler: fn(req) { web_ep_traj_create(srv, req) },
-    },
-  )
-  r.push(
-    WebRoute::{
-      verb: "GET",
-      segments: web_split_path("/api/trajectories/{id}/rmsf.svg"),
-      handler: fn(req) { web_ep_traj_rmsf(srv, req) },
-    },
-  )
-  r.push(
-    WebRoute::{
-      verb: "GET",
-      segments: web_split_path("/api/trajectories/{id}/pca.json"),
-      handler: fn(req) { web_ep_traj_pca(srv, req) },
-    },
-  )
-  r.push(
-    WebRoute::{
-      verb: "GET",
-      segments: web_split_path("/api/trajectories/{id}/fel.svg"),
-      handler: fn(req) { web_ep_traj_fel(srv, req) },
-    },
-  )
+  r.push(WebRoute::{
+    verb: "GET",
+    segments: web_split_path("/api/trajectories"),
+    handler: fn(req) { web_ep_traj_list(srv, req) },
+  })
+  r.push(WebRoute::{
+    verb: "POST",
+    segments: web_split_path("/api/trajectories"),
+    handler: fn(req) { web_ep_traj_create(srv, req) },
+  })
+  r.push(WebRoute::{
+    verb: "GET",
+    segments: web_split_path("/api/trajectories/{id}/rmsf.svg"),
+    handler: fn(req) { web_ep_traj_rmsf(srv, req) },
+  })
+  r.push(WebRoute::{
+    verb: "GET",
+    segments: web_split_path("/api/trajectories/{id}/pca.json"),
+    handler: fn(req) { web_ep_traj_pca(srv, req) },
+  })
+  r.push(WebRoute::{
+    verb: "GET",
+    segments: web_split_path("/api/trajectories/{id}/fel.svg"),
+    handler: fn(req) { web_ep_traj_fel(srv, req) },
+  })
   srv
 }
 
@@ -822,9 +797,11 @@ pub fn BioApiServer::register_route(
   path~ : String,
   handler~ : (WebRequest) -> WebResponse,
 ) -> Unit {
-  self.routes.push(
-    WebRoute::{ verb: http_method, segments: web_split_path(path), handler },
-  )
+  self.routes.push(WebRoute::{
+    verb: http_method,
+    segments: web_split_path(path),
+    handler,
+  })
 }
 
 ///|
@@ -904,7 +881,7 @@ fn web_is_wildcard(seg : String) -> Bool {
 
 ///|
 /// 从通配段路径提取捕获值: path 段对应 pattern "{...}" 的段内容.
-fn web_captured(req : WebRequest, pattern : String, index : Int) -> String {
+fn web_captured(req : WebRequest, pattern : String, index : Int32) -> String {
   let segs = web_split_path(req.path)
   let pats = web_split_path(pattern)
   if index >= 0 && index < pats.length() && index < segs.length() {
@@ -1012,11 +989,7 @@ fn web_q_int(req : WebRequest, key : String, default : Int32) -> Int32 {
 
 ///|
 /// 存储一个 Structure, 返回分配的 ID.
-fn web_srv_store(
-  self : BioApiServer,
-  name : String,
-  st : Structure,
-) -> String {
+fn web_srv_store(self : BioApiServer, name : String, st : Structure) -> String {
   let id = "s" + self.next_id.to_string()
   self.next_id = self.next_id + 1
   let arr = web_structure_to_atomarray(st)
@@ -1041,23 +1014,16 @@ fn web_srv_store(
   for b in arr.b_factors {
     bsum = bsum + b
   }
-  let mean_b = if n_atoms > 0 {
-    bsum / n_atoms.to_double()
-  } else {
-    0.0
-  }
-  self.structures.set(
+  let mean_b = if n_atoms > 0 { bsum / n_atoms.to_double() } else { 0.0 }
+  self.structures.set(id, StoredStructure::{
     id,
-    StoredStructure::{
-      id,
-      name,
-      arr,
-      n_residues: n_res2,
-      chains: chains_sb.to_string(),
-      mean_bfactor: mean_b,
-      fasta: structure_to_fasta(st),
-    },
-  )
+    name,
+    arr,
+    n_residues: n_res2,
+    chains: chains_sb.to_string(),
+    mean_bfactor: mean_b,
+    fasta: structure_to_fasta(st),
+  })
   self.order.push(id)
   id
 }
@@ -1081,7 +1047,7 @@ fn web_srv_get_structure(
   self : BioApiServer,
   req : WebRequest,
   pattern : String,
-  seg_index : Int,
+  seg_index : Int32,
 ) -> StoredStructure? {
   let id = web_captured(req, pattern, seg_index)
   match self.structures.get(id) {
@@ -1195,16 +1161,18 @@ fn web_ep_structure_delete(
 fn web_ep_sequence(self : BioApiServer, req : WebRequest) -> WebResponse {
   match web_srv_get_structure(self, req, "/api/structures/{id}/sequence", 2) {
     Some(stored) =>
-      WebResponse::{ status: 200, content_type: "text/plain; charset=utf-8", body: stored.fasta }
+      WebResponse::{
+        status: 200,
+        content_type: "text/plain; charset=utf-8",
+        body: stored.fasta,
+      }
     None => web_json_err(404, "structure not found")
   }
 }
 
 ///|
 /// 库内结构的 CA 坐标与残基编号.
-fn web_srv_ca(
-  stored : StoredStructure,
-) -> (Array[Vector3], Array[Int32]) {
+fn web_srv_ca(stored : StoredStructure) -> (Array[Vector3], Array[Int32]) {
   let cas = stored.arr.filter_ca()
   let coords : Array[Vector3] = []
   for c in cas.coords {
@@ -1341,11 +1309,14 @@ fn web_ep_search(self : BioApiServer, req : WebRequest) -> WebResponse {
   if lib.length() == 0 {
     return web_json_err(400, "library empty: upload more structures")
   }
-  let hits = tm_neighbor_search(flx_to_qs(query_ca), lib, k=k)
+  let hits = tm_neighbor_search(flx_to_qs(query_ca), lib, k~)
   let out : Array[JsonValue] = []
   for h in hits {
     let item : Map[String, JsonValue] = Map([])
-    item.set("id", JsonStr(if h.index < lib_ids.length() { lib_ids[h.index] } else { "?" }))
+    item.set(
+      "id",
+      JsonStr(if h.index < lib_ids.length() { lib_ids[h.index] } else { "?" }),
+    )
     item.set("tm", JsonNum(h.tm))
     item.set("tm_sym", JsonNum(h.tm_sym))
     item.set("rmsd", JsonNum(h.rmsd))
@@ -1389,11 +1360,13 @@ fn web_ep_clusters(self : BioApiServer, req : WebRequest) -> WebResponse {
     item.set("members", JsonArr(members))
     item.set(
       "representative",
-      JsonStr(if c.representative < self.order.length() {
-        self.order[c.representative]
-      } else {
-        "?"
-      }),
+      JsonStr(
+        if c.representative < self.order.length() {
+          self.order[c.representative]
+        } else {
+          "?"
+        },
+      ),
     )
     item.set("mean_tm", JsonNum(c.mean_tm))
     clusters_json.push(JsonObj(item))
@@ -1483,7 +1456,7 @@ fn web_ep_clusters_svg(self : BioApiServer, req : WebRequest) -> WebResponse {
   WebResponse::{
     status: 200,
     content_type: "image/svg+xml",
-    body: tm_plot_fold_clusters(cl, names=names),
+    body: tm_plot_fold_clusters(cl, names~),
   }
 }
 
@@ -1517,19 +1490,17 @@ fn web_ep_search_svg(self : BioApiServer, req : WebRequest) -> WebResponse {
   if lib.length() == 0 {
     return web_json_err(400, "library empty")
   }
-  let hits = tm_neighbor_search(flx_to_qs(query_ca), lib, k=k)
+  let hits = tm_neighbor_search(flx_to_qs(query_ca), lib, k~)
   // 把库索引映射到名称便于阅读
   let named : Array[TmsNeighbor] = []
   for h in hits {
-    named.push(
-      TmsNeighbor::{
-        index: h.index,
-        tm: h.tm,
-        tm_sym: h.tm_sym,
-        rmsd: h.rmsd,
-        n_aligned: h.n_aligned,
-      },
-    )
+    named.push(TmsNeighbor::{
+      index: h.index,
+      tm: h.tm,
+      tm_sym: h.tm_sym,
+      rmsd: h.rmsd,
+      n_aligned: h.n_aligned,
+    })
   }
   let _ = lib_names
   WebResponse::{
@@ -1597,7 +1568,10 @@ fn web_ep_traj_create(self : BioApiServer, req : WebRequest) -> WebResponse {
         res_ids.push(r)
       }
     } else if ca.length() != expected_ca {
-      return web_json_err(400, "frame CA count mismatch: expected \{expected_ca}, got \{ca.length()}")
+      return web_json_err(
+        400,
+        "frame CA count mismatch: expected \{expected_ca}, got \{ca.length()}",
+      )
     }
     ca_frames.push(ca)
   }
@@ -1740,14 +1714,16 @@ fn web_ep_traj_fel(self : BioApiServer, req : WebRequest) -> WebResponse {
       // PCA 退化 (恒等轨迹/无 CA) → cv 为空 → FEL empty grid, 提前 400
       let pca = flx_pca(frames, n_modes=2)
       if pca.projections.length() == 0 {
-        return web_json_err(400, "degenerate trajectory: no PCA modes (identical frames or no CA)")
+        return web_json_err(
+          400, "degenerate trajectory: no PCA modes (identical frames or no CA)",
+        )
       }
-      let fel = flx_fel_traj_qpoints(frames, bins=bins, energy_unit="kBT")
+      let fel = flx_fel_traj_qpoints(frames, bins~, energy_unit="kBT")
       let minima = flx_fel_minima(fel, barrier=2.0)
       WebResponse::{
         status: 200,
         content_type: "image/svg+xml",
-        body: flx_plot_fel(fel, minima=minima, cv1_name="PC1", cv2_name="PC2"),
+        body: flx_plot_fel(fel, minima~, cv1_name="PC1", cv2_name="PC2"),
       }
     }
     None => web_json_err(404, "trajectory not found")
@@ -1777,7 +1753,10 @@ fn flx_fel_traj_qpoints(
 
 ///|
 /// 请求分发: 路由匹配 → handler / 404 / 405.
-pub fn BioApiServer::handle(self : BioApiServer, req : WebRequest) -> WebResponse {
+pub fn BioApiServer::handle(
+  self : BioApiServer,
+  req : WebRequest,
+) -> WebResponse {
   match web_match_route(self.routes, req.verb, req.path) {
     Some(handler) => handler(req)
     None => web_json_err(404, "no such route: " + req.path)

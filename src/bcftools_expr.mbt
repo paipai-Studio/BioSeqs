@@ -205,7 +205,7 @@ fn expr_tokenize(s : String) -> Array[ExprTok]? {
           i = i + 1
           break
         }
-        sb.write_char(Char::from_int(cc))
+        sb.write_char(cc.unsafe_to_char())
         i = i + 1
       }
       if !closed {
@@ -766,7 +766,7 @@ fn expr_eval_ident(rec : VcfRecord, name : String, idx : Int32?) -> VcfExprVal {
   } else if name == "N_ALT" {
     ENum(rec.alt.length().to_double())
   } else if name == "N_SAMPLES" {
-    ENum(rec.samples.size().to_double())
+    ENum(rec.samples.length().to_double())
   } else if name == "N_MISSING" {
     ENum(expr_count_missing_gt(rec).to_double())
   } else if name.has_prefix("INFO/") && name.length() > 5 {
