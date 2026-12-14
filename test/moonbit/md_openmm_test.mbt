@@ -326,3 +326,130 @@ test "openmm rand double in unit interval" {
     assert_true(v < 1.0)
   }
 }
+
+// ============================================================
+// 第 32 项：BAOAB Langevin 模拟循环（md_simulate_langevin）
+// ============================================================
+
+///|
+fn sim_langevin_fixture() -> (
+  Array[Array[Double]],
+  Array[Array[Double]],
+  Array[Double],
+) {
+  let pos = [[0.0, 0.0, 0.0]]
+  let vel = [[0.3, -0.2, 0.1]]
+  let masses = [1.0]
+  (pos, vel, masses)
+}
+
+///|
+test "md_simulate_langevin_steps_len" {
+  let (pos, vel, masses) = sim_langevin_fixture()
+  let (temps, fpos, fvel) = @src.md_simulate_langevin(
+    pos,
+    vel,
+    masses,
+    [],
+    0.002,
+    300.0,
+    1.0,
+    10,
+  )
+  assert_eq(temps.length(), 10)
+  assert_eq(fpos.length(), 1)
+  assert_eq(fvel.length(), 1)
+  // 实测温度为有限值（非 NaN）
+  assert_true(temps[9] == temps[9])
+}
+
+///|
+test "md_simulate_langevin_deterministic" {
+  let (pos, vel, masses) = sim_langevin_fixture()
+  @src.md_seed_rng(42L)
+  let (t1, _, _) = @src.md_simulate_langevin(
+    pos,
+    vel,
+    masses,
+    [],
+    0.002,
+    300.0,
+    1.0,
+    50,
+  )
+  @src.md_seed_rng(42L)
+  let (t2, _, _) = @src.md_simulate_langevin(
+    pos,
+    vel,
+    masses,
+    [],
+    0.002,
+    300.0,
+    1.0,
+    50,
+  )
+  assert_eq(t1.length(), t2.length())
+  for i = 0; i < t1.length(); i = i + 1 {
+    assert_true(@moonbit.assert_num_close(t1[i], t2[i], 1.0e-15))
+  }
+}
+
+///|
+test "md_simulate_langevin_harmonic_bounded" {
+  // 双原子谐振子（bond 元组语义 (i, j, r0, k)：r0=1.5, k=50 kcal/mol/Å²）：
+  // 键长偏离有界
+  let pos = [[0.0, 0.0, 0.0], [1.5, 0.0, 0.0]]
+  let vel = [[0.0, 0.0, 0.0], [0.0, 0.0, 0.0]]
+  let masses = [12.011, 12.011]
+  let bonds = [(0, 1, 1.5, 50.0)]
+  @src.md_seed_rng(7L)
+  let (_, fpos, _) = @src.md_simulate_langevin(
+    pos,
+    vel,
+    masses,
+    bonds,
+    0.002,
+    300.0,
+    1.0,
+    500,
+  )
+  let dx = fpos[1][0] - fpos[0][0]
+  let dy = fpos[1][1] - fpos[0][1]
+  let dz = fpos[1][2] - fpos[0][2]
+  let d = (dx * dx + dy * dy + dz * dz).sqrt()
+  // 终态键长仍在谐振子恢复范围内（|d − 1.5| < 3 Å）
+  assert_true((d - 1.5).abs() < 3.0)
+}
+
+///|
+test "md_simulate_langevin_temperature" {
+  // BAOAB 热平衡：100 原子系（N=1 时温度涨落 σ/T≈82% 物理正确——χ²
+  // 分布；N=100 → ±8%）T=300 固定种子 2000 步 → 末 500 步平均 ∈
+  // [270, 330]
+  let n_atoms = 100
+  let pos : Array[Array[Double]] = []
+  let vel : Array[Array[Double]] = []
+  let masses : Array[Double] = []
+  for i = 0; i < n_atoms; i = i + 1 {
+    pos.push([i.to_double() * 0.1, 0.0, 0.0])
+    vel.push([0.01, 0.0, 0.0])
+    masses.push(1.0)
+  }
+  @src.md_seed_rng(42L)
+  let (temps, _, _) = @src.md_simulate_langevin(
+    pos,
+    vel,
+    masses,
+    [],
+    0.002,
+    300.0,
+    1.0,
+    2000,
+  )
+  let mut s = 0.0
+  for i = temps.length() - 500; i < temps.length(); i = i + 1 {
+    s = s + temps[i]
+  }
+  let avg = s / 500.0
+  assert_true(avg > 270.0 && avg < 330.0)
+}
