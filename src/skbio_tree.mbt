@@ -223,13 +223,18 @@ pub fn skbio_unweighted_unifrac(
 }
 
 ///|
-/// Weighted UniFrac distance (unnormalized, `weighted_unifrac` default):
-/// Σ len · |prop_u − prop_v|, where prop = node count / total reads.
+/// Weighted UniFrac distance (`weighted_unifrac`): Σ len · |prop_u − prop_v|,
+/// where prop = node count / total reads. `normalized~` = true applies the
+/// scikit-bio `normalized=True` variant: divide by Σ len · min(prop_u,
+/// prop_v). No shared branch mass (denominator 0) → NaN. Note the
+/// normalized value follows the scikit-bio implementation and is not
+/// guaranteed ≤ 1 (teaching-grade, mirrors `_normalized_weighted_unifrac`).
 pub fn skbio_weighted_unifrac(
   u_counts : Array[Double],
   v_counts : Array[Double],
   taxa : Array[String],
   tree : SkbioNode,
+  normalized~ : Bool = false,
 ) -> Double {
   let (lengths, cu, cv) = skbio_unifrac_arrays(tree, taxa, u_counts, v_counts)
   let mut tu = 0.0
@@ -245,6 +250,19 @@ pub fn skbio_weighted_unifrac(
     let pu = if tu > 0.0 { cu[i] / tu } else { cu[i] }
     let pv = if tv > 0.0 { cv[i] / tv } else { cv[i] }
     wu = wu + lengths[i] * (pu - pv).abs()
+  }
+  if normalized {
+    let mut d = 0.0
+    for i = 0; i < lengths.length(); i = i + 1 {
+      let pu = if tu > 0.0 { cu[i] / tu } else { cu[i] }
+      let pv = if tv > 0.0 { cv[i] / tv } else { cv[i] }
+      let m = if pu < pv { pu } else { pv }
+      d = d + lengths[i] * m
+    }
+    if d <= 0.0 {
+      return 0.0 / 0.0
+    }
+    return wu / d
   }
   wu
 }

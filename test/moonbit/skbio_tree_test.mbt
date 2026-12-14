@@ -49,3 +49,62 @@ test "skbio_faith_pd" {
   let pd = @src.skbio_faith_pd([1.0, 0.0, 1.0], ["A", "B", "C"], root)
   assert_true(@moonbit.assert_num_close(pd, 3.5, 1.0e-9))
 }
+
+// ============================================================
+// weighted UniFrac normalized (第 22 项)
+// ============================================================
+
+///|
+test "skbio_weighted_unifrac_normalized_anchor" {
+  // 手算锚点: tree (a:1,b:2); u=[10,0] v=[5,5]
+  //   分支 a: len 1, pu=1.0 pv=0.5 → W 0.5, min 0.5
+  //   分支 b: len 2, pu=0.0 pv=0.5 → W 1.0, min 0.0
+  //   W = 1.5, D = 0.5 → normalized = 3.0; unnormalized = 1.5
+  let tree = @src.skbio_tree_read("(a:1,b:2);")
+  let u = [10.0, 0.0]
+  let v = [5.0, 5.0]
+  let wu = @src.skbio_weighted_unifrac(u, v, ["a", "b"], tree)
+  assert_true(@moonbit.assert_num_close(wu, 1.5, 1.0e-9))
+  let wun = @src.skbio_weighted_unifrac(u, v, ["a", "b"], tree, normalized=true)
+  assert_true(@moonbit.assert_num_close(wun, 3.0, 1.0e-9))
+}
+
+///|
+test "skbio_weighted_unifrac_norm_properties" {
+  let tree = @src.skbio_tree_read(
+    "(((((U1:0.5,U2:0.5):0.5,U3:1.0):1.0):0.0," +
+    "(U4:0.75,(U5:0.5,((U6:0.33,U7:0.62):0.5,U8:0.5):0.5):0.5):1.25):0.0)root;",
+  )
+  let taxa = ["U1", "U2", "U3", "U4", "U5", "U6", "U7", "U8"]
+  let u = [1.0, 0.0, 0.0, 4.0, 1.0, 2.0, 3.0, 0.0]
+  let v = [0.0, 1.0, 1.0, 6.0, 0.0, 1.0, 0.0, 0.0]
+  let wun = @src.skbio_weighted_unifrac(u, v, taxa, tree, normalized=true)
+  // 对称性: 交换 u/v 不变
+  let wun_sw = @src.skbio_weighted_unifrac(v, u, taxa, tree, normalized=true)
+  assert_true(@moonbit.assert_num_close(wun, wun_sw, 1.0e-9))
+  // 相同样本 → 0
+  let same = @src.skbio_weighted_unifrac(u, u, taxa, tree, normalized=true)
+  assert_true(@moonbit.assert_num_close(same, 0.0, 1.0e-12))
+  // 默认参数行为不变 (normalized=false → 与原实现一致)
+  let plain = @src.skbio_weighted_unifrac(u, v, taxa, tree)
+  assert_true(@moonbit.assert_num_close(plain, 1.54, 0.005))
+  // normalized 版本为 plain 除以 D (D>0), 且两者同号
+  assert_true(wun > 0.0 && plain > 0.0)
+}
+
+///|
+test "skbio_weighted_unifrac_norm_nan" {
+  // 无共享分支: (a:1,b:1); u 全在 a, v 全在 b → D = 0 → NaN
+  let tree = @src.skbio_tree_read("(a:1,b:1);")
+  let r = @src.skbio_weighted_unifrac(
+    [10.0, 0.0],
+    [0.0, 10.0],
+    ["a", "b"],
+    tree,
+    normalized=true,
+  )
+  assert_true(r.is_nan())
+  // unnormalized 版仍为有限值
+  let plain = @src.skbio_weighted_unifrac([10.0, 0.0], [0.0, 10.0], ["a", "b"], tree)
+  assert_false(plain.is_nan())
+}

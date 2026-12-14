@@ -21,4 +21,7 @@ fn main {
     "unweighted UniFrac = \{@src.skbio_unweighted_unifrac(u, v, taxa, t)}",
   )
   println("weighted   UniFrac = \{@src.skbio_weighted_unifrac(u, v, taxa, t)}")
+  println(
+    "weighted   UniFrac (normalized) = \{@src.skbio_weighted_unifrac(u, v, taxa, t, normalized=true)}",
+  )
 }
