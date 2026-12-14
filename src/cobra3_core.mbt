@@ -1909,3 +1909,231 @@ pub fn cobra3_model_knock_out_gene(
   let out = cobra3_model_with_history(next, snapshot)
   (out, affected)
 }
+
+// ============================================================================
+// 第 39 项：build_reaction_from_string（COBRApy build_reaction_from_string
+// 对照——化学计量式字符串解析建模输入）
+// ============================================================================
+
+///|
+/// Split at the reaction arrow, longest token first："<=>" → "<--" → "->"
+/// → "<-"。Returns `(left, arrow, right)`；arrow 为空串表示无方向符
+/// （非法输入，调用方返回原 model 教学级容错）。
+fn cobra3_split_arrow(s : String) -> (String, String, String)? {
+  let n = s.length()
+  for i = 0; i < n; i = i + 1 {
+    // 3 字符优先
+    if i + 3 <= n && s[i:i + 3] == "<=>" {
+      return Some((s[0:i].to_owned(), "<=>", s[i + 3:n].to_owned()))
+    }
+    if i + 3 <= n && s[i:i + 3] == "<--" {
+      return Some((s[0:i].to_owned(), "<--", s[i + 3:n].to_owned()))
+    }
+    // 2 字符
+    if i + 2 <= n && s[i:i + 2] == "->" {
+      return Some((s[0:i].to_owned(), "->", s[i + 2:n].to_owned()))
+    }
+    if i + 2 <= n && s[i:i + 2] == "<-" {
+      return Some((s[0:i].to_owned(), "<-", s[i + 2:n].to_owned()))
+    }
+  }
+  None
+}
+
+///|
+/// Trim whitespace on both ends.
+fn cobra3_str_trim(s : String) -> String {
+  let n = s.length()
+  let mut lo = 0
+  let mut hi = n
+  while lo < hi && s.unsafe_get(lo) == 32 {
+    lo = lo + 1
+  }
+  while hi > lo && s.unsafe_get(hi - 1) == 32 {
+    hi = hi - 1
+  }
+  s[lo:hi].to_owned()
+}
+
+///|
+/// Replace whitespace runs with underscores (COBRApy metabolite id
+/// convention: "acetyl coa" → "acetyl_coa"). Leading whitespace runs are
+/// dropped.
+fn cobra3_met_id_sanitize(s : String) -> String {
+  let sb = StringBuilder()
+  let mut prev_ws = false
+  let mut written = false
+  for i = 0; i < s.length(); i = i + 1 {
+    let c = s.unsafe_get(i)
+    if c == 32 || c == 9 {
+      if !prev_ws && written {
+        sb.write_char('_')
+      }
+      prev_ws = true
+    } else {
+      sb.write_char(c.unsafe_to_char())
+      prev_ws = false
+      written = true
+    }
+  }
+  sb.to_string()
+}
+
+///|
+/// Parse one stoichiometry token: `[coef ]name[[compartment]]`.
+/// Returns `(met_id, absolute_coefficient)` — met_id = `name_compartment`
+/// when a `[compartment]` suffix is present, whitespace runs sanitized to
+/// underscores; coefficient = 1.0 when absent. Returns None on empty
+/// token (teaching-grade tolerance).
+fn cobra3_parse_stoich_token(token : String) -> (String, Double)? {
+  let t = cobra3_str_trim(token)
+  if t.length() == 0 {
+    return None
+  }
+  // 系数前缀（数字/小数点开头）
+  let mut idx = 0
+  let coef_sb = StringBuilder()
+  let first = t.unsafe_get(0)
+  let has_coef = (first >= 48 && first <= 57) || first == 46
+  if has_coef {
+    while idx < t.length() {
+      let c = t.unsafe_get(idx)
+      if (c >= 48 && c <= 57) || c == 46 {
+        coef_sb.write_char(c.unsafe_to_char())
+        idx = idx + 1
+      } else {
+        break
+      }
+    }
+  }
+  let coef = if has_coef {
+    match parse_double(coef_sb.to_string()) {
+      Some(v) => v
+      None => 1.0
+    }
+  } else {
+    1.0
+  }
+  // 剩余 = 名称 + compartment 后缀
+  let rest = cobra3_str_trim(t[idx:t.length()].to_owned())
+  let rn = rest.length()
+  // 末尾 "[...]"
+  let mut name = rest
+  let mut comp = ""
+  if rn >= 2 && rest.unsafe_get(rn - 1) == 93 {
+    // 找配对 '['
+    let mut open = -1
+    for i = 0; i < rn - 1; i = i + 1 {
+      if rest.unsafe_get(i) == 91 {
+        open = i
+      }
+    }
+    if open >= 0 {
+      comp = rest[open + 1:rn - 1].to_owned()
+      name = rest[0:open].to_owned()
+    }
+  }
+  let name_clean = cobra3_met_id_sanitize(cobra3_str_trim(name))
+  let met_id = if comp != "" {
+    name_clean + "_" + comp
+  } else {
+    name_clean
+  }
+  if met_id.length() == 0 {
+    return None
+  }
+  Some((met_id, coef))
+}
+
+///|
+/// Split a side at '+' separators into parsed tokens（空 token 跳过——
+/// 教学级容错；系数符号由调用方按侧处理）。
+fn cobra3_parse_side(
+  side : String,
+) -> Array[(String, Double)] {
+  let out : Array[(String, Double)] = Array(capacity=0)
+  for token in side.split("+") {
+    match cobra3_parse_stoich_token(token.to_owned()) {
+      Some((met_id, coef)) => out.push((met_id, coef))
+      None => ()
+    }
+  }
+  out
+}
+
+///|
+/// `build_reaction_from_string` 对照（第 39 项，COBRApy
+/// build_reaction_from_string 建模输入高频）：解析化学计量式字符串
+/// `"2 glucose[c] + o2[c] -> 2 co2[c] + water[c]"`——
+///   - 方向符 longest-first："<=>" → reversible bounds (-1000, 1000)；
+///     "->" → (lower_bound~, upper_bound~) 默认 (0, 1000)；"<--" →
+///     (-1000, 0)；"<-" 同 "<--"；无方向符 → 原 model 不加（教学级容错）
+///   - token：`[系数 ]name[[compartment]]`——系数前缀（整数/小数，缺省
+///     1.0）、compartment 后缀 `[c]` → met_id = `name_compartment`、
+///     空格 → 下划线 sanitize（COBRApy 惯例）
+///   - metabolites 映射：底物负系数、产物正系数
+///   - metabolite 自动注册：`cobra3_model_add_metabolite` 幂等（已存在
+///     不重复）
+///   - `id~` 空 → 自动 "R_auto_\{n}"（n = 现有反应数 + 1）
+pub fn cobra3_build_reaction_from_string(
+  model : Cobra3Model,
+  reaction_string : String,
+  id~ : String = "",
+  lower_bound~ : Double = 0.0,
+  upper_bound~ : Double = 1000.0,
+) -> Cobra3Model {
+  let (left, arrow, right) = match cobra3_split_arrow(reaction_string) {
+    Some(triple) => triple
+    None => return model
+  }
+  // bounds by direction（COBRApy 默认：reversible -1000/1000）
+  let (lb, ub) = match arrow {
+    "<=>" => (-1000.0, 1000.0)
+    "<--" | "<-" => (-1000.0, 0.0)
+    _ => (lower_bound, upper_bound)
+  }
+  let left_tokens = cobra3_parse_side(left)
+  let right_tokens = cobra3_parse_side(right)
+  // metabolite 自动注册（幂等）
+  let mut out = model
+  for (met_id, _) in left_tokens {
+    out = cobra3_model_add_metabolite(out, cobra3_metabolite_new(met_id))
+  }
+  for (met_id, _) in right_tokens {
+    out = cobra3_model_add_metabolite(out, cobra3_metabolite_new(met_id))
+  }
+  // metabolites 映射：底物负、产物正
+  let stoich : Map[String, Double] = Map([], capacity=left_tokens.length() + right_tokens.length())
+  for (met_id, coef) in left_tokens {
+    let prev = match stoich.get(met_id) {
+      Some(v) => v
+      None => 0.0
+    }
+    stoich[met_id] = prev - coef
+  }
+  for (met_id, coef) in right_tokens {
+    let prev = match stoich.get(met_id) {
+      Some(v) => v
+      None => 0.0
+    }
+    stoich[met_id] = prev + coef
+  }
+  // id 自动生成
+  let rid = if id != "" {
+    id
+  } else {
+    "R_auto_" + (out.reactions.length() + 1).to_string()
+  }
+  let reaction = {
+    id: rid,
+    name: rid,
+    metabolites: stoich,
+    lower_bound: lb,
+    upper_bound: ub,
+    objective: 0.0,
+    subsystem: "",
+    gpr: None,
+    annotation: Map([], capacity=2),
+  }
+  cobra3_model_add_reaction(out, reaction)
+}

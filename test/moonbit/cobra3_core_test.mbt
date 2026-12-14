@@ -483,3 +483,152 @@ test "cobra3_knock_out_no_gpr_and_no_match" {
   assert_eq(affected3[0], "R_and")
   assert_eq(affected3[1], "R_single")
 }
+
+// ============================================================
+// 第 39 项：build_reaction_from_string（化学计量式字符串解析）
+// ============================================================
+
+///|
+test "cobra3_build_reaction_basic" {
+  // "glucose + o2 -> co2"：底物负、产物正、forward bounds (0, 1000)
+  let model = @src.cobra3_build_reaction_from_string(
+    @src.cobra3_model_new("br"),
+    "glucose + o2 -> co2",
+  )
+  // 反应 id 自动生成（0 反应 → R_auto_1）
+  let idx = @src.cobra3_model_reaction_index(model, "R_auto_1")
+  assert_true(idx >= 0)
+  let r = model.reactions[idx]
+  match r.metabolites.get("glucose") {
+    Some(v) => assert_true(@moonbit.assert_num_close(v, -1.0, 1.0e-12))
+    None => fail("glucose missing")
+  }
+  match r.metabolites.get("o2") {
+    Some(v) => assert_true(@moonbit.assert_num_close(v, -1.0, 1.0e-12))
+    None => fail("o2 missing")
+  }
+  match r.metabolites.get("co2") {
+    Some(v) => assert_true(@moonbit.assert_num_close(v, 1.0, 1.0e-12))
+    None => fail("co2 missing")
+  }
+  assert_true(r.lower_bound == 0.0)
+  assert_true(r.upper_bound == 1000.0)
+  // metabolite 自动注册
+  assert_true(@src.cobra3_model_metabolite_index(model, "glucose") >= 0)
+}
+
+///|
+test "cobra3_build_reaction_directions" {
+  // reversible <=> → (-1000, 1000)
+  let m1 = @src.cobra3_build_reaction_from_string(
+    @src.cobra3_model_new("br1"),
+    "a <=> b",
+    id="R_rev",
+  )
+  let i1 = @src.cobra3_model_reaction_index(m1, "R_rev")
+  assert_true(m1.reactions[i1].lower_bound == -1000.0)
+  assert_true(m1.reactions[i1].upper_bound == 1000.0)
+  // reverse <-- → (-1000, 0)
+  let m2 = @src.cobra3_build_reaction_from_string(
+    @src.cobra3_model_new("br2"),
+    "a <-- b",
+    id="R_bwd",
+  )
+  let i2 = @src.cobra3_model_reaction_index(m2, "R_bwd")
+  assert_true(m2.reactions[i2].lower_bound == -1000.0)
+  assert_true(m2.reactions[i2].upper_bound == 0.0)
+}
+
+///|
+test "cobra3_build_reaction_coeffs" {
+  // 整数系数: 2 atp + 3 adp -> 5 amp → {atp: -2, adp: -3, amp: 5}
+  let model = @src.cobra3_build_reaction_from_string(
+    @src.cobra3_model_new("br3"),
+    "2 atp + 3 adp -> 5 amp",
+  )
+  let idx = @src.cobra3_model_reaction_index(model, "R_auto_1")
+  let r = model.reactions[idx]
+  match r.metabolites.get("atp") {
+    Some(v) => assert_true(@moonbit.assert_num_close(v, -2.0, 1.0e-12))
+    None => fail("atp missing")
+  }
+  match r.metabolites.get("adp") {
+    Some(v) => assert_true(@moonbit.assert_num_close(v, -3.0, 1.0e-12))
+    None => fail("adp missing")
+  }
+  match r.metabolites.get("amp") {
+    Some(v) => assert_true(@moonbit.assert_num_close(v, 5.0, 1.0e-12))
+    None => fail("amp missing")
+  }
+  // 小数系数: 1.5 glucose -> out → {glucose: -1.5, out: 1}
+  let model2 = @src.cobra3_build_reaction_from_string(
+    @src.cobra3_model_new("br4"),
+    "1.5 glucose -> out",
+  )
+  let idx2 = @src.cobra3_model_reaction_index(model2, "R_auto_1")
+  match model2.reactions[idx2].metabolites.get("glucose") {
+    Some(v) => assert_true(@moonbit.assert_num_close(v, -1.5, 1.0e-12))
+    None => fail("glucose missing")
+  }
+}
+
+///|
+test "cobra3_build_reaction_compartment" {
+  // "[c]" 后缀 → met id = name_compartment
+  let model = @src.cobra3_build_reaction_from_string(
+    @src.cobra3_model_new("br5"),
+    "glucose[c] -> co2[c]",
+    id="R_comp",
+  )
+  assert_true(
+    @src.cobra3_model_metabolite_index(model, "glucose_c") >= 0,
+  )
+  assert_true(@src.cobra3_model_metabolite_index(model, "co2_c") >= 0)
+  assert_true(@src.cobra3_model_metabolite_index(model, "glucose") < 0)
+  let idx = @src.cobra3_model_reaction_index(model, "R_comp")
+  match model.reactions[idx].metabolites.get("glucose_c") {
+    Some(v) => assert_true(@moonbit.assert_num_close(v, -1.0, 1.0e-12))
+    None => fail("glucose_c missing")
+  }
+}
+
+///|
+test "cobra3_build_reaction_auto_id_and_existing_met" {
+  // 自动 id 递增（R_auto_1 → R_auto_2）+ 已存在 metabolite 不重复注册
+  let m = @src.cobra3_model_new("br6")
+  let m1 = @src.cobra3_build_reaction_from_string(m, "a -> b")
+  let m2 = @src.cobra3_build_reaction_from_string(m1, "b -> c")
+  let i1 = @src.cobra3_model_reaction_index(m2, "R_auto_1")
+  let i2 = @src.cobra3_model_reaction_index(m2, "R_auto_2")
+  assert_true(i1 >= 0)
+  assert_true(i2 >= 0)
+  // a/b/c 三个 metabolite（b 共享不重复）
+  assert_true(@src.cobra3_model_metabolite_index(m2, "a") >= 0)
+  assert_true(@src.cobra3_model_metabolite_index(m2, "b") >= 0)
+  assert_true(@src.cobra3_model_metabolite_index(m2, "c") >= 0)
+  assert_eq(m2.metabolites.length(), 3)
+}
+
+///|
+test "cobra3_build_reaction_custom_bounds" {
+  // forward 显式 bounds 覆盖
+  let model = @src.cobra3_build_reaction_from_string(
+    @src.cobra3_model_new("br7"),
+    "a -> b",
+    id="R_custom",
+    lower_bound=5.0,
+    upper_bound=50.0,
+  )
+  let idx = @src.cobra3_model_reaction_index(model, "R_custom")
+  assert_true(model.reactions[idx].lower_bound == 5.0)
+  assert_true(model.reactions[idx].upper_bound == 50.0)
+}
+
+///|
+test "cobra3_build_reaction_no_arrow" {
+  // 无方向符 → 原 model 不加（教学级容错）
+  let m = @src.cobra3_model_new("br8")
+  let out = @src.cobra3_build_reaction_from_string(m, "a b c")
+  assert_eq(out.reactions.length(), 0)
+  assert_eq(out.metabolites.length(), 0)
+}
