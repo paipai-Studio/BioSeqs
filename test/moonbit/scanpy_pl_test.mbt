@@ -166,3 +166,112 @@ test "scanpy_pl_missing_groupby" {
   let svg2 = @src.scanpy_pl_heatmap(adata, groupby="nope", var_names=["Gene1"])
   assert_true(svg2.contains("missing groupby: nope"))
 }
+
+// ============================================================
+// 第 37 项：scanpy.pl 第二梯队（tracksplot/stacked_violin/paga/
+// rank_genes_dotplot/spatial）
+// ============================================================
+
+///|
+test "scanpy_pl_tracksplot_bands" {
+  let adata = pl_fixture()
+  // 逆序 ordering：细胞 c6→c1；group runs = B(4)/A(2)
+  let svg = @src.scanpy_pl_tracksplot(
+    adata,
+    var_names=["Gene1", "Gene2", "Gene3"],
+    ordering=[5, 4, 3, 2, 1, 0],
+    groupby="group",
+  )
+  assert_true(svg.has_prefix("<svg"))
+  // 3 行色带 × 6 细胞 = 18 rect（+ 白底 1 = 19）
+  assert_eq(cm_occurrences(svg, "<rect"), 19)
+  // 行标签
+  assert_true(svg.contains(">Gene1<"))
+  assert_true(svg.contains(">Gene3<"))
+  // 组分隔 runs 标签（B 4 细胞连排、A 2 细胞连排）
+  assert_true(svg.contains(">B<"))
+  assert_true(svg.contains(">A<"))
+}
+
+///|
+test "scanpy_pl_tracksplot_empty_ordering" {
+  let adata = pl_fixture()
+  let svg = @src.scanpy_pl_tracksplot(adata, var_names=["Gene1"], ordering=[])
+  assert_true(svg.has_prefix("<svg"))
+  assert_true(svg.contains("</svg>"))
+}
+
+///|
+test "scanpy_pl_stacked_violin_layers" {
+  let adata = pl_fixture()
+  let svg = @src.scanpy_pl_stacked_violin(
+    adata,
+    keys=["Gene1", "Gene2"],
+    groupby="group",
+  )
+  assert_true(svg.has_prefix("<svg"))
+  // 2 层 × 2 组 = 4 polygon
+  assert_eq(cm_occurrences(svg, "<polygon"), 4)
+  // 层标题
+  assert_true(svg.contains(">Gene1<"))
+  assert_true(svg.contains(">Gene2<"))
+}
+
+///|
+test "scanpy_pl_paga_edges_nodes" {
+  let adata = pl_fixture()
+  // 2 簇：labels [0,0,1,1]（A 细胞簇 0、B 细胞簇 1）；连接强度矩阵
+  let paga_matrix = [[0.0, 5.0], [0.0, 0.0]]
+  let svg = @src.scanpy_pl_paga(
+    adata,
+    paga_matrix=paga_matrix,
+    labels=[0, 0, 1, 1],
+    embedding="umap",
+  )
+  assert_true(svg.has_prefix("<svg"))
+  // 1 条边（上三角 i<j 非零）+ 2 节点
+  assert_eq(cm_occurrences(svg, "<line"), 1)
+  assert_eq(cm_occurrences(svg, "<circle"), 2)
+  // 节点标签 = 簇 id 字符串
+  assert_true(svg.contains(">0</text>"))
+  assert_true(svg.contains(">1</text>"))
+}
+
+///|
+test "scanpy_pl_rank_genes_dotplot_anchor" {
+  // 手算锚点: mean=[1.0, 3.0] pts=[0.5, 0.9] → lo=1 hi=3 span=2
+  //   G1 t=0（蓝端）、G2 t=1（红端）；点径 r = 3+0.5·9=7.5 / 3+0.9·9=11.1
+  let svg = @src.scanpy_pl_rank_genes_dotplot(
+    gene_names=["G1", "G2"],
+    mean_group=[1.0, 3.0],
+    pts_group=[0.5, 0.9],
+  )
+  assert_true(svg.has_prefix("<svg"))
+  assert_eq(cm_occurrences(svg, "<circle"), 2)
+  // pts 标注（pl_fmt2：0.5/0.9）
+  assert_true(svg.contains(">0.5</text>"))
+  assert_true(svg.contains(">0.9</text>"))
+  // 色标两端（G1 蓝端 #1785b4 邻域、G2 红端 #d62728 邻域——简化断言色标存在）
+  assert_true(svg.contains("rggrad"))
+}
+
+///|
+test "scanpy_pl_spatial_alias" {
+  // spatial 坐标 + 基因着色 → scatter spatial 键语义别名委托
+  let adata = pl_fixture()
+  let _ = adata.set_obsm(
+    "spatial",
+    [
+      [100.0, 200.0],
+      [110.0, 205.0],
+      [120.0, 210.0],
+      [130.0, 215.0],
+      [140.0, 220.0],
+      [150.0, 225.0],
+    ],
+  )
+  let svg = @src.scanpy_pl_spatial(adata, color="Gene1")
+  assert_true(svg.has_prefix("<svg"))
+  assert_eq(cm_occurrences(svg, "<circle"), 6)
+  assert_true(svg.contains("spatial"))
+}

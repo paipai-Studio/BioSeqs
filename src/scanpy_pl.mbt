@@ -103,8 +103,11 @@ pub fn scanpy_pl_scatter(
   title~ : String = "",
   width~ : Int32 = 420,
   height~ : Int32 = 360,
+  obsm_key~ : String = "",
 ) -> String {
-  let key = "X_" + embedding
+  // 第 37 项：obsm_key~ 直接指定键（如 pl.spatial 的 "spatial" 惯例键，
+  // 无 X_ 前缀）；空 → 默认 "X_<embedding>" 拼接
+  let key = if obsm_key != "" { obsm_key } else { "X_" + embedding }
   let sb = StringBuilder()
   sb.write_string("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"")
   sb.write_string(width.to_string())
@@ -792,4 +795,571 @@ pub fn scanpy_pl_heatmap(
   )
   sb.write_string("</svg>")
   sb.to_string()
+}
+
+// ============================================================================
+// 第 37 项：scanpy.pl 第二梯队（tracksplot/stacked_violin/paga/
+// rank_genes_groups_dotplot/spatial——数据栈全部现成，SVG 基元复用第 35 项
+// helpers；诚实声明：tracksplot 为条带近似〔每细胞固定宽度列〕、paga 布局
+// 为节点真实中心坐标非 force-directed、pl.spatial 为 pl.scatter 的
+// spatial 键语义别名薄包装）
+// ============================================================================
+
+///|
+/// `scanpy.pl.tracksplot` 对照（教学级条带近似）：沿 `ordering~`（细胞
+/// 排序索引——调用方传 dpt/velocity_pseudotime 排序结果）的多基因表达
+/// 条带热图——每个 var 一行色带（竖条 x 轴 = 细胞序、y 轴 = 基因），色 =
+/// pl_color_continuous 归一表达。`groupby~` 非空时每行追加组分隔标签。
+/// 空 ordering → 空占位（教学级容错）。
+pub fn scanpy_pl_tracksplot(
+  adata : AnnData,
+  var_names~ : Array[String],
+  ordering~ : Array[Int32],
+  groupby~ : String = "",
+  width~ : Int32 = 640,
+) -> String {
+  let height = 60 + var_names.length() * 30 + (if groupby != "" { 20 } else { 0 })
+  let sb = StringBuilder()
+  sb.write_string("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"")
+  sb.write_string(width.to_string())
+  sb.write_string("\" height=\"")
+  sb.write_string(height.to_string())
+  sb.write_string("\">\n")
+  sb.write_string("<rect width=\"100%\" height=\"100%\" fill=\"white\"/>\n")
+  sb.write_string(
+    "<text x=\"4\" y=\"14\" font-size=\"12\" fill=\"#333\">tracksplot (along ordering)</text>\n",
+  )
+  let x = adata.x_matrix()
+  let n_cells = ordering.length()
+  if n_cells == 0 || var_names.length() == 0 {
+    sb.write_string("</svg>")
+    return sb.to_string()
+  }
+  // 全局值域（跨 var 归一）
+  let mut lo = 1.0e18
+  let mut hi = -1.0e18
+  for oi = 0; oi < n_cells; oi = oi + 1 {
+    let ci = ordering[oi]
+    if ci < x.length() {
+      for vi = 0; vi < var_names.length(); vi = vi + 1 {
+        let col = pl_var_index(adata, var_names[vi])
+        if col >= 0 && col < x[ci].length() {
+          if x[ci][col] < lo {
+            lo = x[ci][col]
+          }
+          if x[ci][col] > hi {
+            hi = x[ci][col]
+          }
+        }
+      }
+    }
+  }
+  let span = hi - lo
+  let col_w = width.to_double() / n_cells.to_double()
+  let band_h = 30.0
+  for vi = 0; vi < var_names.length(); vi = vi + 1 {
+    let col = pl_var_index(adata, var_names[vi])
+    let y0 = 30.0 + vi.to_double() * band_h
+    // 行标签
+    sb.write_string("<text x=\"4\" y=\"")
+    sb.write_string((y0 + band_h / 2.0 + 4.0).to_string())
+    sb.write_string("\" font-size=\"10\" fill=\"#333\">")
+    sb.write_string(var_names[vi])
+    sb.write_string("</text>\n")
+    if col < 0 {
+      continue
+    }
+    // 逐细胞竖条（固定宽度列——条带近似，doc 声明）
+    for oi = 0; oi < n_cells; oi = oi + 1 {
+      let ci = ordering[oi]
+      if ci >= x.length() || col >= x[ci].length() {
+        continue
+      }
+      let t = if span > 0.0 {
+        (x[ci][col] - lo) / span
+      } else {
+        0.0
+      }
+      let xx = col_w * oi.to_double()
+      sb.write_string("<rect x=\"")
+      sb.write_string(xx.to_string())
+      sb.write_string("\" y=\"")
+      sb.write_string(y0.to_string())
+      sb.write_string("\" width=\"")
+      sb.write_string((col_w + 0.5).to_string())
+      sb.write_string("\" height=\"")
+      sb.write_string(band_h.to_string())
+      sb.write_string("\" fill=\"")
+      sb.write_string(pl_color_continuous(t))
+      sb.write_string("\"/>\n")
+    }
+  }
+  // 组分隔标签（groupby 非空：runs of same group along ordering）
+  if groupby != "" {
+    match adata.obs_column(groupby) {
+      Some(vals) => {
+        let y_labels = 30.0 + var_names.length().to_double() * band_h + 12.0
+        let mut oi = 0
+        while oi < n_cells {
+          let ci = ordering[oi]
+          let g = if ci < vals.length() { vals[ci] } else { "" }
+          let mut run_end = oi + 1
+          while run_end < n_cells {
+            let c2 = ordering[run_end]
+            let g2 = if c2 < vals.length() { vals[c2] } else { "" }
+            if g2 == g {
+              run_end = run_end + 1
+            } else {
+              break
+            }
+          }
+          let x_mid = col_w * (oi.to_double() + (run_end - oi).to_double() / 2.0)
+          sb.write_string("<text x=\"")
+          sb.write_string(x_mid.to_string())
+          sb.write_string("\" y=\"")
+          sb.write_string(y_labels.to_string())
+          sb.write_string("\" text-anchor=\"middle\" font-size=\"10\" fill=\"#555\">")
+          sb.write_string(g)
+          sb.write_string("</text>\n")
+          oi = run_end
+        }
+      }
+      None => ()
+    }
+  }
+  sb.write_string("</svg>")
+  sb.to_string()
+}
+
+///|
+/// `scanpy.pl.stacked_violin` 对照（教学级堆叠带）：多基因竖向堆叠——每个
+/// key 一层（y 方向堆叠），层内按 groupby 分组画 15-bin 包络带（复用
+/// violin 的直方包络近似），层间标题分隔。
+pub fn scanpy_pl_stacked_violin(
+  adata : AnnData,
+  keys~ : Array[String],
+  groupby~ : String = "",
+  width~ : Int32 = 520,
+) -> String {
+  let x = adata.x_matrix()
+  let groups = adata.obs_column(groupby)
+  let layer_h = 90.0
+  let header_h = 16.0
+  let height = keys.length().to_double() * (layer_h + header_h) + 30.0
+  let sb = StringBuilder()
+  sb.write_string("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"")
+  sb.write_string(width.to_string())
+  sb.write_string("\" height=\"")
+  sb.write_string(height.to_string())
+  sb.write_string("\">\n")
+  sb.write_string("<rect width=\"100%\" height=\"100%\" fill=\"white\"/>\n")
+  let groups_u : Array[String] = []
+  match groups {
+    Some(vals) =>
+      for g in vals {
+        let mut seen = false
+        for u in groups_u {
+          if u == g {
+            seen = true
+            break
+          }
+        }
+        if !seen {
+          groups_u.push(g)
+        }
+      }
+    None => ()
+  }
+  let n_sub = if groups_u.length() > 0 { groups_u.length() } else { 1 }
+  let band_w = width.to_double() / n_sub.to_double()
+  for ki = 0; ki < keys.length(); ki = ki + 1 {
+    let col = pl_var_index(adata, keys[ki])
+    let y_base = ki.to_double() * (layer_h + header_h)
+    // 层标题
+    sb.write_string("<text x=\"4\" y=\"")
+    sb.write_string((y_base + header_h - 4.0).to_string())
+    sb.write_string("\" font-size=\"11\" fill=\"#333\">")
+    sb.write_string(keys[ki])
+    sb.write_string("</text>\n")
+    if col < 0 {
+      continue
+    }
+    let plot_top = y_base + header_h
+    let plot_h = layer_h - 8.0
+    // 全局值域
+    let mut lo = 1.0e18
+    let mut hi = -1.0e18
+    for i = 0; i < x.length() && col < x[i].length(); i = i + 1 {
+      if x[i][col] < lo {
+        lo = x[i][col]
+      }
+      if x[i][col] > hi {
+        hi = x[i][col]
+      }
+    }
+    let span = hi - lo
+    for s = 0; s < n_sub; s = s + 1 {
+      let vals : Array[Double] = []
+      for i = 0; i < x.length() && col < x[i].length(); i = i + 1 {
+        let take = match groups {
+          Some(vals2) =>
+            if s < vals2.length() { vals2[i] == groups_u[s] } else { false }
+          None => true
+        }
+        if take {
+          vals.push(x[i][col])
+        }
+      }
+      if vals.length() == 0 {
+        continue
+      }
+      let nbins = 15
+      let counts = Array::make(nbins, 0)
+      for v in vals {
+        let mut bi = if span > 0.0 {
+          ((v - lo) / span * nbins.to_double()).to_int()
+        } else {
+          0
+        }
+        if bi < 0 {
+          bi = 0
+        }
+        if bi >= nbins {
+          bi = nbins - 1
+        }
+        counts[bi] = counts[bi] + 1
+      }
+      let mut maxc = 1
+      for c in counts {
+        if c > maxc {
+          maxc = c
+        }
+      }
+      let band_x = band_w * s.to_double() + band_w * 0.5
+      let half = band_w * 0.4
+      let pts : Array[String] = []
+      for b = 0; b < nbins; b = b + 1 {
+        let yv = plot_top + (b.to_double() + 0.5) / nbins.to_double() * plot_h
+        let w = counts[b].to_double() / maxc.to_double() * half
+        pts.push("\{(band_x - w)},\{yv}")
+        pts.push("\{(band_x + w)},\{yv}")
+      }
+      let sb2 = StringBuilder()
+      sb2.write_string("<polygon points=\"")
+      for p = 0; p < pts.length(); p = p + 1 {
+        if p > 0 {
+          sb2.write_char(' ')
+        }
+        sb2.write_string(pts[p])
+      }
+      sb2.write_string("\" fill=\"#aec7e8\" fill-opacity=\"0.7\" stroke=\"#1f77b4\" stroke-width=\"1\"/>\n")
+      sb.write_string(sb2.to_string())
+      if groups_u.length() > 0 {
+        sb.write_string("<text x=\"")
+        sb.write_string(band_x.to_string())
+        sb.write_string("\" y=\"")
+        sb.write_string((plot_top + plot_h + 12.0).to_string())
+        sb.write_string("\" text-anchor=\"middle\" font-size=\"9\" fill=\"#555\">")
+        sb.write_string(groups_u[s])
+        sb.write_string("</text>\n")
+      }
+    }
+  }
+  sb.write_string("</svg>")
+  sb.to_string()
+}
+
+///|
+/// `scanpy.pl.paga` 对照（教学级）：paga 结果的节点-边 SVG——节点 = 各簇
+/// 成员在 embedding（`obsm["X_<embedding>"]`）上的中心坐标，色 = 组别
+/// 离散色环，标签 = 组名；边 = `paga_matrix~`（`scanpy_paga` 产物 n×n 连
+/// 接强度）非零对——线宽 ∝ 强度。`paga_matrix~` 行列序对应 `labels~`
+/// 去重后的组序。空矩阵 → 仅节点（教学级容错）。
+pub fn scanpy_pl_paga(
+  adata : AnnData,
+  paga_matrix~ : Array[Array[Double]],
+  labels~ : Array[Int32],
+  embedding~ : String = "umap",
+  width~ : Int32 = 420,
+) -> String {
+  let coords = match adata.get_obsm("X_" + embedding) {
+    Some(c) => c
+    None => {
+      let sb = StringBuilder()
+      sb.write_string("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"")
+      sb.write_string(width.to_string())
+      sb.write_string("\" height=\"300\"><text x=\"10\" y=\"60\" font-size=\"11\" fill=\"#999\">missing embedding: X_")
+      sb.write_string(embedding)
+      sb.write_string("</text></svg>")
+      return sb.to_string()
+    }
+  }
+  // 组去重保序（labels Int32 → 字符串组键）
+  let uniq : Array[String] = []
+  for l in labels {
+    let k = l.to_string()
+    let mut seen = false
+    for u in uniq {
+      if u == k {
+        seen = true
+        break
+      }
+    }
+    if !seen {
+      uniq.push(k)
+    }
+  }
+  let n_clusters = uniq.length()
+  // 簇中心坐标（embedding 均值）
+  let centers = Array::make(n_clusters, [0.0, 0.0])
+  let counts = Array::make(n_clusters, 0)
+  let acc_x = Array::make(n_clusters, 0.0)
+  let acc_y = Array::make(n_clusters, 0.0)
+  for i = 0; i < labels.length() && i < coords.length(); i = i + 1 {
+    if coords[i].length() >= 2 {
+      let k = labels[i]
+      if k >= 0 && k < n_clusters {
+        acc_x[k] = acc_x[k] + coords[i][0]
+        acc_y[k] = acc_y[k] + coords[i][1]
+        counts[k] = counts[k] + 1
+      }
+    }
+  }
+  for k = 0; k < n_clusters; k = k + 1 {
+    if counts[k] > 0 {
+      centers[k] = [acc_x[k] / counts[k].to_double(), acc_y[k] / counts[k].to_double()]
+    }
+  }
+  // 坐标域映射到画布
+  let margin = 50.0
+  let height = 360
+  let plot_w = width.to_double() - margin * 2.0
+  let plot_h = height.to_double() - margin * 2.0
+  let mut xmin = 1.0e18
+  let mut xmax = -1.0e18
+  let mut ymin = 1.0e18
+  let mut ymax = -1.0e18
+  for k = 0; k < n_clusters; k = k + 1 {
+    if centers[k][0] < xmin {
+      xmin = centers[k][0]
+    }
+    if centers[k][0] > xmax {
+      xmax = centers[k][0]
+    }
+    if centers[k][1] < ymin {
+      ymin = centers[k][1]
+    }
+    if centers[k][1] > ymax {
+      ymax = centers[k][1]
+    }
+  }
+  let xr = xmax - xmin
+  let yr = ymax - ymin
+  let sx = if xr > 0.0 { plot_w / xr } else { 1.0 }
+  let sy = if yr > 0.0 { plot_h / yr } else { 1.0 }
+  let px = fn(k : Int32) -> Double {
+    margin + (centers[k][0] - xmin) * sx
+  }
+  let py = fn(k : Int32) -> Double {
+    height.to_double() - margin - (centers[k][1] - ymin) * sy
+  }
+  let sb = StringBuilder()
+  sb.write_string("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"")
+  sb.write_string(width.to_string())
+  sb.write_string("\" height=\"")
+  sb.write_string(height.to_string())
+  sb.write_string("\">\n")
+  sb.write_string("<rect width=\"100%\" height=\"100%\" fill=\"white\"/>\n")
+  sb.write_string(
+    "<text x=\"4\" y=\"14\" font-size=\"12\" fill=\"#333\">PAGA (</text>\n",
+  )
+  // 边（对称矩阵上三角，线宽 ∝ 强度）
+  let mut max_w = 1.0e-9
+  for i = 0; i < n_clusters; i = i + 1 {
+    for j = i + 1; j < n_clusters; j = j + 1 {
+      if i < paga_matrix.length() && j < paga_matrix[i].length() {
+        if paga_matrix[i][j] > max_w {
+          max_w = paga_matrix[i][j]
+        }
+      }
+    }
+  }
+  for i = 0; i < n_clusters; i = i + 1 {
+    for j = i + 1; j < n_clusters; j = j + 1 {
+      if i < paga_matrix.length() && j < paga_matrix[i].length() {
+        let w = paga_matrix[i][j]
+        if w > 0.0 {
+          let lw = 1.0 + w / max_w * 4.0
+          sb.write_string("<line x1=\"")
+          sb.write_string(px(i).to_string())
+          sb.write_string("\" y1=\"")
+          sb.write_string(py(i).to_string())
+          sb.write_string("\" x2=\"")
+          sb.write_string(px(j).to_string())
+          sb.write_string("\" y2=\"")
+          sb.write_string(py(j).to_string())
+          sb.write_string("\" stroke=\"#999\" stroke-width=\"")
+          sb.write_string(lw.to_string())
+          sb.write_string("\"/>\n")
+        }
+      }
+    }
+  }
+  // 节点（圆 + 标签）
+  for k = 0; k < n_clusters; k = k + 1 {
+    sb.write_string("<circle cx=\"")
+    sb.write_string(px(k).to_string())
+    sb.write_string("\" cy=\"")
+    sb.write_string(py(k).to_string())
+    sb.write_string("\" r=\"12\" fill=\"")
+    sb.write_string(pl_color_discrete(k))
+    sb.write_string("\" stroke=\"#333\"/>\n")
+    sb.write_string("<text x=\"")
+    sb.write_string(px(k).to_string())
+    sb.write_string("\" y=\"")
+    sb.write_string((py(k) + 4.0).to_string())
+    sb.write_string("\" text-anchor=\"middle\" font-size=\"10\" fill=\"white\">")
+    sb.write_string(uniq[k])
+    sb.write_string("</text>\n")
+  }
+  sb.write_string("</svg>")
+  sb.to_string()
+}
+
+///|
+/// `scanpy.pl.rank_genes_groups_dotplot` 对照（教学级）：rank_genes 结果的
+/// 单组 dotplot——x 轴 = 基因（`gene_names~` 与 result.gene_indices 对应），
+/// 每格圆点色 = `mean_group~`（组内平均表达差代理）、半径 ∝
+/// `pts_group~`（组内表达分数）。解耦签名：调用方从
+/// `scanpy_rank_genes_dotplot_data(result)` 解包传参（RankGenesExtResult
+/// 跨包不可构造——教学级）。
+pub fn scanpy_pl_rank_genes_dotplot(
+  gene_names~ : Array[String],
+  mean_group~ : Array[Double],
+  pts_group~ : Array[Double],
+) -> String {
+  let n_genes = gene_names.length()
+  let n = if mean_group.length() < n_genes {
+    mean_group.length()
+  } else {
+    n_genes
+  }
+  let n = if pts_group.length() < n { pts_group.length() } else { n }
+  let cell_w = 60
+  let cell_h = 60
+  let margin_l = 30
+  let margin_t = 40
+  let plot_w = n_genes * cell_w + margin_l
+  let plot_h = cell_h + margin_t + 100
+  let sb = StringBuilder()
+  sb.write_string("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"")
+  sb.write_string(plot_w.to_string())
+  sb.write_string("\" height=\"")
+  sb.write_string(plot_h.to_string())
+  sb.write_string("\">\n")
+  sb.write_string("<rect width=\"100%\" height=\"100%\" fill=\"white\"/>\n")
+  sb.write_string(
+    "<text x=\"4\" y=\"14\" font-size=\"12\" fill=\"#333\">rank_genes_groups dotplot</text>\n",
+  )
+  // 全局 mean 范围
+  let mut lo = 1.0e18
+  let mut hi = -1.0e18
+  for i = 0; i < n; i = i + 1 {
+    if mean_group[i] < lo {
+      lo = mean_group[i]
+    }
+    if mean_group[i] > hi {
+      hi = mean_group[i]
+    }
+  }
+  let span = hi - lo
+  for i = 0; i < n; i = i + 1 {
+    let cx = margin_l + i * cell_w + cell_w / 2
+    // 基因标签
+    sb.write_string("<text x=\"")
+    sb.write_string(cx.to_string())
+    sb.write_string("\" y=\"")
+    sb.write_string((margin_t - 10).to_string())
+    sb.write_string("\" text-anchor=\"middle\" font-size=\"11\" fill=\"#333\">")
+    sb.write_string(gene_names[i])
+    sb.write_string("</text>\n")
+    // 圆点（径 ∝ pts_group，色 = mean_group）
+    let cy = margin_t + cell_h / 2
+    let r = 3.0 + pts_group[i] * 9.0
+    let t = if span > 0.0 {
+      (mean_group[i] - lo) / span
+    } else {
+      0.0
+    }
+    sb.write_string("<circle cx=\"")
+    sb.write_string(cx.to_string())
+    sb.write_string("\" cy=\"")
+    sb.write_string(cy.to_string())
+    sb.write_string("\" r=\"")
+    sb.write_string(r.to_string())
+    sb.write_string("\" fill=\"")
+    sb.write_string(pl_color_continuous(t))
+    sb.write_string("\" stroke=\"#555\" stroke-width=\"0.5\"/>\n")
+    // pts 标注
+    sb.write_string("<text x=\"")
+    sb.write_string(cx.to_string())
+    sb.write_string("\" y=\"")
+    sb.write_string((cy + cell_h / 2 - 6).to_string())
+    sb.write_string("\" text-anchor=\"middle\" font-size=\"9\" fill=\"#555\">")
+    sb.write_string(pl_fmt2(pts_group[i]))
+    sb.write_string("</text>\n")
+  }
+  // 色标条
+  let bar_y = margin_t + cell_h + 40
+  sb.write_string("<defs><linearGradient id=\"rggrad\" x1=\"0\" y1=\"0\" x2=\"1\" y2=\"0\">")
+  for step = 0; step <= 10; step = step + 1 {
+    let t = step.to_double() / 10.0
+    sb.write_string("<stop offset=\"")
+    sb.write_string((t * 100.0).to_int().to_string())
+    sb.write_string("%\" stop-color=\"")
+    sb.write_string(pl_color_continuous(t))
+    sb.write_string("\"/>")
+  }
+  sb.write_string("</linearGradient></defs>\n")
+  sb.write_string(
+    "<rect x=\"" +
+    margin_l.to_string() +
+    "\" y=\"" +
+    bar_y.to_string() +
+    "\" width=\"" +
+    (n_genes * cell_w).to_string() +
+    "\" height=\"10\" fill=\"url(#rggrad)\" stroke=\"#999\" stroke-width=\"0.5\"/>\n",
+  )
+  sb.write_string(
+    "<text x=\"" +
+    margin_l.to_string() +
+    "\" y=\"" +
+    (bar_y + 22).to_string() +
+    "\" font-size=\"9\" fill=\"#555\">mean expression in group: " +
+    pl_fmt2(lo) +
+    " .. " +
+    pl_fmt2(hi) +
+    "</text>\n",
+  )
+  sb.write_string("</svg>")
+  sb.to_string()
+}
+
+///|
+/// `scanpy.pl.spatial` 对照（教学级语义别名薄包装）：visium 空间坐标
+/// （`obsm["spatial"]` 像素尺度——**注意无 X_ 前缀**，故委托
+/// `scanpy_pl_scatter` 时经 `obsm_key~="spatial"` 直传键）基因/obs 着色
+/// 点图——坐标原样像素尺度映射，非归一化 embedding（doc 声明）。
+pub fn scanpy_pl_spatial(
+  adata : AnnData,
+  color~ : String = "",
+  title~ : String = "spatial",
+) -> String {
+  scanpy_pl_scatter(
+    adata,
+    embedding="spatial",
+    color=color,
+    title=title,
+    obsm_key="spatial",
+  )
 }
