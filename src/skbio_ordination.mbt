@@ -1062,3 +1062,74 @@ fn skb_partial_corr(
   }
   (r_xy - r_xc * r_yc) / denom.sqrt()
 }
+
+// ============================================================================
+// 第 25 项：OrdinationResults 多段文本（scikit-bio
+// stats.ordination.OrdinationResults.write 对照）。诚实声明：环境离线无
+// scikit-bio 源码，格式按 skbio 文档惯例实现教学级——三段核心
+// （samples / Eigvals / Proportion explained），引号包裹与 Species/Site/
+// Biplot 空段不输出；坐标按 `dims~` 截断前几列。
+// ============================================================================
+
+///|
+/// Serialize a PCoA result to the skbio multi-section text format:
+/// ```
+/// samples\t<n>\t<dims>
+/// <name>\t<x1>\t<x2>...
+/// ...
+/// Eigvals\t<n>
+/// <e1>\t<e2>...
+/// Proportion explained\t<n>
+/// <p1>\t<p2>...
+/// ```
+/// `names.length()` must equal the sample count — mismatch → empty string
+/// (teaching-grade sentinel). `dims~` truncates coordinate columns (first
+/// `dims` of the PCoA sample coordinates).
+pub fn skbio_pcoa_to_text(
+  result : PcoaResult,
+  names : Array[String],
+  dims~ : Int32 = 2,
+  precision~ : Int32 = 6,
+) -> String {
+  let n = result.samples.length()
+  if n == 0 || names.length() != n {
+    return ""
+  }
+  let d_avail = if n > 0 { result.samples[0].length() } else { 0 }
+  let d = if dims <= 0 || dims > d_avail { d_avail } else { dims }
+  let sb = StringBuilder()
+  sb.write_string("samples\t")
+  sb.write_string(n.to_string())
+  sb.write_char('\t')
+  sb.write_string(d.to_string())
+  sb.write_char('\n')
+  for i = 0; i < n; i = i + 1 {
+    sb.write_string(names[i])
+    for j = 0; j < d; j = j + 1 {
+      sb.write_char('\t')
+      sb.write_string(skbio_fmt_fixed(result.samples[i][j], precision))
+    }
+    sb.write_char('\n')
+  }
+  sb.write_string("Eigvals\t")
+  sb.write_string(result.eigvals.length().to_string())
+  sb.write_char('\n')
+  for j = 0; j < result.eigvals.length(); j = j + 1 {
+    if j > 0 {
+      sb.write_char('\t')
+    }
+    sb.write_string(skbio_fmt_fixed(result.eigvals[j], precision))
+  }
+  sb.write_char('\n')
+  sb.write_string("Proportion explained\t")
+  sb.write_string(result.proportion_explained.length().to_string())
+  sb.write_char('\n')
+  for j = 0; j < result.proportion_explained.length(); j = j + 1 {
+    if j > 0 {
+      sb.write_char('\t')
+    }
+    sb.write_string(skbio_fmt_fixed(result.proportion_explained[j], precision))
+  }
+  sb.write_char('\n')
+  sb.to_string()
+}

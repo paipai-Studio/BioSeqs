@@ -130,3 +130,63 @@ test "skbio_permdisp_median_statistic" {
   assert_eq(r.num_groups, 2)
   assert_true(r.p_value > 0.0 && r.p_value <= 1.0)
 }
+
+// ============================================================
+// 第 25 项：DistanceMatrix phylip 风格 I/O
+// ============================================================
+
+///|
+test "skbio_dm_to_text_format" {
+  let dm = [
+    [0.0, 1.0, 2.0],
+    [1.0, 0.0, 3.0],
+    [2.0, 3.0, 0.0],
+  ]
+  let text = @src.skbio_dm_to_text(dm, ["a", "b", "c"])
+  // 首行样本数 + 每行全对称行（定长 6 位小数）
+  assert_true(text.has_prefix("3\n"))
+  assert_true(text.contains("a\t0.000000\t1.000000\t2.000000\n"))
+  assert_true(text.contains("b\t1.000000\t0.000000\t3.000000\n"))
+  assert_true(text.contains("c\t2.000000\t3.000000\t0.000000\n"))
+  // precision=2 → 两位小数
+  let text2 = @src.skbio_dm_to_text(dm, ["a", "b", "c"], precision=2)
+  assert_true(text2.contains("a\t0.00\t1.00\t2.00\n"))
+  // names 长度不匹配 → 空串哨兵
+  assert_eq(@src.skbio_dm_to_text(dm, ["a", "b"]), "")
+  // 空矩阵 → 空串
+  let empty : Array[Array[Double]] = []
+  assert_eq(@src.skbio_dm_to_text(empty, []), "")
+}
+
+///|
+test "skbio_dm_roundtrip" {
+  let dm = [
+    [0.0, 1.0, 2.0],
+    [1.0, 0.0, 3.0],
+    [2.0, 3.0, 0.0],
+  ]
+  let text = @src.skbio_dm_to_text(dm, ["a", "b", "c"])
+  let (names, m) = @src.skbio_dm_from_text(text)
+  assert_eq(names.length(), 3)
+  assert_eq(names[0], "a")
+  assert_eq(names[2], "c")
+  for i = 0; i < 3; i = i + 1 {
+    for j = 0; j < 3; j = j + 1 {
+      assert_true(@moonbit.assert_num_close(m[i][j], dm[i][j], 1.0e-12))
+    }
+  }
+  // 空格分隔同样可解析（phylip 多空白惯例）
+  let (names2, m2) = @src.skbio_dm_from_text(
+    "3\na 0.0 1.0 2.0\nb 1.0 0.0 3.0\nc 2.0 3.0 0.0\n",
+  )
+  assert_eq(names2.length(), 3)
+  assert_true(@moonbit.assert_num_close(m2[1][2], 3.0, 1.0e-12))
+  // 结构错误哨兵：行数不足
+  let (n3, m3) = @src.skbio_dm_from_text("3\na 0.0 1.0 2.0\n")
+  assert_eq(n3.length(), 0)
+  assert_eq(m3.length(), 0)
+  // 坏值哨兵
+  let (n4, m4) = @src.skbio_dm_from_text("2\na 0.0 1.0\nb 1.0 xx\n")
+  assert_eq(n4.length(), 0)
+  assert_eq(m4.length(), 0)
+}

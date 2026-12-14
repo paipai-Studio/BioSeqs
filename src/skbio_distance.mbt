@@ -838,3 +838,145 @@ pub fn skbio_mrpp(
     n_permutations: permutations,
   }
 }
+
+// ============================================================================
+// 第 25 项：DistanceMatrix phylip 风格 I/O（scikit-bio
+// stats.distance.DistanceMatrix.read/write 对照）。诚实声明：环境离线无
+// scikit-bio 源码，格式按 skbio 文档惯例实现教学级（首行样本数 + 每行
+// `name<TAB>v1 ... vn` 全对称行；引号包裹名称含空格的场景不解析）。
+// ============================================================================
+
+///|
+/// Fixed-decimal formatting: `v` rounded to `p` fraction digits, e.g.
+/// (1.0, 6) → "1.000000", (-0.5, 6) → "-0.500000".
+fn skbio_fmt_fixed(v : Double, p : Int32) -> String {
+  let mut scale_i = 1
+  for _k = 0; _k < p; _k = _k + 1 {
+    scale_i = scale_i * 10
+  }
+  let scaled = v * scale_i.to_double()
+  let rounded = if scaled < 0.0 {
+    scaled - 0.5
+  } else {
+    scaled + 0.5
+  }
+  let r = rounded.to_int()
+  let neg = r < 0
+  let mag = if neg { -r } else { r }
+  let int_part = mag / scale_i
+  let frac = mag % scale_i
+  let sb = StringBuilder()
+  if neg {
+    sb.write_char('-')
+  }
+  sb.write_string(int_part.to_string())
+  if p > 0 {
+    sb.write_char('.')
+    // fraction digits, zero-padded to width p
+    let digits : Array[Int32] = []
+    let mut f = frac
+    for _i = 0; _i < p; _i = _i + 1 {
+      digits.push(f % 10)
+      f = f / 10
+    }
+    for i = 0; i < p; i = i + 1 {
+      sb.write_string(digits[p - 1 - i].to_string())
+    }
+  }
+  sb.to_string()
+}
+
+///|
+/// Serialize a distance matrix to the skbio phylip-style text format
+/// (`DistanceMatrix.write`): first line = sample count, then one row per
+/// sample `name<TAB>d(name, s1)<TAB>...<TAB>d(name, sn)` (full symmetric
+/// row, fixed decimals). `names.length()` must equal `dm.length()` —
+/// mismatch or empty matrix → empty string (teaching-grade sentinel).
+pub fn skbio_dm_to_text(
+  dm : Array[Array[Double]],
+  names : Array[String],
+  precision~ : Int32 = 6,
+) -> String {
+  let n = dm.length()
+  if n == 0 || names.length() != n {
+    return ""
+  }
+  let sb = StringBuilder()
+  sb.write_string(n.to_string())
+  sb.write_char('\n')
+  for i = 0; i < n; i = i + 1 {
+    sb.write_string(names[i])
+    for j = 0; j < n; j = j + 1 {
+      sb.write_char('\t')
+      sb.write_string(skbio_fmt_fixed(dm[i][j], precision))
+    }
+    sb.write_char('\n')
+  }
+  sb.to_string()
+}
+
+///|
+/// Split a line on tabs/spaces into trimmed, non-empty String tokens
+/// (String.split yields lazy StringView iterators — normalized eagerly).
+fn skbio_split_tokens(line : String) -> Array[String] {
+  let out : Array[String] = []
+  for seg in line.split("\t") {
+    for part in seg.split(" ") {
+      let t = part.trim().to_owned()
+      if t != "" {
+        out.push(t)
+      }
+    }
+  }
+  out
+}
+
+///|
+/// Parse a distance matrix from the skbio phylip-style text format
+/// (`DistanceMatrix.read`): first line = sample count, each subsequent
+/// line = `name` followed by `n` whitespace/tab-separated values. Returns
+/// `(names, matrix)`. Any structural mismatch (missing rows/values,
+/// unparsable number) → empty pair `(empty, empty)` teaching-grade
+/// sentinel. Diagonal-zero / symmetry are not enforced (teaching-grade
+/// lenient read).
+pub fn skbio_dm_from_text(
+  text : String,
+) -> (Array[String], Array[Array[Double]]) {
+  let empty_names : Array[String] = []
+  let empty_dm : Array[Array[Double]] = []
+  let lines : Array[String] = []
+  for raw in text.split("\n") {
+    let trimmed = raw.trim()
+    if trimmed != "" {
+      lines.push(trimmed.to_owned())
+    }
+  }
+  if lines.length() == 0 {
+    return (empty_names, empty_dm)
+  }
+  let n = match parse_double(lines[0]) {
+    Some(v) => v.to_int()
+    None => return (empty_names, empty_dm)
+  }
+  if n <= 0 || lines.length() != n + 1 {
+    return (empty_names, empty_dm)
+  }
+  let names : Array[String] = []
+  let dm : Array[Array[Double]] = []
+  for i = 1; i <= n; i = i + 1 {
+    let toks = skbio_split_tokens(lines[i])
+    if toks.length() != n + 1 {
+      return (empty_names, empty_dm)
+    }
+    let row = Array::make(n, 0.0)
+    for j = 0; j < n; j = j + 1 {
+      match parse_double(toks[j + 1]) {
+        Some(v) => row[j] = v
+        None => return (empty_names, empty_dm)
+      }
+    }
+    names.push(toks[0])
+    dm.push(row)
+  }
+  (names, dm)
+}
