@@ -84,6 +84,53 @@ pub fn md_lj_energy(
 }
 
 ///|
+/// Long-range Lennard-Jones dispersion tail correction（第 33 项，
+/// OpenMM LennardJonesDispersionForce 对照）：analytic tail energy beyond
+/// the cutoff for all `pairs` (i, j, epsilon, sigma):
+///   E_tail = Σ_pairs (4εσ¹²/(3·rc⁹) − 4εσ⁶/rc³)
+/// (A = 4εσ¹², B = 4εσ⁶ — Allen & Tildesley standard form). Teaching-grade:
+/// per-pair summation — OpenMM's per-pair-type N_comp/V normalization is
+/// not simulated (doc 声明). Negative for attractive tails (rc > 2^(1/6)σ).
+pub fn md_lj_tail_energy(
+  pairs : Array[(Int32, Int32, Double, Double)],
+  cutoff : Double,
+) -> Double {
+  let mut e = 0.0
+  let rc3 = cutoff * cutoff * cutoff
+  let rc9 = rc3 * rc3 * rc3
+  if rc9 <= 0.0 {
+    return 0.0
+  }
+  for (i, j, epsilon, sigma) in pairs {
+    let _ = i
+    let _ = j
+    let s3 = sigma * sigma * sigma
+    let s6 = s3 * s3
+    let s12 = s6 * s6
+    let a = 4.0 * epsilon * s12
+    let b = 4.0 * epsilon * s6
+    e = e + a / (3.0 * rc9) - b / rc3
+  }
+  e
+}
+
+///|
+/// Pressure (virial) tail correction（第 33 项）：P_tail = 2·E_tail/(3·V)
+/// (Allen & Tildesley virial relation, teaching-grade). V = box volume in
+/// the same length³ units as the cutoff.
+pub fn md_lj_tail_pressure_correction(
+  pairs : Array[(Int32, Int32, Double, Double)],
+  cutoff : Double,
+  volume : Double,
+) -> Double {
+  let e_tail = md_lj_tail_energy(pairs, cutoff)
+  if volume <= 0.0 {
+    return 0.0
+  }
+  2.0 * e_tail / (3.0 * volume)
+}
+
+///|
 /// Coulomb energy: `k_e q_i q_j / r` (k_e = 332.0637 kcal·Å / (mol·e²)).
 /// `pairs` is `(i, j, qi, qj)`.
 pub fn md_coulomb_energy(
