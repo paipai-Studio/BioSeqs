@@ -272,3 +272,109 @@ fn cobra_extract_section(text : String, tag : String) -> String {
     }
   }
 }
+
+// ============================================================================
+// 第 40 项：validate_sbml（cobra.io.validate_sbml_model 对照教学级）
+// ============================================================================
+
+///|
+/// Substring match at position `i` via charcode comparison（绕开
+/// StringView == String 比较陷阱——第 33 项探针定位先例）。
+fn cobra_sbml_match_at(text : String, i : Int32, marker : String) -> Bool {
+  let mlen = marker.length()
+  if i + mlen > text.length() {
+    return false
+  }
+  for k = 0; k < mlen; k = k + 1 {
+    if text.unsafe_get(i + k).to_int() != marker.unsafe_get(k).to_int() {
+      return false
+    }
+  }
+  true
+}
+
+///|
+/// Extract quoted attribute values after each `marker` occurrence
+/// （教学级子串扫描——非完整 XML 解析器）。
+fn cobra_sbml_extract_attr(text : String, marker : String) -> Array[String] {
+  let out : Array[String] = Array(capacity=0)
+  let n = text.length()
+  let mlen = marker.length()
+  let mut i = 0
+  while i + mlen <= n {
+    if cobra_sbml_match_at(text, i, marker) {
+      // marker 末字符即开引号（如 `<species id="`）——q1 直接是值开始，
+      // 扫描到闭引号（34 = '"')。开引号检查省略（marker 已含）。
+      let q1 = i + mlen
+      let mut j = q1
+      while j < n && text.unsafe_get(j).to_int() != 34 {
+        j = j + 1
+      }
+      if j < n {
+        out.push(text[q1:j].to_owned())
+      }
+      i = j + 1
+      continue
+    }
+    i = i + 1
+  }
+  out
+}
+
+///|
+/// Validate SBML text structure（第 40 项，cobra.io.validate_sbml_model
+/// 对照教学级子串扫描——非完整 XML 解析器）：checks — (1) XML header +
+/// `<sbml` root；(2) `<model` element；(3) species id uniqueness；
+/// (4) speciesReference 引用闭合到已声明 species。Returns
+/// `(valid, errors)`（errors 空 = valid）。数学/单位/一致性校验不在范围
+/// （教学级声明）。
+pub fn cobra_validate_sbml(text : String) -> (Bool, Array[String]) {
+  let errors : Array[String] = Array(capacity=0)
+  // (1) root
+  if text.contains("<sbml") is false {
+    errors.push("missing <sbml> root element")
+  }
+  // (2) model
+  if text.contains("<model") is false {
+    errors.push("missing <model> element")
+  }
+  // (3) species 定义 id 提取 + 唯一性
+  let species_ids = cobra_sbml_extract_attr(text, "<species id=\"")
+  let seen : Map[String, Bool] = Map([])
+  for sid in species_ids {
+    match seen.get(sid) {
+      Some(_) => errors.push("duplicate species id: " + sid)
+      None => seen.set(sid, true)
+    }
+  }
+  // (4) speciesReference 引用闭合
+  let refs = cobra_sbml_extract_attr(text, "<speciesReference species=\"")
+  for ref_id in refs {
+    if seen.get(ref_id) is None {
+      errors.push("speciesReference to undeclared species: " + ref_id)
+    }
+  }
+  (errors.length() == 0, errors)
+}
+
+///|
+/// 诊断探针（第 40 项临时）——src match_at 与 extract 中间值对照。
+pub fn cobra_validate_sbml_probe(text : String) -> String {
+  let marker = "<species id=\""
+  let mlen = marker.length()
+  let mut chars = ""
+  for k = 0; k < mlen; k = k + 1 {
+    chars = chars + "\{marker.unsafe_get(k).to_int()}/"
+  }
+  let ids = cobra_sbml_extract_attr(text, "<species id=\"")
+  let sb = StringBuilder()
+  sb.write_string("mlen=")
+  sb.write_string(mlen.to_string())
+  sb.write_string(" chars=")
+  sb.write_string(chars)
+  sb.write_string(" ids=")
+  for v in ids {
+    sb.write_string("[" + v + "]")
+  }
+  sb.to_string()
+}

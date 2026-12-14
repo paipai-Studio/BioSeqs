@@ -2137,3 +2137,53 @@ pub fn cobra3_build_reaction_from_string(
   }
   cobra3_model_add_reaction(out, reaction)
 }
+
+// ============================================================================
+// 第 40 项：add_boundary（model.add_boundary 对照——exchange/sink/demand
+// 三类型边界反应；cobra_model2::add_exchange_reaction 的泛化，Cobra3Model
+// 新代域）
+// ============================================================================
+
+///|
+/// `model.add_boundary` 对照（第 40 项）：为 metabolite 创建单代谢物边界
+/// 反应——三类型教学级 bounds/prefix（COBRApy add_boundary 惯例近似）：
+///   - "exchange"：id "EX_<met>"，bounds (-1000, 1000)（双向交换）
+///   - "sink"：id "SK_<met>"，bounds (-1000, 1000)（可逆池需求）
+///   - "demand"：id "DM_<met>"，bounds (0, 1000)（单向需求）
+/// metabolites 映射 {met: -1.0}（消耗侧）；gpr None。未知 type 按
+/// exchange 处理（doc 声明）。id 已存在 → 原 model 返回（教学级容错，
+/// 不覆盖既有反应）。
+pub fn cobra3_model_add_boundary(
+  model : Cobra3Model,
+  metabolite : String,
+  kind~ : String = "exchange",
+) -> Cobra3Model {
+  let (prefix, lb, ub) = if kind == "sink" {
+    ("SK_", -1000.0, 1000.0)
+  } else if kind == "demand" {
+    ("DM_", 0.0, 1000.0)
+  } else {
+    ("EX_", -1000.0, 1000.0)
+  }
+  let rid = prefix + metabolite
+  if cobra3_model_reaction_index(model, rid) >= 0 {
+    return model
+  }
+  let snapshot = cobra3_model_snapshot(model)
+  let stoich : Map[String, Double] = Map([], capacity=2)
+  stoich[metabolite] = -1.0
+  let ann : Map[String, String] = Map([], capacity=2)
+  let reaction : Cobra3Reaction = {
+    id: rid,
+    name: kind + " for " + metabolite,
+    metabolites: stoich,
+    lower_bound: lb,
+    upper_bound: ub,
+    objective: 0.0,
+    subsystem: "",
+    gpr: None,
+    annotation: ann,
+  }
+  let next = cobra3_model_add_reaction(model, reaction)
+  cobra3_model_with_history(next, snapshot)
+}

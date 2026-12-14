@@ -152,3 +152,34 @@ test "cobra3 io sbml preserves formula and charge" {
   assert_eq(bm.formula, "C10H16N5O13P3")
   assert_true((bm.charge + 4.0).abs() < 1.0e-9)
 }
+
+// ============================================================
+// 第 40 项：validate_sbml（cobra.io.validate_sbml_model 对照教学级）
+// ============================================================
+
+///|
+test "cobra_validate_sbml_valid" {
+  // 最小合法 SBML（species 定义 + 引用闭合）
+  let text = "<?xml version=\"1.0\"?>\n<sbml level=\"3\">\n  <model id=\"m\">\n    <listOfSpecies>\n      <species id=\"A\" compartment=\"c\"/>\n    </listOfSpecies>\n    <listOfReactions>\n      <reaction id=\"R1\">\n        <listOfReactants>\n          <speciesReference species=\"A\" stoichiometry=\"1\"/>\n        </listOfReactants>\n      </reaction>\n    </listOfReactions>\n  </model>\n</sbml>\n"
+  let (valid, errors) = @src.cobra_validate_sbml(text)
+  assert_true(valid)
+  assert_eq(errors.length(), 0)
+}
+
+///|
+test "cobra_validate_sbml_undeclared_ref" {
+  // speciesReference 引用未声明 species → error
+  let text = "<?xml version=\"1.0\"?>\n<sbml level=\"3\">\n  <model id=\"m\">\n    <listOfSpecies>\n      <species id=\"A\" compartment=\"c\"/>\n    </listOfSpecies>\n    <listOfReactions>\n      <reaction id=\"R1\">\n        <listOfReactants>\n          <speciesReference species=\"X\" stoichiometry=\"1\"/>\n        </listOfReactants>\n      </reaction>\n    </listOfReactions>\n  </model>\n</sbml>\n"
+  let (valid, errors) = @src.cobra_validate_sbml(text)
+  assert_true(valid is false)
+  assert_true(errors.length() > 0)
+  assert_true(errors[0].contains("undeclared species: X"))
+}
+
+///|
+test "cobra_validate_sbml_no_root" {
+  // 非 SBML 文本 → errors
+  let (valid, errors) = @src.cobra_validate_sbml("just some text")
+  assert_true(valid is false)
+  assert_true(errors.length() >= 2)
+}

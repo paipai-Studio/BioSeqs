@@ -632,3 +632,49 @@ test "cobra3_build_reaction_no_arrow" {
   assert_eq(out.reactions.length(), 0)
   assert_eq(out.metabolites.length(), 0)
 }
+
+// ============================================================
+// 第 40 项：add_boundary（model.add_boundary 对照——三类型边界反应）
+// ============================================================
+
+///|
+test "cobra3_add_boundary_exchange" {
+  // exchange：id "EX_glucose"、bounds (-1000, 1000)、metabolites {glucose: -1.0}
+  let model = @src.cobra3_model_new("bd")
+  let out = @src.cobra3_model_add_boundary(model, "glucose")
+  let idx = @src.cobra3_model_reaction_index(out, "EX_glucose")
+  assert_true(idx >= 0)
+  assert_true(out.reactions[idx].lower_bound == -1000.0)
+  assert_true(out.reactions[idx].upper_bound == 1000.0)
+  match out.reactions[idx].metabolites.get("glucose") {
+    Some(v) => assert_true(@moonbit.assert_num_close(v, -1.0, 1.0e-12))
+    None => fail("glucose missing")
+  }
+  // metabolite 自动注册
+  assert_true(@src.cobra3_model_metabolite_index(out, "glucose") >= 0)
+}
+
+///|
+test "cobra3_add_boundary_sink_demand" {
+  let model = @src.cobra3_model_new("bd")
+  let s1 = @src.cobra3_model_add_boundary(model, "acetate", kind="sink")
+  let i1 = @src.cobra3_model_reaction_index(s1, "SK_acetate")
+  assert_true(i1 >= 0)
+  assert_true(s1.reactions[i1].lower_bound == -1000.0)
+  assert_true(s1.reactions[i1].upper_bound == 1000.0)
+  let d1 = @src.cobra3_model_add_boundary(s1, "co2", kind="demand")
+  let i2 = @src.cobra3_model_reaction_index(d1, "DM_co2")
+  assert_true(i2 >= 0)
+  assert_true(d1.reactions[i2].lower_bound == 0.0)
+  assert_true(d1.reactions[i2].upper_bound == 1000.0)
+}
+
+///|
+test "cobra3_add_boundary_conflict" {
+  // id 已存在 → 原 model 返回（教学级容错，不覆盖既有反应）
+  let model = @src.cobra3_model_new("bd")
+  let s1 = @src.cobra3_model_add_boundary(model, "glucose")
+  let n = s1.reactions.length()
+  let s2 = @src.cobra3_model_add_boundary(s1, "glucose")
+  assert_eq(s2.reactions.length(), n)
+}
