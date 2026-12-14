@@ -320,3 +320,233 @@ pub fn skbio_faith_pd(
   }
   total
 }
+
+// ============================================================================
+// 第 24 项：树拓扑——Robinson-Foulds 距离与 tip-tip 距离矩阵
+// （scikit-bio TreeNode.compare_rfd / tip_tip_distances 对照）。
+// 诚实声明：RF 逻辑跨库已有 3 份实现（biopython_tree_distance/dendropy/
+// phylo_metrics 系树类型），本项补 scikit-bio SkbioNode 对照域完整性；
+// 公式按文献标准形式实现（环境离线无 scikit-bio 源码，教学级）。
+// ============================================================================
+
+///|
+/// Sorted copy of a string array.
+fn skbio_tree_sorted_str(a : Array[String]) -> Array[String] {
+  let out = Array::from_iter(a.iter())
+  out.sort_by(fn(x, y) {
+    if x < y {
+      -1
+    } else if x > y {
+      1
+    } else {
+      0
+    }
+  })
+  out
+}
+
+///|
+/// Comma-joined key of a string list.
+fn skbio_tree_join(a : Array[String]) -> String {
+  let sb = StringBuilder()
+  for i = 0; i < a.length(); i = i + 1 {
+    if i > 0 {
+      sb.write_char(',')
+    }
+    sb.write_string(a[i])
+  }
+  sb.to_string()
+}
+
+///|
+/// Collect leaf names of a subtree (sorted), registering this internal
+/// node's split into `out` (skipped for the root itself):
+///   - rooted: every non-root internal node contributes its leaf set
+///   - unrooted: splits are normalized to the lexicographically smaller
+///     of {split, complement}, and trivial splits (single leaf / n−1) are
+///     excluded — matching the classic Robinson-Foulds convention
+fn skbio_node_splits(
+  node : SkbioNode,
+  is_root : Bool,
+  rooted : Bool,
+  all_sorted : Array[String],
+  out : Map[String, Bool],
+) -> Array[String] {
+  if node.is_tip() {
+    let name = match node.name {
+      Some(s) => s
+      None => ""
+    }
+    return [name]
+  }
+  let acc : Array[String] = []
+  for ch in node.children {
+    let sub = skbio_node_splits(ch, false, rooted, all_sorted, out)
+    for x in sub {
+      acc.push(x)
+    }
+  }
+  if !is_root {
+    let sorted = skbio_tree_sorted_str(acc)
+    if rooted {
+      out.set(skbio_tree_join(sorted), true)
+    } else {
+      let size = sorted.length().to_double()
+      let n = all_sorted.length().to_double()
+      if !(size <= 1.0 || size >= n - 1.0) {
+        let comp : Array[String] = []
+        for x in all_sorted {
+          let mut found = false
+          for y in sorted {
+            if x == y {
+              found = true
+              break
+            }
+          }
+          if !found {
+            comp.push(x)
+          }
+        }
+        let key = skbio_tree_join(sorted)
+        let ck = skbio_tree_join(skbio_tree_sorted_str(comp))
+        if key < ck {
+          out.set(key, true)
+        } else {
+          out.set(ck, true)
+        }
+      }
+    }
+  }
+  acc
+}
+
+///|
+/// Robinson-Foulds distance between two trees (`TreeNode.compare_rfd`):
+/// symmetric difference of their split sets. `rooted~` = false counts
+/// non-trivial unrooted splits (normalized split/complement, single-leaf
+/// and n−1 splits excluded); true counts every non-root internal-node
+/// leaf set. Trees with different tip-name sets → −1 (sentinel; the
+/// scikit-bio counterpart raises instead — teaching-grade deviation).
+pub fn SkbioNode::compare_rfd(
+  self : SkbioNode,
+  other : SkbioNode,
+  rooted~ : Bool = false,
+) -> Int32 {
+  let s1 = skbio_tree_sorted_str(self.tips())
+  let s2 = skbio_tree_sorted_str(other.tips())
+  if s1.length() != s2.length() {
+    return -1
+  }
+  for i = 0; i < s1.length(); i = i + 1 {
+    if s1[i] != s2[i] {
+      return -1
+    }
+  }
+  let out1 : Map[String, Bool] = Map([])
+  let out2 : Map[String, Bool] = Map([])
+  let _ = skbio_node_splits(self, true, rooted, s1, out1)
+  let _ = skbio_node_splits(other, true, rooted, s1, out2)
+  let mut common = 0
+  for (k, _) in out1 {
+    if out2.get(k) is Some(_) {
+      common = common + 1
+    }
+  }
+  let total = out1.length() + out2.length() - 2 * common
+  total
+}
+
+///|
+/// Root→leaf accumulated branch length (including the leaf's own length).
+fn skbio_node_leaf_depths(
+  node : SkbioNode,
+  acc : Double,
+  out : Map[String, Double],
+) -> Unit {
+  let here = acc + node.length
+  if node.is_tip() {
+    match node.name {
+      Some(s) => out.set(s, here)
+      None => ()
+    }
+    return
+  }
+  for ch in node.children {
+    skbio_node_leaf_depths(ch, here, out)
+  }
+}
+
+///|
+/// Depth (accumulated length, self length included) of the deepest node
+/// containing both leaves n1 and n2 — the path-merge LCA. Returns the
+/// number of the two targets found in this subtree (0/1/2); `best[0]` is
+/// set once, at the deepest matching node.
+fn skbio_node_lca_depth(
+  node : SkbioNode,
+  acc : Double,
+  n1 : String,
+  n2 : String,
+  best : Array[Double],
+) -> Int32 {
+  let here = acc + node.length
+  if node.is_tip() {
+    let mut cnt = 0
+    match node.name {
+      Some(s) => {
+        if s == n1 {
+          cnt = cnt + 1
+        }
+        if s == n2 {
+          cnt = cnt + 1
+        }
+      }
+      None => ()
+    }
+    return cnt
+  }
+  let mut cnt = 0
+  for ch in node.children {
+    cnt = cnt + skbio_node_lca_depth(ch, here, n1, n2, best)
+  }
+  if cnt == 2 && best[0] < 0.0 {
+    best[0] = here
+  }
+  cnt
+}
+
+///|
+/// All-pairs leaf-to-leaf path distances (`TreeNode.tip_tip_distances`):
+/// d(u,v) = depth(u) + depth(v) − 2·depth(LCA(u,v)), where depth is the
+/// accumulated branch length from the root. Returns `(leaf_names, matrix)`
+/// — zero diagonal, symmetric. Duplicate leaf names collapse in the depth
+/// map (teaching-grade: unique names assumed, as in scikit-bio).
+pub fn SkbioNode::tip_tip_distances(
+  self : SkbioNode,
+) -> (Array[String], Array[Array[Double]]) {
+  let leaves = self.tips()
+  let n = leaves.length()
+  let depths : Map[String, Double] = Map([])
+  skbio_node_leaf_depths(self, 0.0, depths)
+  let matrix : Array[Array[Double]] = Array(capacity=n)
+  for i = 0; i < n; i = i + 1 {
+    let row = Array::make(n, 0.0)
+    for j = 0; j < n; j = j + 1 {
+      if i != j {
+        let best : Array[Double] = [-1.0]
+        let _ = skbio_node_lca_depth(self, 0.0, leaves[i], leaves[j], best)
+        let du = match depths.get(leaves[i]) {
+          Some(d) => d
+          None => 0.0
+        }
+        let dv = match depths.get(leaves[j]) {
+          Some(d) => d
+          None => 0.0
+        }
+        let dl = if best[0] < 0.0 { 0.0 } else { best[0] }
+        row[j] = du + dv - 2.0 * dl
+      }
+    }
+    matrix.push(row)
+  }
+  (leaves, matrix)
+}

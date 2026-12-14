@@ -108,3 +108,74 @@ test "skbio_weighted_unifrac_norm_nan" {
   let plain = @src.skbio_weighted_unifrac([10.0, 0.0], [0.0, 10.0], ["a", "b"], tree)
   assert_false(plain.is_nan())
 }
+
+// ============================================================
+// 第 24 项：Robinson-Foulds 距离与 tip-tip 距离矩阵
+// ============================================================
+
+///|
+test "skbio_rf_distance_anchors" {
+  let t1 = @src.skbio_tree_read("((a,b),(c,d));")
+  let t2 = @src.skbio_tree_read("((a,c),(b,d));")
+  // unrooted 经典 RF：非平凡分裂 {ab|cd} vs {ac|bd} → 对称差 2
+  assert_eq(t1.compare_rfd(t2), 2)
+  // rooted：全部内部分裂 {ab},{cd} vs {ac},{bd} → 对称差 4
+  assert_eq(t1.compare_rfd(t2, rooted=true), 4)
+  // 同树 → 0
+  assert_eq(t1.compare_rfd(t1), 0)
+  assert_eq(t1.compare_rfd(t1, rooted=true), 0)
+  // 叶集不等 → 哨兵 -1
+  let t3 = @src.skbio_tree_read("((a,b),(c,e));")
+  assert_eq(t1.compare_rfd(t3), -1)
+  // n=3：全分裂平凡 → unrooted 0；rooted {ab} vs {bc} → 2
+  let t4 = @src.skbio_tree_read("((a,b),c);")
+  let t5 = @src.skbio_tree_read("(a,(b,c));")
+  assert_eq(t4.compare_rfd(t5), 0)
+  assert_eq(t4.compare_rfd(t5, rooted=true), 2)
+  // 对称性
+  assert_eq(t2.compare_rfd(t1), t1.compare_rfd(t2))
+}
+
+///|
+test "skbio_tip_tip_distances_anchors" {
+  // (a:1,b:2) → a-b 路径 1+2=3
+  let t1 = @src.skbio_tree_read("(a:1,b:2);")
+  let (names, m1) = t1.tip_tip_distances()
+  assert_eq(names.length(), 2)
+  assert_true(@moonbit.assert_num_close(m1[0][1], 3.0, 1.0e-9))
+  assert_true(@moonbit.assert_num_close(m1[1][0], 3.0, 1.0e-9))
+  // 对角 0
+  for i = 0; i < 2; i = i + 1 {
+    assert_true(@moonbit.assert_num_close(m1[i][i], 0.0, 1.0e-12))
+  }
+  // 三层树：(a:1,b:2):0.5,c:3 → a-c = 1+0.5+3 = 4.5; b-c = 2+0.5+3 = 5.5
+  let t2 = @src.skbio_tree_read("((a:1,b:2):0.5,c:3);")
+  let (names2, m2) = t2.tip_tip_distances()
+  assert_eq(names2.length(), 3)
+  let mut ia = 0
+  let mut ib = 0
+  let mut ic = 0
+  for i = 0; i < 3; i = i + 1 {
+    match names2[i] {
+      "a" => ia = i
+      "b" => ib = i
+      "c" => ic = i
+      _ => ()
+    }
+  }
+  assert_true(@moonbit.assert_num_close(m2[ia][ib], 3.0, 1.0e-9))
+  assert_true(@moonbit.assert_num_close(m2[ia][ic], 4.5, 1.0e-9))
+  assert_true(@moonbit.assert_num_close(m2[ib][ic], 5.5, 1.0e-9))
+  // 对称性
+  assert_true(@moonbit.assert_num_close(m2[ia][ic], m2[ic][ia], 1.0e-9))
+  // doctest 8-taxa 树：矩阵尺寸 + 对角全 0
+  let t3 = @src.skbio_tree_read(
+    "(((((U1:0.5,U2:0.5):0.5,U3:1.0):1.0):0.0," +
+    "(U4:0.75,(U5:0.5,((U6:0.33,U7:0.62):0.5,U8:0.5):0.5):0.5):1.25):0.0)root;",
+  )
+  let (names3, m3) = t3.tip_tip_distances()
+  assert_eq(names3.length(), 8)
+  for i = 0; i < 8; i = i + 1 {
+    assert_true(@moonbit.assert_num_close(m3[i][i], 0.0, 1.0e-12))
+  }
+}

@@ -24,4 +24,13 @@ fn main {
   println(
     "weighted   UniFrac (normalized) = \{@src.skbio_weighted_unifrac(u, v, taxa, t, normalized=true)}",
   )
+
+  // RF 距离与 tip-tip 距离矩阵（第 24 项）
+  let trf1 = @src.skbio_tree_read("((a,b),(c,d));")
+  let trf2 = @src.skbio_tree_read("((a,c),(b,d));")
+  let rf = trf1.compare_rfd(trf2)
+  let rf_rooted = trf1.compare_rfd(trf2, rooted=true)
+  println("RF (unrooted) = \{rf}, RF (rooted) = \{rf_rooted}")
+  let (leaf_names, tt) = t.tip_tip_distances()
+  println("tip-tip matrix \{leaf_names.length()}×\{leaf_names.length()}: U1-U2 = \{tt[0][1]}")
 }
