@@ -954,7 +954,9 @@ pub fn VcfFile::header(self : VcfFile) -> VariantHeader {
 ///|
 /// Construct an empty VariantHeader (##fileformat line only).
 pub fn VariantHeader::new() -> VariantHeader {
-  let meta : Array[VcfMetaHeader] = []
+  let meta : Array[VcfMetaHeader] = [
+    VcfMetaHeader::{ key: "fileformat", value: "VCFv4.2", tags: Map([]), },
+  ]
   let fixed : VcfFixedHeader = VcfFixedHeader::{
     columns: [
       "#CHROM", "POS", "ID", "REF", "ALT", "QUAL", "FILTER", "INFO", "FORMAT",
