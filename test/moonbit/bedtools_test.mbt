@@ -789,3 +789,61 @@ test "bedtools_unionbedg" {
   // [100,150)：只有 s2
   assert_true(uni[2].1[0] is None)
 }
+
+///|
+test "bedtools_getfasta_stranded" {
+  // chr1 = "AACCCGGGTNNX" (len 12); bedtools getfasta -s 对照
+  let fasta = @src.Fasta::from_content(">chr1\nAACCCGGGTNNX\n")
+  let intervals = [
+    iv("chr1", 0, 4),
+    iv("chr1", 5, 9),
+    iv("chr1", 8, 12),
+    iv("chr1", 0, 4),
+  ]
+  let r = @src.bedtools_getfasta_stranded(fasta, intervals, strands=[
+    "-",
+    "+",
+    "-",
+    ".",
+  ])
+  assert_eq(r.length(), 4)
+  // "-" → 反向互补 + (-) 后缀: AACC 倒序 CCAA 补配 GGTT
+  assert_eq(r[0].header, ">chr1:0-4(-)")
+  assert_eq(r[0].seq, "GGTT")
+  // "+" → 原样 + (+) 后缀
+  assert_eq(r[1].header, ">chr1:5-9(+)")
+  assert_eq(r[1].seq, "GGGT")
+  // "-" 含未知字符 X → N: TNNX 倒序 XNNT 补配 N N N A (T→A)
+  assert_eq(r[2].header, ">chr1:8-12(-)")
+  assert_eq(r[2].seq, "NNNA")
+  // "." 无向 → 原样无后缀 (与 bedtools_getfasta 一致)
+  assert_eq(r[3].header, ">chr1:0-4")
+  assert_eq(r[3].seq, "AACC")
+}
+
+///|
+test "bedtools_getfasta_stranded_short_strands" {
+  // strands 长度不足的部分按无向处理; 越界区间跳过
+  let fasta = @src.Fasta::from_content(">chr1\nAACCCGGGTNNX\n")
+  let intervals = [
+    iv("chr1", 0, 4),
+    iv("chr1", 5, 9),
+    iv("chr1", 10, 20),
+  ]
+  let r = @src.bedtools_getfasta_stranded(fasta, intervals, strands=["-"])
+  // 越界 (10,20) 跳过; 第二个区间无向
+  assert_eq(r.length(), 2)
+  assert_eq(r[0].seq, "GGTT")
+  assert_eq(r[1].header, ">chr1:5-9")
+  assert_eq(r[1].seq, "GGGT")
+  // 空 strands → 全部无向, 与 bedtools_getfasta 等价
+  let r2 = @src.bedtools_getfasta_stranded(
+    fasta,
+    [iv("chr1", 0, 4)],
+    strands=[],
+  )
+  let r3 = @src.bedtools_getfasta(fasta, [iv("chr1", 0, 4)])
+  assert_eq(r2.length(), r3.length())
+  assert_eq(r2[0].header, r3[0].header)
+  assert_eq(r2[0].seq, r3[0].seq)
+}

@@ -66,4 +66,20 @@ fn main {
   for s in segs {
     println("  genomecov: \{s.chrom}:\{s.start}-\{s.end} depth=\{s.depth}")
   }
+
+  // getfasta stranded (-s 对照): "-" 反向互补 + (-) 后缀
+  let fasta = @src.Fasta::from_content(">chr1\nAACCCGGGTNNX\n")
+  let recs = @src.bedtools_getfasta_stranded(
+    fasta,
+    [
+      @src.BedInterval::new("chr1", 0, 4),
+      @src.BedInterval::new("chr1", 5, 9),
+      @src.BedInterval::new("chr1", 8, 12),
+    ],
+    strands=["-", "+", "."],
+  )
+  println("  getfasta stranded:")
+  for r in recs {
+    println("    \{r.header} \{r.seq}")
+  }
 }
