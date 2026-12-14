@@ -31,7 +31,7 @@ pub(all) struct Cobra3Gene {
 
 ///|
 /// 结构化基因-蛋白-反应关联表达式.
-pub enum Cobra3Gpr {
+pub(all) enum Cobra3Gpr {
   Gene(String)
   And(Array[Cobra3Gpr])
   Or(Array[Cobra3Gpr])
@@ -1783,4 +1783,129 @@ pub fn cobra3_sort_doubles(arr : Array[Double]) -> Unit {
     }
     arr[j + 1] = key
   }
+}
+
+// ============================================================================
+// 第 38 项：knock_out 基因敲除（gene.knock_out() 对照——COBRApy
+// core.manipulation 高频工作流）
+// ============================================================================
+
+///|
+/// Knockout-conditional GPR evaluation：布尔评估 `node` 在 `knocked_gene`
+/// 失活假设下的活性——被敲基因 → false，其余基因 → true（保守评估：
+/// 非敲除基因假定 functional），And → 全真才真，Or → 任真即真。
+fn cobra3_gpr_eval_knockout(node : Cobra3Gpr, knocked_gene : String) -> Bool {
+  match node {
+    Cobra3Gpr::Gene(g) => g != knocked_gene
+    Cobra3Gpr::And(children) => {
+      let mut all = true
+      for ch in children {
+        if !cobra3_gpr_eval_knockout(ch, knocked_gene) {
+          all = false
+          break
+        }
+      }
+      all
+    }
+    Cobra3Gpr::Or(children) => {
+      let mut any = false
+      for ch in children {
+        if cobra3_gpr_eval_knockout(ch, knocked_gene) {
+          any = true
+          break
+        }
+      }
+      any
+    }
+  }
+}
+
+///|
+/// GPR 树是否引用 `gene`（不含该基因的反应不受 knock_out 影响）。
+fn cobra3_gpr_contains(node : Cobra3Gpr, gene : String) -> Bool {
+  match node {
+    Cobra3Gpr::Gene(g) => g == gene
+    Cobra3Gpr::And(children) => {
+      let mut found = false
+      for ch in children {
+        if cobra3_gpr_contains(ch, gene) {
+          found = true
+          break
+        }
+      }
+      found
+    }
+    Cobra3Gpr::Or(children) => {
+      let mut found = false
+      for ch in children {
+        if cobra3_gpr_contains(ch, gene) {
+          found = true
+          break
+        }
+      }
+      found
+    }
+  }
+}
+
+///|
+/// `gene.knock_out()` 对照（第 38 项，COBRApy core.manipulation 高频
+/// 工作流）：基因失活——(1) `genes` 中 `gene_id` 的 `functional` 置
+/// false；(2) 遍历 reactions：GPR 引用该基因且在敲除假设下评估为 false
+/// 的反应 → bounds 置 (0, 0)（可逆反应同关闭）；GPR 不含该基因或
+/// `Or` 分支仍活的反应不受影响。copy-on-write + snapshot/undo 历史
+/// （对齐 set_reaction_bounds 惯例）。返回 `(model, affected_ids)`
+/// ———受影响反应 id 列表。
+pub fn cobra3_model_knock_out_gene(
+  model : Cobra3Model,
+  gene_id : String,
+) -> (Cobra3Model, Array[String]) {
+  let snapshot = cobra3_model_snapshot(model)
+  // genes：functional 置 false（其余原样）
+  let genes : Array[Cobra3Gene] = Array(capacity=0)
+  for g in model.genes {
+    if g.id == gene_id {
+      genes.push({ id: g.id, name: g.name, annotation: g.annotation, functional: false })
+    } else {
+      genes.push(g)
+    }
+  }
+  // reactions：GPR 含 gene 且敲除下 false → bounds (0, 0)
+  let affected : Array[String] = Array(capacity=0)
+  let reactions : Array[Cobra3Reaction] = Array(capacity=0)
+  for r in model.reactions {
+    match r.gpr {
+      Some(gpr) =>
+        if cobra3_gpr_contains(gpr, gene_id) &&
+          !cobra3_gpr_eval_knockout(gpr, gene_id) {
+          reactions.push({
+            id: r.id,
+            name: r.name,
+            metabolites: r.metabolites,
+            lower_bound: 0.0,
+            upper_bound: 0.0,
+            objective: r.objective,
+            subsystem: r.subsystem,
+            gpr: r.gpr,
+            annotation: r.annotation,
+          })
+          affected.push(r.id)
+        } else {
+          reactions.push(r)
+        }
+      None => reactions.push(r)
+    }
+  }
+  let next = {
+    id: model.id,
+    name: model.name,
+    metabolites: model.metabolites,
+    genes,
+    reactions,
+    compartments: model.compartments,
+    annotation: model.annotation,
+    undo_stack: model.undo_stack,
+  }
+  let out = cobra3_model_with_history(next, snapshot)
+  (out, affected)
 }

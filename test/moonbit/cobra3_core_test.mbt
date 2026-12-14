@@ -346,3 +346,140 @@ test "cobra3 core to fba keeps gpr sidecar" {
     None => fail("gpr missing")
   }
 }
+
+// ============================================================
+// 第 38 项：knock_out 基因敲除（gene.knock_out() 对照）
+// ============================================================
+
+///|
+fn ko_gene(id : String) -> @src.Cobra3Gene {
+  let ann : Map[String, String] = Map([], capacity=2)
+  { id, name: id, annotation: ann, functional: true }
+}
+
+///|
+fn ko_reaction(id : String, gpr : @src.Cobra3Gpr?) -> @src.Cobra3Reaction {
+  let met : Map[String, Double] = Map([], capacity=4)
+  let ann : Map[String, String] = Map([], capacity=2)
+  {
+    id,
+    name: id,
+    metabolites: met,
+    lower_bound: -10.0,
+    upper_bound: 10.0,
+    objective: 0.0,
+    subsystem: "",
+    gpr,
+    annotation: ann,
+  }
+}
+
+///|
+fn ko_fixture() -> @src.Cobra3Model {
+  let met : Array[@src.Cobra3Metabolite] = []
+  let genes = [ko_gene("g1"), ko_gene("g2")]
+  let gpr_or = @src.Cobra3Gpr::Or([
+    @src.Cobra3Gpr::Gene("g1"),
+    @src.Cobra3Gpr::Gene("g2"),
+  ])
+  let gpr_and = @src.Cobra3Gpr::And([
+    @src.Cobra3Gpr::Gene("g1"),
+    @src.Cobra3Gpr::Gene("g2"),
+  ])
+  let reactions = [
+    ko_reaction("R_or", Some(gpr_or)),
+    ko_reaction("R_and", Some(gpr_and)),
+    ko_reaction("R_single", Some(@src.Cobra3Gpr::Gene("g1"))),
+    ko_reaction("R_nogpr", None),
+  ]
+  let comp : Map[String, String] = Map([], capacity=2)
+  let ann : Map[String, String] = Map([], capacity=2)
+  let undo : Array[@src.Cobra3Snapshot] = []
+  {
+    id: "ko",
+    name: "ko",
+    metabolites: met,
+    genes,
+    reactions,
+    compartments: comp,
+    annotation: ann,
+    undo_stack: undo,
+  }
+}
+
+///|
+test "cobra3_knock_out_or_semantics" {
+  // Or(Gene g1, Gene g2) knock g1：g2 未敲仍活 → R_or bounds 不变
+  let model = ko_fixture()
+  let (out, affected) = @src.cobra3_model_knock_out_gene(model, "g1")
+  // R_or 在 reactions[0]
+  assert_true(out.reactions[0].lower_bound == -10.0)
+  assert_true(out.reactions[0].upper_bound == 10.0)
+  // affected 不含 R_or
+  let mut has_or = false
+  for a in affected {
+    if a == "R_or" {
+      has_or = true
+    }
+  }
+  assert_true(has_or is false)
+}
+
+///|
+test "cobra3_knock_out_and_semantics" {
+  // And knock g1 → false → bounds (0, 0)
+  let model = ko_fixture()
+  let (out, affected) = @src.cobra3_model_knock_out_gene(model, "g1")
+  assert_true(out.reactions[1].lower_bound == 0.0)
+  assert_true(out.reactions[1].upper_bound == 0.0)
+  let mut has_and = false
+  for a in affected {
+    if a == "R_and" {
+      has_and = true
+    }
+  }
+  assert_true(has_and)
+}
+
+///|
+test "cobra3_knock_out_single_gene" {
+  // Gene(g1) 单基因 knock g1 → false → bounds (0, 0)
+  let model = ko_fixture()
+  let (out, affected) = @src.cobra3_model_knock_out_gene(model, "g1")
+  assert_true(out.reactions[2].lower_bound == 0.0)
+  assert_true(out.reactions[2].upper_bound == 0.0)
+  let mut has_single = false
+  for a in affected {
+    if a == "R_single" {
+      has_single = true
+    }
+  }
+  assert_true(has_single)
+}
+
+///|
+test "cobra3_knock_out_functional_flag" {
+  // genes 中 g1 的 functional 置 false，g2 保持 true
+  let model = ko_fixture()
+  let (out, _) = @src.cobra3_model_knock_out_gene(model, "g1")
+  assert_true(out.genes[0].functional is false)
+  assert_true(out.genes[1].functional is true)
+}
+
+///|
+test "cobra3_knock_out_no_gpr_and_no_match" {
+  // 无 GPR 反应不受影响；knock 不存在基因零反应受影响
+  let model = ko_fixture()
+  let (out, _) = @src.cobra3_model_knock_out_gene(model, "g1")
+  assert_true(out.reactions[3].lower_bound == -10.0)
+  assert_true(out.reactions[3].upper_bound == 10.0)
+  let (out2, affected2) = @src.cobra3_model_knock_out_gene(model, "nope")
+  assert_eq(affected2.length(), 0)
+  assert_true(out2.reactions[1].lower_bound == -10.0)
+  // affected 精确列表（knock g1）：["R_and", "R_single"]
+  let (out3, affected3) = @src.cobra3_model_knock_out_gene(model, "g1")
+  assert_eq(out3.reactions.length(), 4)
+  assert_eq(affected3.length(), 2)
+  assert_eq(affected3[0], "R_and")
+  assert_eq(affected3[1], "R_single")
+}
