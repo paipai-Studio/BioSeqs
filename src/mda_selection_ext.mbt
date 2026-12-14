@@ -326,6 +326,46 @@ fn mda_sel_ext_mask(
         }
       None => ()
     }
+  } else if kw == "within" && words.length() > 2 {
+    // MDAnalysis `within` 对照：与 around 同距离语义，但包含选择集原子
+    // 本身（within = around ∪ selection）。无坐标时退化为种子集合。
+    let cut = match parse_double(words[1]) {
+      Some(v) => v
+      None => 0.0
+    }
+    let seeds = mda_sel_ext_mask(
+      mda_sel_ext_tail(words, 2),
+      atoms,
+      positions,
+      box,
+    )
+    for i = 0; i < n; i = i + 1 {
+      mask.push(false)
+    }
+    match positions {
+      Some(pos) =>
+        if pos.length() >= n {
+          for i = 0; i < n; i = i + 1 {
+            if seeds[i] {
+              mask[i] = true
+            } else {
+              let mut hit = false
+              for j = 0; j < n; j = j + 1 {
+                if seeds[j] && mda_sel_ext_dist(pos[i], pos[j], box) <= cut {
+                  hit = true
+                }
+              }
+              mask[i] = hit
+            }
+          }
+        }
+      None =>
+        for i = 0; i < n; i = i + 1 {
+          if seeds[i] {
+            mask[i] = true
+          }
+        }
+    }
   } else if kw == "point" && words.length() > 4 {
     let px = match parse_double(words[1]) {
       Some(v) => v

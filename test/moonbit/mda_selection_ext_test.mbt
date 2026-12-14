@@ -68,8 +68,7 @@ test "mda_select_universe_around_point" {
   let r_pbc2 = @src.mda_select_universe(
     "around 2.5 name CA",
     atoms,
-    positions=Some(pos),
-    box=Some([10.0, 10.0, 10.0]),
+    positions=Some(pos),    box=Some([10.0, 10.0, 10.0]),
   )
   assert_eq(r_pbc2.length(), 4)
   // point：距 (0,0,0) 2.0 以内的原子 0/1/2（含 CA 距 1.5）
@@ -212,4 +211,44 @@ fn test_sel_positions() -> Array[Array[Double]] {
     [9.0, 0.0, 0.0],
     [9.5, 0.0, 0.0],
   ]
+}
+
+// ============================================================
+// 第 29 项：within 选择器（MDAnalysis within 对照——around ∪ selection）
+// ============================================================
+
+///|
+test "mda_select_universe_within" {
+  let atoms = test_sel_atoms()
+  let pos = test_sel_positions()
+  // within 2.0 name CA：around 2.0 命中 {0,1} ∪ seeds {2} → 3 个
+  let r = @src.mda_select_universe(
+    "within 2.0 name CA",
+    atoms,
+    positions=Some(pos),
+  )
+  assert_eq(r.length(), 3)
+  assert_eq(r[0], 0)
+  assert_eq(r[1], 1)
+  assert_eq(r[2], 2)
+  // 与 around 对比：差异恰为 seed 原子（ca, 索引 2）
+  let around = @src.mda_select_universe(
+    "around 2.0 name CA",
+    atoms,
+    positions=Some(pos),
+  )
+  assert_eq(around.length(), 2)
+  assert_true(around.contains(2) is false)
+  // PBC 下 within 2.0：around 3 个（0,1,4）∪ seeds {2} → 4 个
+  let r_pbc = @src.mda_select_universe(
+    "within 2.0 name CA",
+    atoms,
+    positions=Some(pos),
+    box=Some([10.0, 10.0, 10.0]),
+  )
+  assert_eq(r_pbc.length(), 4)
+  // 无坐标 → 退化为种子集合本身
+  let r_nopos = @src.mda_select_universe("within 2.0 name CA", atoms)
+  assert_eq(r_nopos.length(), 1)
+  assert_eq(r_nopos[0], 2)
 }
