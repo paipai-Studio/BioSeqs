@@ -354,3 +354,160 @@ pub fn _biotite_app3_dummy() -> Unit {
     status: "",
   }
 }
+
+// ============================================================================
+// 第 41 项：application 域补齐（BLAST+blastn/MAFFT/MUSCLE/DSSP 四工具
+// 教学级 stub——对齐 biotite3_clustal_omega stub 模式；环境离线外部
+// 二进制不可用——诚实声明 stub 占位非真实工具运行）
+// ============================================================================
+
+///|
+/// One exact-substring hit（教学级 BLAST 近似——精确 seed 匹配，非完整
+/// BLAST 算法：无 word size/scoring/E-value，doc 声明）。
+pub(all) struct Biotite3BlastnHit {
+  subject_index : Int32
+  subject_name : String
+  subject_start : Int32
+  length : Int32
+}
+
+///|
+pub(all) struct Biotite3BlastnResult {
+  query : String
+  hits : Array[Biotite3BlastnHit]
+  status : String
+}
+
+///|
+/// `biotite3_blastn` 教学级 stub（BLAST+ blastn 对照）：exact-substring
+/// 命中搜索——**逐位置扫描**（所有精确出现位置，含重叠——BLAST HSP
+/// 惯例；非完整 BLAST 算法：无 word size/scoring/E-value，doc 声明）。
+/// query 空 → 空命中。
+pub fn biotite3_blastn(
+  query : String,
+  subject_names : Array[String],
+  subjects : Array[String],
+) -> Biotite3BlastnResult {
+  let hits : Array[Biotite3BlastnHit] = Array(capacity=0)
+  let qlen = query.length()
+  if qlen > 0 {
+    for si = 0; si < subjects.length() && si < subject_names.length(); si = si + 1 {
+      let s = subjects[si]
+      let slen = s.length()
+      let mut i = 0
+      while i + qlen <= slen {
+        let mut match_ok = true
+        for k = 0; k < qlen; k = k + 1 {
+          if s.unsafe_get(i + k) != query.unsafe_get(k) {
+            match_ok = false
+            break
+          }
+        }
+        if match_ok {
+          let sname = if si < subject_names.length() {
+            subject_names[si]
+          } else {
+            ""
+          }
+          hits.push({
+            subject_index: si,
+            subject_name: sname,
+            subject_start: i,
+            length: qlen,
+          })
+        }
+        i = i + 1
+      }
+    }
+  }
+  { query, hits, status: "stub-exact-match" }
+}
+
+///|
+/// Right-pad stub alignment helper（clustal_omega 同款右补逻辑公共化——
+/// 三工具 stub 共用，教学级实现相同仅 status 标识区分，doc 声明）。
+fn biotite3_stub_align(sequences : Array[String]) -> Array[String] {
+  let max_len = {
+    let mut m = 0
+    for i in 0..<sequences.length() {
+      if sequences[i].length() > m {
+        m = sequences[i].length()
+      }
+    }
+    m
+  }
+  let aligned = Array(capacity=sequences.length())
+  for i in 0..<sequences.length() {
+    let sb = StringBuilder()
+    let _ = sb.write(sequences[i])
+    for _j in sequences[i].length()..<max_len {
+      let _ = sb.write("-")
+    }
+    aligned.push(sb.to_string())
+  }
+  aligned
+}
+
+///|
+/// `biotite3_mafft` 教学级 stub（MAFFT 对照）：右补对齐同款实现，
+/// status "stub-mafft" 标识区分（诚实声明 stub 非真实 MAFFT 算法）。
+pub fn biotite3_mafft(
+  sequences : Array[String],
+  names : Array[String],
+) -> Biotite3ClustalOmegaResult {
+  {
+    aligned_sequences: biotite3_stub_align(sequences),
+    names,
+    alignment_score: 0.0,
+    guide_tree: "",
+    status: "stub-mafft",
+  }
+}
+
+///|
+/// `biotite3_muscle` 教学级 stub（MUSCLE 对照）：右补对齐同款实现，
+/// status "stub-muscle" 标识区分（诚实声明 stub 非真实 MUSCLE 算法）。
+pub fn biotite3_muscle(
+  sequences : Array[String],
+  names : Array[String],
+) -> Biotite3ClustalOmegaResult {
+  {
+    aligned_sequences: biotite3_stub_align(sequences),
+    names,
+    alignment_score: 0.0,
+    guide_tree: "",
+    status: "stub-muscle",
+  }
+}
+
+///|
+/// One `.dssp`-style output line（教学级简化格式：残基序号 + SSE 码）。
+pub(all) struct Biotite3DsspLine {
+  residue_id : Int32
+  res_name : String
+  sse_code : String
+}
+
+///|
+pub(all) struct Biotite3DsspResult {
+  lines : Array[Biotite3DsspLine]
+  status : String
+}
+
+///|
+/// `biotite3_dssp` 教学级 stub（DSSP 对照——复用 annotate_sse 教学级
+/// SSE 注释〔非官方 DSSP H-bond/Kabsch 算法——诚实声明〕）：每原子
+/// 一行 `.dssp` 风格输出（残基序号 + 残基名 + SSE 码）。res_id 取每
+/// 原子的残基号（同残基多原子同行覆盖——教学级按原子粒度逐行）。
+pub fn biotite3_dssp(array : AtomArray) -> Biotite3DsspResult {
+  let codes = annotate_sse(array)
+  let lines : Array[Biotite3DsspLine] = Array(capacity=0)
+  for i = 0; i < codes.length(); i = i + 1 {
+    lines.push({
+      residue_id: array.res_ids[i],
+      res_name: array.res_names[i],
+      sse_code: codes[i],
+    })
+  }
+  { lines, status: "stub-teaching" }
+}
