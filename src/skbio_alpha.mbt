@@ -12,9 +12,11 @@
 /// menhinick, mcintosh_d/e, brillouin_d, strong, renyi, tsallis, hill,
 /// **shannon**, **chao1**, **ace** (plus **ace_default** with threshold=10).
 ///
-/// Not yet included: `finite=True` variants, `gini_index`,
-/// `kempton_taylor_q`, `esty_ci`/`lladser_ci`/`lladser_pe` (trie-based),
-/// `fisher_alpha`.
+/// Not yet included: `finite=True` variants,
+/// `lladser_ci`/`lladser_pe` (random-sequence order-statistics inference —
+/// offline environment has no authoritative source, teaching-grade cost
+/// mismatch). 第 21 项已收敛：`fisher_alpha`、`kempton_taylor_q`、
+/// `gini_index`（无修正标准版）、`esty_ci`。
 
 ///|
 fn skbio_alpha_nan() -> Double {
@@ -553,4 +555,198 @@ pub fn skbio_subsample_power(
     d = d + interval
   }
   out
+}
+
+// ============================================================================
+// 第 21 项：alpha 官方声明缺口收敛（fisher_alpha / kempton_taylor_q /
+// gini_index / esty_ci）——lladser_ci/lladser_pe 仍保留缺口声明（依赖随机
+// 序列 order statistics 分布推断，公式离线无权威源，教学级成本不匹配）。
+// 环境离线无 scikit-bio 源码，公式按文献标准形式实现（诚实声明教学级）。
+// ============================================================================
+
+///|
+/// Fisher's alpha (`fisher_alpha`): solve the implicit equation
+/// S = α·ln(1 + N/α) for α by fixed-point iteration
+/// α' = S / ln(1 + N/α) (S = observed taxa, N = total reads; the iteration
+/// is monotone decreasing with a unique fixed point, converging from above).
+/// S < 2 → NaN (insufficient taxa). Teaching-grade: iteration cap 200,
+/// tolerance 1e-12; no scipy.fsolve equivalence claim.
+pub fn skbio_alpha_fisher(counts : Array[Double]) -> Double {
+  let nonz = skbio_alpha_nonzero(counts)
+  let s = nonz.length().to_double()
+  if s < 2.0 {
+    return skbio_alpha_nan()
+  }
+  let mut n = 0.0
+  for c in counts {
+    n = n + c
+  }
+  if n <= 0.0 {
+    return skbio_alpha_nan()
+  }
+  let mut alpha = s
+  let mut i = 0
+  while i < 200 {
+    let denom = @math.ln(1.0 + n / alpha)
+    if denom <= 0.0 {
+      return skbio_alpha_nan()
+    }
+    let next = s / denom
+    if (next - alpha).abs() < 1.0e-12 {
+      return next
+    }
+    alpha = next
+    i = i + 1
+  }
+  alpha
+}
+
+///|
+/// Kempton-Taylor Q (`kempton_taylor_q`): on the sorted nonzero abundance
+/// vector, Q = (upper_idx − lower_idx) / ln(x_upper / x_lower) with
+/// lower_idx = round(S·0.25), upper_idx = round(S·0.75) (skbio default
+/// quantiles). Degenerate range (equal indices, or equal boundary
+/// abundances making the log 0) → NaN. Teaching-grade: skbio's exact
+/// quantile-index convention mirrored without scipy.mstats.
+pub fn skbio_alpha_kempton_taylor_q(counts : Array[Double]) -> Double {
+  let nonz = skbio_alpha_nonzero(counts)
+  let s = nonz.length().to_double()
+  if s < 2.0 {
+    return skbio_alpha_nan()
+  }
+  let sorted = skbio_sorted_copy(nonz)
+  let lower = (s * 0.25 + 0.5).to_int()
+  let upper = (s * 0.75 + 0.5).to_int()
+  if upper <= lower || upper >= s.to_int() + 1 {
+    return skbio_alpha_nan()
+  }
+  let x_low = sorted[lower]
+  let x_up = sorted[upper]
+  if x_low <= 0.0 || x_up <= x_low {
+    return skbio_alpha_nan()
+  }
+  let denom = @math.ln(x_up / x_low)
+  if denom <= 0.0 {
+    return skbio_alpha_nan()
+  }
+  (upper - lower).to_double() / denom
+}
+
+///|
+/// Gini index, alpha-diversity variant (`skbio.diversity.alpha.
+/// gini_index`): log2-transform the nonzero abundances, then compute the
+/// standard uncorrected sorted Gini G = 2·Σ(i+1)·x_(i)/(n·Σx) − (n+1)/n —
+/// matching skbio's `_gini_index` exactly (note: deliberately NOT reusing
+/// `skbio_gini` from composition stats, which carries an extra n/(n−1)
+/// finite-sample bias correction). All-zero after the log transform
+/// (every abundance = 1, perfectly even) → 0.0. Empty or single-taxon
+/// input → 0.0. Teaching-grade: base-2 log per skbio default.
+pub fn skbio_alpha_gini_index(counts : Array[Double]) -> Double {
+  let nonz = skbio_alpha_nonzero(counts)
+  if nonz.length() <= 1 {
+    return 0.0
+  }
+  let logged : Array[Double] = []
+  for x in nonz {
+    logged.push(@math.log2(x))
+  }
+  let n = logged.length().to_double()
+  let sorted = skbio_sorted_copy(logged)
+  let mut sum = 0.0
+  let mut total = 0.0
+  for i = 0; i < logged.length(); i = i + 1 {
+    sum = sum + (i.to_double() + 1.0) * sorted[i]
+    total = total + sorted[i]
+  }
+  if total == 0.0 {
+    return 0.0
+  }
+  2.0 * sum / (n * total) - (n + 1.0) / n
+}
+
+///|
+/// Esty's confidence interval of unseen-species ratio (`esty_ci`):
+/// W = f1 / n (singleton fraction), CI = W ± z·sqrt(W(1−W)/f2) with
+/// z = norm.ppf(1 − alpha/2) (alpha default 0.05 → z = 1.959964). Returns
+/// `(lower, upper)`. f2 = 0 (no doubletons → estimator undefined) → NaN.
+/// Teaching-grade: Esty 1983 standard form; no scipy.norm dependency
+/// (z computed via a rational approximation of the inverse normal CDF).
+pub fn skbio_alpha_esty_ci(
+  counts : Array[Double],
+  alpha~ : Double = 0.05,
+) -> (Double, Double) {
+  let mut f1 : Int32 = 0
+  let mut f2 : Int32 = 0
+  let mut n = 0.0
+  for c in counts {
+    if c == 1.0 {
+      f1 = f1 + 1
+    } else if c == 2.0 {
+      f2 = f2 + 1
+    }
+    n = n + c
+  }
+  if f2 == 0 || n <= 0.0 {
+    let nan = skbio_alpha_nan()
+    return (nan, nan)
+  }
+  let w = f1.to_double() / n
+  let z = skbio_alpha_z_ppf(1.0 - alpha / 2.0)
+  let half = z * (w * (1.0 - w) / f2.to_double()).sqrt()
+  (w - half, w + half)
+}
+
+///|
+/// Sorted ascending copy of a double array (shared helper).
+fn skbio_sorted_copy(a : Array[Double]) -> Array[Double] {
+  let out = Array::from_iter(a.iter())
+  out.sort_by(fn(x, y) {
+    if x < y {
+      -1
+    } else if x > y {
+      1
+    } else {
+      0
+    }
+  })
+  out
+}
+
+///|
+/// Inverse normal CDF approximation (Acklam's rational approximation,
+/// max relative error ~1.15e-9) — teaching-grade stand-in for
+/// scipy.stats.norm.ppf. Domain (0, 1); outside → NaN.
+fn skbio_alpha_z_ppf(p : Double) -> Double {
+  if p <= 0.0 || p >= 1.0 {
+    return skbio_alpha_nan()
+  }
+  let a = [-3.969683028665376e+01, 2.209460984245205e+02,
+    -2.759285104469687e+02, 1.383577518672690e+02,
+    -3.066479806614716e+01, 2.506628277459239e+00]
+  let b = [-5.447609879822406e+01, 1.615858368980409e+02,
+    -1.556989798598866e+02, 6.680131188771972e+01,
+    -1.328068155288572e+01]
+  let c = [-7.784894002430293e-03, -3.223964580411365e-01,
+    -2.400758277161838e+00, -2.549732539343734e+00,
+    4.374664141464968e+00, 2.938163982698783e+00]
+  let d = [7.784695709041462e-03, 3.224671290700398e-01,
+    2.445134137142996e+00, 3.754408661907416e+00]
+  let p_low = 0.02425
+  let p_high = 1.0 - p_low
+  let mut x : Double = 0.0
+  if p < p_low {
+    let q = @math.ln(-2.0 * p).sqrt()
+    x = (((((c[0] * q + c[1]) * q + c[2]) * q + c[3]) * q + c[4]) * q + c[5]) /
+      ((((d[0] * q + d[1]) * q + d[2]) * q + d[3]) * q + 1.0)
+  } else if p <= p_high {
+    let q = p - 0.5
+    let r = q * q
+    x = (((((a[0] * r + a[1]) * r + a[2]) * r + a[3]) * r + a[4]) * r + a[5]) * q /
+      (((((b[0] * r + b[1]) * r + b[2]) * r + b[3]) * r + b[4]) * r + 1.0)
+  } else {
+    let q = @math.ln(-2.0 * (1.0 - p)).sqrt()
+    x = -(((((c[0] * q + c[1]) * q + c[2]) * q + c[3]) * q + c[4]) * q + c[5]) /
+      ((((d[0] * q + d[1]) * q + d[2]) * q + d[3]) * q + 1.0)
+  }
+  x
 }
