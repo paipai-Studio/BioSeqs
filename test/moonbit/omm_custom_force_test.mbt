@@ -183,3 +183,65 @@ test "custom_nonbonded_soft_repulsion" {
     @moonbit.assert_num_close(fo[1][0], 6.0 - 2.0 * 6.0 / 128.0, 1.0e-4),
   )
 }
+
+// ============================================================
+// 第 34 项：CustomExternalForce（每粒子坐标表达式外场）
+// ============================================================
+
+///|
+test "omm_custom_external_energy_anchor" {
+  // 手算锚点: E = 0.5·k·(x−x0)² = 0.5·2·(2−1)² = 1.0（x=2.0, k=2, x0=1.0）
+  let f = @src.OmmCustomExternalForce::new(
+    expression="0.5 * k * square(x - x0)",
+  )
+  f.add_global("k", 2.0)
+  f.add_global("x0", 1.0)
+  f.add_particle(0)
+  let pos = [[2.0, 0.0, 0.0], [4.0, 1.0, 0.0]]
+  let e = @src.omm_custom_external_energy(f, pos)
+  assert_true(@moonbit.assert_num_close(e, 1.0, 1.0e-12))
+}
+
+///|
+test "omm_custom_external_energy_yz" {
+  // y 变量: E = 0.5·k·(y−y0)² = 1.0（particle 1 y=1.0, y0=0.0, k=2）
+  let f = @src.OmmCustomExternalForce::new(
+    expression="0.5 * k * square(y - y0)",
+  )
+  f.add_global("k", 2.0)
+  f.add_global("y0", 0.0)
+  f.add_particle(1)
+  let pos = [[2.0, 0.0, 0.0], [4.0, 1.0, 0.0]]
+  let e = @src.omm_custom_external_energy(f, pos)
+  assert_true(@moonbit.assert_num_close(e, 1.0, 1.0e-12))
+}
+
+///|
+test "omm_custom_external_forces" {
+  // 解析对照: F_x = −k·(x−x0) = −2·(2−1) = −2.0（数值分差一致）
+  let f = @src.OmmCustomExternalForce::new(
+    expression="0.5 * k * square(x - x0)",
+  )
+  f.add_global("k", 2.0)
+  f.add_global("x0", 1.0)
+  f.add_particle(0)
+  let pos = [[2.0, 0.0, 0.0], [4.0, 1.0, 0.0]]
+  let fo = @src.omm_custom_external_forces(f, pos)
+  assert_true(@moonbit.assert_num_close(fo[0][0], -2.0, 1.0e-6))
+  // 非 term 粒子不受力
+  assert_true(@moonbit.assert_num_close(fo[1][0], 0.0, 1.0e-12))
+}
+
+///|
+test "omm_custom_external_multi_particle" {
+  // 两粒子不同 params 求和: E = 0.5·2·(2−1)² + 0.5·2·(4−3)² = 2.0
+  let f = @src.OmmCustomExternalForce::new(
+    expression="0.5 * k * square(x - x0)",
+  )
+  f.add_global("k", 2.0)
+  f.add_particle(0, params=[("x0", 1.0)])
+  f.add_particle(1, params=[("x0", 3.0)])
+  let pos = [[2.0, 0.0, 0.0], [4.0, 1.0, 0.0]]
+  let e = @src.omm_custom_external_energy(f, pos)
+  assert_true(@moonbit.assert_num_close(e, 2.0, 1.0e-12))
+}

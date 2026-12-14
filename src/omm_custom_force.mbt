@@ -552,3 +552,113 @@ pub fn omm_custom_nonbonded_forces(
   }
   out
 }
+
+// ============================================================================
+// 第 34 项：CustomExternalForce（OpenMM CustomExternalForce 对照——每粒子
+// 坐标表达式外场；CustomForce 家族对称补齐——CustomTorsionForce 已有）
+// ============================================================================
+
+///|
+/// One user-defined external-force particle: particle index + per-particle
+/// parameters.
+pub(all) struct OmmCustomExternalParticle {
+  particle : Int32
+  params : Array[(String, Double)]
+}
+
+///|
+/// CustomExternalForce: energy = sum of `expression(x, y, z)` over particle
+/// terms (第 34 项). Coordinate variables `x`/`y`/`z` are exposed into the
+/// expression via merged globals; per-particle params + globals likewise.
+pub struct OmmCustomExternalForce {
+  expression : String
+  globals : Array[(String, Double)]
+  particles : Array[OmmCustomExternalParticle]
+}
+
+///|
+pub fn OmmCustomExternalForce::new(
+  expression~ : String,
+) -> OmmCustomExternalForce {
+  { expression, globals: [], particles: [], }
+}
+
+///|
+pub fn OmmCustomExternalForce::add_global(
+  self : OmmCustomExternalForce,
+  name : String,
+  value : Double,
+) -> Unit {
+  self.globals.push((name, value))
+}
+
+///|
+pub fn OmmCustomExternalForce::add_particle(
+  self : OmmCustomExternalForce,
+  particle : Int32,
+  params~ : Array[(String, Double)] = [],
+) -> Unit {
+  self.particles.push({ particle, params, })
+}
+
+///|
+/// Evaluate the expression at a particle position (x/y/z variables exposed
+/// via merged globals).
+fn omm_custom_external_eval(
+  f : OmmCustomExternalForce,
+  x : Double,
+  y : Double,
+  z : Double,
+  params : Array[(String, Double)],
+) -> Double {
+  let merged = omm_custom_merged_params(f.globals, params)
+  merged.push(("x", x))
+  merged.push(("y", y))
+  merged.push(("z", z))
+  omm_eval_expr(f.expression, x, 0.0, 0.0, 1.0, 0.0, merged)
+}
+
+///|
+/// Total CustomExternalForce energy.
+pub fn omm_custom_external_energy(
+  f : OmmCustomExternalForce,
+  positions : Array[Array[Double]],
+) -> Double {
+  let mut e = 0.0
+  for p in f.particles {
+    if p.particle < positions.length() {
+      let pos = positions[p.particle]
+      e = e +
+        omm_custom_external_eval(f, pos[0], pos[1], pos[2], p.params)
+    }
+  }
+  e
+}
+
+///|
+/// Cartesian forces from a CustomExternalForce (finite differences —
+/// same mode as CustomAngleForce/CustomTorsionForce).
+pub fn omm_custom_external_forces(
+  f : OmmCustomExternalForce,
+  positions : Array[Array[Double]],
+) -> Array[Array[Double]] {
+  let n = positions.length()
+  let out = md_new_forces(n)
+  let h = 1.0e-5
+  for i = 0; i < n; i = i + 1 {
+    for d = 0; d < 3; d = d + 1 {
+      let plus = Array::make(n, [0.0, 0.0, 0.0])
+      let minus = Array::make(n, [0.0, 0.0, 0.0])
+      for j = 0; j < n; j = j + 1 {
+        plus[j] = [positions[j][0], positions[j][1], positions[j][2]]
+        minus[j] = [positions[j][0], positions[j][1], positions[j][2]]
+      }
+      plus[i][d] = plus[i][d] + h
+      minus[i][d] = minus[i][d] - h
+      out[i][d] = -(omm_custom_external_energy(f, plus) -
+        omm_custom_external_energy(f, minus)) /
+        (2.0 * h)
+    }
+  }
+  out
+}
