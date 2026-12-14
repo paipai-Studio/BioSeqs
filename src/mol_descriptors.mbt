@@ -47,22 +47,37 @@ fn logp_atom_contribution(
 }
 
 ///|
-/// Calculate Wildman-Crippen LogP (octanol-water partition coefficient).
-/// Sum of atom contributions + correction for ring atoms.
-pub fn mol_logp(mol : Molecule) -> Double {
+/// Per-atom Wildman-Crippen LogP contributions (第 26 项，VSA 数据栈)：
+/// atom contributions + per-atom ring correction (−0.05 for saturated ring
+/// atoms). Bond corrections (double/triple) are NOT attributed to atoms —
+/// `Σ contributions ≤ mol_logp` (the difference is the bond correction).
+pub fn mol_atom_logp_contribs(mol : Molecule) -> Array[Double] {
   let n = mol.num_atoms()
   let neighbors = mol_adjacency(mol)
-  let mut logp = 0.0
+  let out = Array::make(n, 0.0)
   for k = 0; k < n; k = k + 1 {
     let a = mol.atoms[k]
     let deg = neighbors[k].length()
     let in_ring = mol_is_in_ring(mol, k)
     let contrib = logp_atom_contribution(a.symbol, deg, a.aromatic, in_ring)
-    logp = logp + contrib
-    // Ring correction
-    if in_ring && !a.aromatic {
-      logp = logp - 0.05
+    let adjusted = if in_ring && !a.aromatic {
+      contrib - 0.05
+    } else {
+      contrib
     }
+    out[k] = adjusted
+  }
+  out
+}
+
+///|
+/// Calculate Wildman-Crippen LogP (octanol-water partition coefficient).
+/// Sum of atom contributions + correction for ring atoms.
+pub fn mol_logp(mol : Molecule) -> Double {
+  let contribs = mol_atom_logp_contribs(mol)
+  let mut logp = 0.0
+  for c in contribs {
+    logp = logp + c
   }
   // Bond corrections
   for b in mol.bonds {
@@ -925,9 +940,13 @@ fn mol_atom_vdw_radius(symbol : String) -> Double {
 }
 
 ///|
-pub fn mol_labute_asa(mol : Molecule) -> Double {
+///|
+/// Per-atom Labute-style ASA contributions (第 26 项，VSA 数据栈)：
+/// sphere area − neighbor overlap − implicit-H overlap, per atom. The
+/// total `mol_labute_asa` is the clamped sum of these contributions.
+pub fn mol_atom_labute_asa(mol : Molecule) -> Array[Double] {
   let neighbors = mol_adjacency(mol)
-  let mut asa = 0.0
+  let out = Array::make(mol.atoms.length(), 0.0)
   for k = 0; k < mol.atoms.length(); k = k + 1 {
     let a = mol.atoms[k]
     let r = mol_atom_vdw_radius(a.symbol)
@@ -950,7 +969,19 @@ pub fn mol_labute_asa(mol : Molecule) -> Double {
     }
     let r_h = mol_atom_vdw_radius("H")
     let h_overlap = h_eff * 2.0 * 3.141592653589793 * r * r_h
-    asa = asa + sphere_area - overlap - h_overlap
+    out[k] = sphere_area - overlap - h_overlap
+  }
+  out
+}
+
+///|
+/// Labute ASA (total molecular solvent-accessible surface area estimate,
+/// clamped at 0) — the sum of per-atom contributions.
+pub fn mol_labute_asa(mol : Molecule) -> Double {
+  let atoms = mol_atom_labute_asa(mol)
+  let mut asa = 0.0
+  for v in atoms {
+    asa = asa + v
   }
   if asa < 0.0 {
     0.0
