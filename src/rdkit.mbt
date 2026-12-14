@@ -76,8 +76,119 @@ fn mol_is_digit(c : UInt16) -> Bool {
 }
 
 ///|
+/// ASCII digit ('0'..'9') to its integer value (ring-closure numbers).
 fn mol_digit_value(c : UInt16) -> Int32 {
   (c - 48).to_int()
+}
+
+///|
+/// Morgan circular fingerprint (`MorganGenerator` 对照): iterative atom
+/// invariants hashed per radius. Variants (第 27 项):
+///   - `use_chirality~` appends a potential-stereocenter marker to the
+///     initial invariant. Teaching-grade: the SMILES parser does not carry
+///     @/@@ tags into MolAtom, so only candidate stereocenters from
+///     `rdkit_find_potential_stereocenters` are marked — no R/S assignment.
+///   - `use_features~` replaces the element symbol with pharmacophore
+///     feature labels (FCFP variant, `FcfpFeature` from
+///     `rdkit_identify_features` via mol_to_smiles round-trip; an atom may
+///     carry multiple labels joined by '+', unfeatured atoms get "NONE").
+/// Defaults (both false) reproduce the legacy output bit-for-bit.
+pub fn morgan_fingerprint(
+  mol : Molecule,
+  radius : Int32,
+  use_chirality~ : Bool = false,
+  use_features~ : Bool = false,
+) -> Array[Int32] {
+  let n = mol.atoms.length()
+  if n == 0 {
+    return []
+  }
+
+  // 邻接表（邻居 + 键序）
+  let neighbors : Array[Array[(Int32, Int32)]] = Array(capacity=0)
+  for _k = 0; _k < n; _k = _k + 1 {
+    neighbors.push([])
+  }
+  for b in mol.bonds {
+    neighbors[b.from].push((b.to, b.order))
+    neighbors[b.to].push((b.from, b.order))
+  }
+
+  // feature 标签映射（use_features，FCFP 变体）
+  let feat_labels : Array[String] = Array::make(n, "NONE")
+  if use_features {
+    let features = rdkit_identify_features(mol_to_smiles(mol))
+    for (idx, feat) in features {
+      let label = match feat {
+        FcfpHBD => "HBD"
+        FcfpHBA => "HBA"
+        FcfpHydrophobic => "Hydrophobic"
+        FcfpAromatic => "Aromatic"
+        FcfpPos => "Pos"
+        FcfpNeg => "Neg"
+      }
+      let prev = feat_labels[idx]
+      feat_labels[idx] = if prev == "NONE" {
+        label
+      } else {
+        prev + "+" + label
+      }
+    }
+  }
+
+  // stereocenter 候选标记（use_chirality，教学级）
+  let chiral_set : Map[Int32, Bool] = Map([])
+  if use_chirality {
+    for idx in rdkit_find_potential_stereocenters(mol) {
+      chiral_set.set(idx, true)
+    }
+  }
+
+  // 初始 invariant 字符串
+  let mut atom_inv : Array[String] = Array(capacity=0)
+  for k = 0; k < n; k = k + 1 {
+    let a = mol.atoms[k]
+    let deg = neighbors[k].length()
+    let arom = if a.aromatic { "A" } else { "S" }
+    let head = if use_features { feat_labels[k] } else { a.symbol }
+    let mut inv = head + "|" + deg.to_string() + "|" + a.charge.to_string() + "|" + arom
+    if use_chirality && chiral_set.get(k) is Some(_) {
+      inv = inv + "|chiral"
+    }
+    atom_inv.push(inv)
+  }
+
+  let fingerprint : Array[Int32] = Array(capacity=0)
+  for k = 0; k < n; k = k + 1 {
+    fingerprint.push(mol_string_hash(atom_inv[k]))
+  }
+
+  let mut r = 0
+  while r < radius {
+    let new_inv : Array[String] = Array(capacity=0)
+    for k = 0; k < n; k = k + 1 {
+      let parts : Array[String] = Array(capacity=0)
+      for (nb, order) in neighbors[k] {
+        parts.push(order.to_string() + ":" + atom_inv[nb])
+      }
+      let sorted = mol_insertion_sort_strings(parts)
+      let sb = StringBuilder()
+      sb.write_string(atom_inv[k])
+      sb.write_char('(')
+      for p in sorted {
+        sb.write_string(p)
+        sb.write_char(',')
+      }
+      sb.write_char(')')
+      let sig = sb.to_string()
+      new_inv.push(sig)
+      fingerprint.push(mol_string_hash(sig))
+    }
+    atom_inv = new_inv
+    r = r + 1
+  }
+
+  fingerprint
 }
 
 ///|
@@ -231,8 +342,7 @@ pub fn parse_smiles(smiles : String) -> Molecule {
     } else if mol_is_digit(c) {
       let rn = mol_digit_value(c)
       match ring.get(rn) {
-        Some(open_atom) => {
-          if prev >= 0 && prev != open_atom {
+        Some(open_atom) => {          if prev >= 0 && prev != open_atom {
             bonds.push(MolBond::{
               from: prev,
               to: open_atom,
@@ -302,72 +412,6 @@ fn mol_str_gt(a : String, b : String) -> Bool {
     i = i + 1
   }
   na > nb
-}
-
-///|
-/// Morgan (circular / ECFP) fingerprint.
-///
-/// Returns the multiset of environment hashes: one hash per atom at every
-/// radius from 0 up to `radius`. Identical molecular graphs yield identical
-/// multisets; different (sub)structures diverge as the radius grows.
-pub fn morgan_fingerprint(mol : Molecule, radius : Int32) -> Array[Int32] {
-  let n = mol.atoms.length()
-  if n == 0 {
-    return []
-  }
-
-  // 邻接表（邻居 + 键序）
-  let neighbors : Array[Array[(Int32, Int32)]] = Array(capacity=0)
-  for _k = 0; _k < n; _k = _k + 1 {
-    neighbors.push([])
-  }
-  for b in mol.bonds {
-    neighbors[b.from].push((b.to, b.order))
-    neighbors[b.to].push((b.from, b.order))
-  }
-
-  // 初始 invariant 字符串
-  let mut atom_inv : Array[String] = Array(capacity=0)
-  for k = 0; k < n; k = k + 1 {
-    let a = mol.atoms[k]
-    let deg = neighbors[k].length()
-    let arom = if a.aromatic { "A" } else { "S" }
-    atom_inv.push(
-      a.symbol + "|" + deg.to_string() + "|" + a.charge.to_string() + "|" + arom,
-    )
-  }
-
-  let fingerprint : Array[Int32] = Array(capacity=0)
-  for k = 0; k < n; k = k + 1 {
-    fingerprint.push(mol_string_hash(atom_inv[k]))
-  }
-
-  let mut r = 0
-  while r < radius {
-    let new_inv : Array[String] = Array(capacity=0)
-    for k = 0; k < n; k = k + 1 {
-      let parts : Array[String] = Array(capacity=0)
-      for (nb, order) in neighbors[k] {
-        parts.push(order.to_string() + ":" + atom_inv[nb])
-      }
-      let sorted = mol_insertion_sort_strings(parts)
-      let sb = StringBuilder()
-      sb.write_string(atom_inv[k])
-      sb.write_char('(')
-      for p in sorted {
-        sb.write_string(p)
-        sb.write_char(',')
-      }
-      sb.write_char(')')
-      let sig = sb.to_string()
-      new_inv.push(sig)
-      fingerprint.push(mol_string_hash(sig))
-    }
-    atom_inv = new_inv
-    r = r + 1
-  }
-
-  fingerprint
 }
 
 // ============================================================================
