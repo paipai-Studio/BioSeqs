@@ -82,9 +82,7 @@ fn rdkit_vsa_atom_asa(mol : Molecule) -> Array[Double] {
 /// PEOE_VSA fingerprint (10 bins): per-atom Gasteiger charge binned over
 /// the teaching-grade edges, weighted by per-atom Labute ASA.
 pub fn rdkit_peoe_vsa(mol : Molecule) -> Array[Double] {
-  let edges = [
-    -0.30, -0.20, -0.10, -0.05, 0.00, 0.05, 0.10, 0.20, 0.30,
-  ]
+  let edges = [-0.30, -0.20, -0.10, -0.05, 0.00, 0.05, 0.10, 0.20, 0.30]
   let charges = rdkit_gasteiger_charges(mol)
   let asa = rdkit_vsa_atom_asa(mol)
   let bins = rdkit_vsa_assign_bins(charges, edges)
@@ -95,9 +93,7 @@ pub fn rdkit_peoe_vsa(mol : Molecule) -> Array[Double] {
 /// SMR_VSA fingerprint (10 bins): per-atom Crippen mr contribution binned
 /// over the teaching-grade edges, weighted by per-atom Labute ASA.
 pub fn rdkit_smr_vsa(mol : Molecule) -> Array[Double] {
-  let edges = [
-    1.29, 1.82, 2.24, 2.45, 2.75, 3.05, 3.63, 4.00, 4.69,
-  ]
+  let edges = [1.29, 1.82, 2.24, 2.45, 2.75, 3.05, 3.63, 4.00, 4.69]
   let mrs = mol_atom_mr_contribs(mol)
   let asa = rdkit_vsa_atom_asa(mol)
   let bins = rdkit_vsa_assign_bins(mrs, edges)

@@ -160,7 +160,7 @@ test "bf3_zoom_overview_svg_grid" {
   let mut rects = 0
   let mut i = 0
   while i < svg.length() - 5 {
-    if svg[i:i+5] == "<rect" {
+    if svg[i:i + 5] == "<rect" {
       rects = rects + 1
     }
     i = i + 1
@@ -181,7 +181,7 @@ test "bf3_zoom_overview_trans_values" {
   let mut rects = 0
   let mut i = 0
   while i < svg.length() - 5 {
-    if svg[i:i+5] == "<rect" {
+    if svg[i:i + 5] == "<rect" {
       rects = rects + 1
     }
     i = i + 1

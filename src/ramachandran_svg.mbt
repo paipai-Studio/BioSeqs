@@ -56,7 +56,12 @@ pub fn ram_general_favored() -> Array[RamRegion] {
     RamRegion::{
       name: "left",
       // 左上边缘区 (右界 -90: 覆盖 β 链 psi>0 簇)
-      polygon: [(-180.0, 110.0), (-180.0, 180.0), (-90.0, 180.0), (-90.0, 110.0)],
+      polygon: [
+        (-180.0, 110.0),
+        (-180.0, 180.0),
+        (-90.0, 180.0),
+        (-90.0, 110.0),
+      ],
       color: "#C7E2C7",
     },
   ]
@@ -68,7 +73,12 @@ pub fn ram_glycine_favored() -> Array[RamRegion] {
   [
     RamRegion::{
       name: "gly-open",
-      polygon: [(-180.0, -180.0), (-180.0, 180.0), (180.0, 180.0), (180.0, -180.0)],
+      polygon: [
+        (-180.0, -180.0),
+        (-180.0, 180.0),
+        (180.0, 180.0),
+        (180.0, -180.0),
+      ],
       color: "#E8F0E8",
     },
   ]
@@ -108,7 +118,7 @@ pub fn ram_point_in_polygon(
     let (xi, yi) = polygon[i]
     let (xj, yj) = polygon[j]
     let intersect = (yi > psi) != (yj > psi) &&
-      phi < ((xj - xi) * (psi - yi)) / ((yj - yi) + 1.0e-30) + xi
+      phi < (xj - xi) * (psi - yi) / (yj - yi + 1.0e-30) + xi
     if intersect {
       inside = !inside
     }
@@ -201,12 +211,8 @@ pub fn ram_plot_svg(
   let oy = 26.0
   let plot_w = width.to_double() - ox - 20.0
   let plot_h = height.to_double() - oy - 36.0
-  let sx = fn(phi : Double) -> Double {
-    ox + ((phi + 180.0) / 360.0) * plot_w
-  }
-  let sy = fn(psi : Double) -> Double {
-    oy + ((180.0 - psi) / 360.0) * plot_h
-  }
+  let sx = fn(phi : Double) -> Double { ox + (phi + 180.0) / 360.0 * plot_w }
+  let sy = fn(psi : Double) -> Double { oy + (180.0 - psi) / 360.0 * plot_h }
   // favored 区域多边形 (fill + 细描边)
   for r in regions {
     let mut pts = ""

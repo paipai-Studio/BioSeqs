@@ -4,7 +4,9 @@
 
 ///|
 fn main {
-  println("=== 1. MolsToGridImage 对照: 4 分子网格 + 苯环子结构高亮 ===")
+  println(
+    "=== 1. MolsToGridImage 对照: 4 分子网格 + 苯环子结构高亮 ===",
+  )
   let svg1 = @src.rdkit_mols_to_grid_svg(
     ["c1ccccc1", "CCO", "O", "CC(=O)N"],
     cols=2,
@@ -19,13 +21,14 @@ fn main {
   println("\n=== 2. 图例回退（无 legends → SMILES 截断） ===")
   let svg2 = @src.rdkit_mols_to_grid_svg(["c1ccccc1", "CCO"], cols=2)
   let smile_label = svg2.contains("c1ccccc1")
-  println("  fallback legend svg: \{svg2.length()} chars, has smiles label=\{smile_label}")
-
-  println("\n=== 3. 反应式描绘（酯化: 乙酸氯 + 乙醇 → 乙酸乙酯） ===")
-  let svg3 = @src.rdkit_reaction_depict_svg(
-    ["CC(=O)Cl", "CCO"],
-    ["CC(=O)OCC"],
+  println(
+    "  fallback legend svg: \{svg2.length()} chars, has smiles label=\{smile_label}",
   )
+
+  println(
+    "\n=== 3. 反应式描绘（酯化: 乙酸氯 + 乙醇 → 乙酸乙酯） ===",
+  )
+  let svg3 = @src.rdkit_reaction_depict_svg(["CC(=O)Cl", "CCO"], ["CC(=O)OCC"])
   let has_arrow = svg3.contains("<polygon")
   let has_plus = svg3.contains(">+</text>")
   println("  reaction svg: \{svg3.length()} chars, arrow=\{has_arrow}")

@@ -1865,7 +1865,12 @@ pub fn cobra3_model_knock_out_gene(
   let genes : Array[Cobra3Gene] = Array(capacity=0)
   for g in model.genes {
     if g.id == gene_id {
-      genes.push({ id: g.id, name: g.name, annotation: g.annotation, functional: false })
+      genes.push({
+        id: g.id,
+        name: g.name,
+        annotation: g.annotation,
+        functional: false,
+      })
     } else {
       genes.push(g)
     }
@@ -2034,11 +2039,7 @@ fn cobra3_parse_stoich_token(token : String) -> (String, Double)? {
     }
   }
   let name_clean = cobra3_met_id_sanitize(cobra3_str_trim(name))
-  let met_id = if comp != "" {
-    name_clean + "_" + comp
-  } else {
-    name_clean
-  }
+  let met_id = if comp != "" { name_clean + "_" + comp } else { name_clean }
   if met_id.length() == 0 {
     return None
   }
@@ -2048,9 +2049,7 @@ fn cobra3_parse_stoich_token(token : String) -> (String, Double)? {
 ///|
 /// Split a side at '+' separators into parsed tokens（空 token 跳过——
 /// 教学级容错；系数符号由调用方按侧处理）。
-fn cobra3_parse_side(
-  side : String,
-) -> Array[(String, Double)] {
+fn cobra3_parse_side(side : String) -> Array[(String, Double)] {
   let out : Array[(String, Double)] = Array(capacity=0)
   for token in side.split("+") {
     match cobra3_parse_stoich_token(token.to_owned()) {
@@ -2103,7 +2102,10 @@ pub fn cobra3_build_reaction_from_string(
     out = cobra3_model_add_metabolite(out, cobra3_metabolite_new(met_id))
   }
   // metabolites 映射：底物负、产物正
-  let stoich : Map[String, Double] = Map([], capacity=left_tokens.length() + right_tokens.length())
+  let stoich : Map[String, Double] = Map(
+    [],
+    capacity=left_tokens.length() + right_tokens.length(),
+  )
   for (met_id, coef) in left_tokens {
     let prev = match stoich.get(met_id) {
       Some(v) => v

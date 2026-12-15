@@ -354,7 +354,7 @@ test "cobra3 core to fba keeps gpr sidecar" {
 ///|
 fn ko_gene(id : String) -> @src.Cobra3Gene {
   let ann : Map[String, String] = Map([], capacity=2)
-  { id, name: id, annotation: ann, functional: true }
+  { id, name: id, annotation: ann, functional: true, }
 }
 
 ///|
@@ -580,9 +580,7 @@ test "cobra3_build_reaction_compartment" {
     "glucose[c] -> co2[c]",
     id="R_comp",
   )
-  assert_true(
-    @src.cobra3_model_metabolite_index(model, "glucose_c") >= 0,
-  )
+  assert_true(@src.cobra3_model_metabolite_index(model, "glucose_c") >= 0)
   assert_true(@src.cobra3_model_metabolite_index(model, "co2_c") >= 0)
   assert_true(@src.cobra3_model_metabolite_index(model, "glucose") < 0)
   let idx = @src.cobra3_model_reaction_index(model, "R_comp")

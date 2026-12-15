@@ -49,9 +49,7 @@ test "phc_richards_monotone_range" {
 ///|
 test "phc_model_eval_dispatch" {
   // 三模型统一求值分派 (logistic 无 v 参数)
-  let a = @src.phc_model_eval(
-    Logistic, 5.0, 1.0, 1.0, 5.0, 1.0, 0.0,
-  )
+  let a = @src.phc_model_eval(Logistic, 5.0, 1.0, 1.0, 5.0, 1.0, 0.0)
   let b = @src.phc_logistic(5.0, 1.0, 1.0, 5.0, y0=0.0)
   assert_true(@moonbit.assert_close_e6(a, b))
 }
@@ -109,9 +107,7 @@ fn phc_test_synthetic() -> (Array[Double], Array[Double]) {
   while i <= 10 {
     let xv = i.to_double() * 2.0
     xs.push(xv)
-    ys.push(
-      @src.phc_logistic(xv, 2.0, 0.5, 8.0, y0=0.1),
-    )
+    ys.push(@src.phc_logistic(xv, 2.0, 0.5, 8.0, y0=0.1))
     i = i + 1
   }
   (xs, ys)
@@ -133,10 +129,7 @@ test "phc_fit_growth_converges" {
 ///|
 test "phc_fit_growth_models_variants" {
   let (xs, ys) = phc_test_synthetic()
-  for m in [
-    @src.Gompertz,
-    @src.Richards,
-  ] {
+  for m in [@src.Gompertz, @src.Richards] {
     let fit = @src.phc_fit_growth(xs, ys, model=m).unwrap()
     assert_true(fit.sse >= 0.0)
   }
@@ -195,9 +188,7 @@ test "phc_well_fit_entry" {
 test "phc_plot_curves_svg" {
   let (xs, ys) = phc_test_synthetic()
   let fit = @src.phc_fit_growth(xs, ys, model=Logistic).unwrap()
-  let curves : Array[(String, Array[(Double, Double)])] = [
-    ("A1", xs.zip(ys)),
-  ]
+  let curves : Array[(String, Array[(Double, Double)])] = [("A1", xs.zip(ys))]
   let model_pts = fit.model_curve(0.0, 22.0)
   let svg = @src.phc_plot_curves(curves, fit=Some(fit), model_points=model_pts)
   assert_true(svg.contains("<svg"))
@@ -212,7 +203,10 @@ test "phc_plot_curves_svg" {
 test "phc_plot_curves_multi_and_empty" {
   let c1 : Array[(Double, Double)] = [(0.0, 0.1), (5.0, 0.5), (10.0, 1.0)]
   let c2 : Array[(Double, Double)] = [(0.0, 0.05), (5.0, 0.2), (10.0, 0.6)]
-  let curves : Array[(String, Array[(Double, Double)])] = [("A1", c1), ("B2", c2)]
+  let curves : Array[(String, Array[(Double, Double)])] = [
+    ("A1", c1),
+    ("B2", c2),
+  ]
   let svg = @src.phc_plot_curves(curves)
   assert_true(svg.contains("A1"))
   assert_true(svg.contains("B2"))
@@ -229,7 +223,7 @@ test "phc_plot_curves_multi_and_empty" {
 test "ram_point_in_polygon_basics" {
   // β 区多边形: 点 (-120, -60) 在内 (alpha 区中心)
   let regions = @src.ram_general_favored()
-  assert_true(@src.ram_is_favored(-63.0, -45.0, regions))  // alpha 中心
+  assert_true(@src.ram_is_favored(-63.0, -45.0, regions)) // alpha 中心
   assert_true(@src.ram_is_favored(-150.0, -60.0, regions)) // beta 区
   assert_true(@src.ram_is_favored(-170.0, 150.0, regions)) // left 区
   // outlier: 右上角 (phi>0, psi>0) 无区域覆盖
@@ -261,9 +255,9 @@ test "ram_proline_narrow_band" {
 test "ram_outlier_count" {
   let regions = @src.ram_general_favored()
   let points : Array[(Double, Double)] = [
-    (-63.0, -45.0),   // alpha favored
-    (-150.0, -60.0),  // beta favored
-    (60.0, 150.0),    // outlier
+    (-63.0, -45.0), // alpha favored
+    (-150.0, -60.0), // beta favored
+    (60.0, 150.0), // outlier
   ]
   assert_eq(@src.ram_outlier_count(points, regions), 1)
 }
@@ -291,7 +285,9 @@ test "ram_plot_svg_glycine_proline" {
   let svg_g = @src.ram_plot_svg([], kind="glycine")
   assert_true(svg_g.contains("gly-open"))
   let svg_p = @src.ram_plot_svg([], kind="proline")
-  println("DBG proline svg len=\{svg_p.length()} title=\{svg_p.split("\n").collect()[1].to_owned()}")
+  println(
+    "DBG proline svg len=\{svg_p.length()} title=\{svg_p.split("\n").collect()[1].to_owned()}",
+  )
   assert_true(svg_p.contains("pro"))
   // 未知 kind 回退 general
   let svg_def = @src.ram_plot_svg([], kind="weird")

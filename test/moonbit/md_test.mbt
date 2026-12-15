@@ -336,11 +336,8 @@ test "md_lj_tail_energy_anchor" {
   let e = @src.md_lj_tail_energy(pairs, 2.0)
   assert_true(@moonbit.assert_num_close(e, -0.49739583, 1.0e-7))
   // 逐对求和: 2 对 → 2 倍
-  let e2 = @src.md_lj_tail_energy(
-    [(0, 1, 1.0, 1.0), (1, 2, 1.0, 1.0)],
-    2.0,
-  )
-  assert_true(@moonbit.assert_num_close(e2, 2.0 * (-0.49739583), 1.0e-7))
+  let e2 = @src.md_lj_tail_energy([(0, 1, 1.0, 1.0), (1, 2, 1.0, 1.0)], 2.0)
+  assert_true(@moonbit.assert_num_close(e2, 2.0 * -0.49739583, 1.0e-7))
   // 空对 → 0
   let e0 = @src.md_lj_tail_energy([], 2.0)
   assert_true(@moonbit.assert_num_close(e0, 0.0, 1.0e-12))
@@ -355,7 +352,7 @@ test "md_lj_tail_energy_scaling" {
   assert_true(@moonbit.assert_num_close(e, -21.3333333, 1.0e-6))
   // ε 线性缩放
   let e2 = @src.md_lj_tail_energy([(0, 1, 3.0, 1.0)], 2.0)
-  assert_true(@moonbit.assert_num_close(e2, 3.0 * (-0.49739583), 1.0e-7))
+  assert_true(@moonbit.assert_num_close(e2, 3.0 * -0.49739583, 1.0e-7))
 }
 
 ///|
@@ -365,5 +362,11 @@ test "md_lj_tail_pressure" {
   let p = @src.md_lj_tail_pressure_correction(pairs, 2.0, 1000.0)
   assert_true(@moonbit.assert_num_close(p, -0.000331597, 1.0e-9))
   // V ≤ 0 → 0 guard
-  assert_true(@moonbit.assert_num_close(@src.md_lj_tail_pressure_correction(pairs, 2.0, 0.0), 0.0, 1.0e-12))
+  assert_true(
+    @moonbit.assert_num_close(
+      @src.md_lj_tail_pressure_correction(pairs, 2.0, 0.0),
+      0.0,
+      1.0e-12,
+    ),
+  )
 }

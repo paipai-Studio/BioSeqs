@@ -58,7 +58,11 @@ fn gro_fixture_universe() -> @src.Universe {
     @src.Vector3::new(30.0, 0.0, 0.0),
   ]
   let traj = [frame]
-  @src.Universe::new(atoms, trajectory=traj, box=@src.PBCBox::from_lengths(30.0, 30.0, 30.0))
+  @src.Universe::new(
+    atoms,
+    trajectory=traj,
+    box=@src.PBCBox::from_lengths(30.0, 30.0, 30.0),
+  )
 }
 
 // --- GRO Writer ----------------------------------------------------------------
@@ -70,15 +74,9 @@ test "gro_writer_format" {
   // 标题行 + 原子数行
   assert_true(text.has_prefix("test gro\n3\n"))
   // GROMACS 固定宽度行：resid %5d | resname %-5s | name %5s | id %5d | %8.3f×3
-  assert_true(
-    text.contains("    1ETH     C1    1   1.000   0.000   0.000\n"),
-  )
-  assert_true(
-    text.contains("    1ETH     C2    2   2.000   0.000   0.000\n"),
-  )
-  assert_true(
-    text.contains("    1ETH     O1    3   3.000   0.000   0.000\n"),
-  )
+  assert_true(text.contains("    1ETH     C1    1   1.000   0.000   0.000\n"))
+  assert_true(text.contains("    1ETH     C2    2   2.000   0.000   0.000\n"))
+  assert_true(text.contains("    1ETH     O1    3   3.000   0.000   0.000\n"))
   // 盒行：30Å = 3nm
   assert_true(text.contains("   3.000   3.000   3.000\n"))
   // 标题含 t=（times 单帧 [0.0]? — 无 times → 标题裸）

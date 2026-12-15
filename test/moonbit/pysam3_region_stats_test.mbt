@@ -46,9 +46,7 @@ fn stp_test_read(
 ///|
 test "pysam3_count_coverage_basic" {
   // 单 read 全 M 覆盖 [0,10): 每位各通道 1 次
-  let reads : Array[@src.Pysam3RegionRead] = [
-    stp_test_read(0, "ACGTACGTAC"),
-  ]
+  let reads : Array[@src.Pysam3RegionRead] = [stp_test_read(0, "ACGTACGTAC")]
   let m = @src.pysam3_count_coverage(reads, start=0, end=10).unwrap()
   assert_eq(m.length, 10)
   assert_eq(m.reads_used, 1)
@@ -85,11 +83,7 @@ test "pysam3_count_coverage_two_reads_overlap" {
 test "pysam3_count_coverage_cigar_deletion" {
   // CIGAR 2M3D5M: D 区段 [2,5) 无计数, ref_pos 跳过
   let reads : Array[@src.Pysam3RegionRead] = [
-    stp_test_read(
-      0,
-      "ACGTA",
-      cigar=Some([(0, 2), (2, 3), (0, 5)]),
-    ),
+    stp_test_read(0, "ACGTA", cigar=Some([(0, 2), (2, 3), (0, 5)])),
   ]
   let m = @src.pysam3_count_coverage(reads, start=0, end=10).unwrap()
   assert_eq(m.length, 10)
@@ -110,23 +104,29 @@ test "pysam3_count_coverage_cigar_deletion" {
 ///|
 test "pysam3_count_coverage_quality_threshold" {
   // qual "5" = Q20; threshold 25 → 全部过滤
-  let reads : Array[@src.Pysam3RegionRead] = [
-    stp_test_read(0, "AAAAA"),
-  ]
-  let m = @src.pysam3_count_coverage(reads, start=0, end=5, quality_threshold=25).unwrap()
+  let reads : Array[@src.Pysam3RegionRead] = [stp_test_read(0, "AAAAA")]
+  let m = @src.pysam3_count_coverage(
+    reads,
+    start=0,
+    end=5,
+    quality_threshold=25,
+  ).unwrap()
   assert_eq(m.reads_used, 0)
   assert_eq(m.a[0], 0)
   // threshold 15 → 保留 (Q20 >= 15)
-  let m2 = @src.pysam3_count_coverage(reads, start=0, end=5, quality_threshold=15).unwrap()
+  let m2 = @src.pysam3_count_coverage(
+    reads,
+    start=0,
+    end=5,
+    quality_threshold=15,
+  ).unwrap()
   assert_eq(m2.a[0], 1)
 }
 
 ///|
 test "pysam3_count_coverage_n_skipped" {
   // N 碱基不计入四通道
-  let reads : Array[@src.Pysam3RegionRead] = [
-    stp_test_read(0, "ANANA"),
-  ]
+  let reads : Array[@src.Pysam3RegionRead] = [stp_test_read(0, "ANANA")]
   let m = @src.pysam3_count_coverage(reads, start=0, end=5).unwrap()
   assert_eq(m.a[0], 1)
   assert_eq(m.c[1], 0)
@@ -181,7 +181,7 @@ test "pysam3_index_statistics_basic" {
     stp_test_read(0, "AAAAA", ref_id=1, flag=4),
     stp_test_read(0, "AAAAA", ref_id=1),
   ]
-  let stats = @src.pysam3_index_statistics_from_reads(reads, refs=refs)
+  let stats = @src.pysam3_index_statistics_from_reads(reads, refs~)
   assert_eq(stats.length(), 3)
   // chr1: mapped 3, unmapped 0, paired 0
   assert_eq(stats[0].ref_name, "chr1")
@@ -200,11 +200,11 @@ test "pysam3_index_statistics_basic" {
 test "pysam3_index_statistics_paired_and_star" {
   let refs : Array[(String, Int32)] = [("chr1", 100)]
   let reads : Array[@src.Pysam3RegionRead] = [
-    stp_test_read(0, "AAAAA", ref_id=0, flag=1),        // paired
-    stp_test_read(0, "AAAAA", ref_id=0, flag=1 | 4),    // paired + unmapped
-    stp_test_read(0, "AAAAA", ref_id=-1, flag=4),       // 星号 unmapped
+    stp_test_read(0, "AAAAA", ref_id=0, flag=1), // paired
+    stp_test_read(0, "AAAAA", ref_id=0, flag=1 | 4), // paired + unmapped
+    stp_test_read(0, "AAAAA", ref_id=-1, flag=4), // 星号 unmapped
   ]
-  let stats = @src.pysam3_index_statistics_from_reads(reads, refs=refs)
+  let stats = @src.pysam3_index_statistics_from_reads(reads, refs~)
   assert_eq(stats.length(), 2)
   // chr1: paired 2, mapped 1, unmapped 1
   assert_eq(stats[0].paired, 2)
@@ -221,7 +221,7 @@ test "pysam3_index_statistics_to_text" {
   let reads : Array[@src.Pysam3RegionRead] = [
     stp_test_read(0, "AAAAA", ref_id=0),
   ]
-  let stats = @src.pysam3_index_statistics_from_reads(reads, refs=refs)
+  let stats = @src.pysam3_index_statistics_from_reads(reads, refs~)
   let text = @src.Pysam3IndexStat::to_text(stats)
   // samtools idxstats 格式: name\tlen\tmapped\tunmapped
   assert_true(text.contains("chr1\t100\t1\t0\n"))
@@ -236,7 +236,10 @@ test "pysam3_bam_adapter_smoke" {
   let reads : Array[@src.BamRecord] = []
   let m = @src.pysam3_count_coverage_from_bam(reads, start=0, end=10)
   assert_eq(m.unwrap().reads_used, 0)
-  let stats = @src.pysam3_index_statistics([], header=@src.BamHeader::from_text(""))
+  let stats = @src.pysam3_index_statistics(
+    [],
+    header=@src.BamHeader::from_text(""),
+  )
   // 无参考 header → 仅星号行
   assert_eq(stats.length(), 1)
   assert_eq(stats[0].ref_name, "*")

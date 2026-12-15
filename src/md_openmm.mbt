@@ -143,13 +143,7 @@ pub fn md_simulate_langevin(
   let temps : Array[Double] = Array(capacity=steps)
   for _s = 0; _s < steps; _s = _s + 1 {
     let (new_pos, v_after_o) = md_langevin_step(
-      pos,
-      vel,
-      forces,
-      masses,
-      dt,
-      temperature,
-      friction,
+      pos, vel, forces, masses, dt, temperature, friction,
     )
     let new_forces = md_bond_forces(new_pos, bonds)
     vel = md_langevin_finish(v_after_o, new_forces, masses, dt)

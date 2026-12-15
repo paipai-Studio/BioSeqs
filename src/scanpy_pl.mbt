@@ -19,8 +19,8 @@
 /// Discrete category palette (8 colors, cycles).
 fn pl_color_discrete(i : Int32) -> String {
   let palette = [
-    "#1f77b4", "#ff7f0e", "#2ca02c", "#d62728", "#9467bd", "#8c564b",
-    "#e377c2", "#7f7f7f",
+    "#1f77b4", "#ff7f0e", "#2ca02c", "#d62728", "#9467bd", "#8c564b", "#e377c2",
+    "#7f7f7f",
   ]
   let k = i % palette.length()
   palette[k]
@@ -30,13 +30,7 @@ fn pl_color_discrete(i : Int32) -> String {
 /// Continuous gradient blue→white→red at t ∈ [0, 1] (clamped). Simplified
 /// diverging palette.
 fn pl_color_continuous(t : Double) -> String {
-  let tt = if t < 0.0 {
-    0.0
-  } else if t > 1.0 {
-    1.0
-  } else {
-    t
-  }
+  let tt = if t < 0.0 { 0.0 } else if t > 1.0 { 1.0 } else { t }
   // 三段插值: 蓝(31,119,180) → 白(255,255,255) → 红(214,39,40)
   let r = if tt < 0.5 {
     31.0 + (255.0 - 31.0) * (tt / 0.5)
@@ -115,11 +109,7 @@ pub fn scanpy_pl_scatter(
   sb.write_string(height.to_string())
   sb.write_string("\">\n")
   sb.write_string("<rect width=\"100%\" height=\"100%\" fill=\"white\"/>\n")
-  let heading = if title != "" {
-    title
-  } else {
-    "\{embedding} embedding"
-  }
+  let heading = if title != "" { title } else { "\{embedding} embedding" }
   sb.write_string(
     "<text x=\"4\" y=\"14\" font-size=\"12\" fill=\"#333\">" +
     heading +
@@ -305,7 +295,9 @@ pub fn scanpy_pl_dotplot(
       let sb = StringBuilder()
       sb.write_string("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"")
       sb.write_string(width.to_string())
-      sb.write_string("\" height=\"200\"><text x=\"10\" y=\"60\" font-size=\"11\" fill=\"#999\">missing groupby: ")
+      sb.write_string(
+        "\" height=\"200\"><text x=\"10\" y=\"60\" font-size=\"11\" fill=\"#999\">missing groupby: ",
+      )
       sb.write_string(groupby)
       sb.write_string("</text></svg>")
       return sb.to_string()
@@ -417,11 +409,7 @@ pub fn scanpy_pl_dotplot(
     for vi = 0; vi < n_vars; vi = vi + 1 {
       let cx = margin_l + vi * cell_w + cell_w / 2
       let r = 3.0 + fracs[g][vi] * 9.0
-      let t = if span > 0.0 {
-        (means[g][vi] - lo) / span
-      } else {
-        0.0
-      }
+      let t = if span > 0.0 { (means[g][vi] - lo) / span } else { 0.0 }
       sb.write_string("<circle cx=\"")
       sb.write_string(cx.to_string())
       sb.write_string("\" cy=\"")
@@ -437,7 +425,9 @@ pub fn scanpy_pl_dotplot(
   let bar_y = margin_t + n_groups * cell_h + 20
   let bar_x = margin_l
   let bar_w = n_vars * cell_w
-  sb.write_string("<defs><linearGradient id=\"plgrad\" x1=\"0\" y1=\"0\" x2=\"1\" y2=\"0\">")
+  sb.write_string(
+    "<defs><linearGradient id=\"plgrad\" x1=\"0\" y1=\"0\" x2=\"1\" y2=\"0\">",
+  )
   for step = 0; step <= 10; step = step + 1 {
     let t = step.to_double() / 10.0
     sb.write_string("<stop offset=\"")
@@ -521,18 +511,16 @@ pub fn scanpy_pl_violin(
   } else {
     keys.length().to_double()
   }
-  let band_w = if n_bands > 0 {
-    panel_w_d / n_sub_d
-  } else {
-    panel_w_d
-  }
+  let band_w = if n_bands > 0 { panel_w_d / n_sub_d } else { panel_w_d }
   for ki = 0; ki < keys.length(); ki = ki + 1 {
     let col = pl_var_index(adata, keys[ki])
     let px_d = ki.to_double() * panel_w_d
     // 面板标题
     sb.write_string("<text x=\"")
     sb.write_string((px_d + panel_w_d / 2.0).to_string())
-    sb.write_string("\" y=\"14\" text-anchor=\"middle\" font-size=\"11\" fill=\"#333\">")
+    sb.write_string(
+      "\" y=\"14\" text-anchor=\"middle\" font-size=\"11\" fill=\"#333\">",
+    )
     sb.write_string(keys[ki])
     sb.write_string("</text>\n")
     if col < 0 {
@@ -559,7 +547,11 @@ pub fn scanpy_pl_violin(
       for i = 0; i < x.length() && col < x[i].length(); i = i + 1 {
         let take = match groups {
           Some(vals2) =>
-            if s < vals2.length() { vals2[i] == groups_u[s] } else { false }
+            if s < vals2.length() {
+              vals2[i] == groups_u[s]
+            } else {
+              false
+            }
           None => true
         }
         if take {
@@ -612,7 +604,9 @@ pub fn scanpy_pl_violin(
         }
         sb2.write_string(pts[p])
       }
-      sb2.write_string("\" fill=\"#aec7e8\" fill-opacity=\"0.7\" stroke=\"#1f77b4\" stroke-width=\"1\"/>\n")
+      sb2.write_string(
+        "\" fill=\"#aec7e8\" fill-opacity=\"0.7\" stroke=\"#1f77b4\" stroke-width=\"1\"/>\n",
+      )
       sb.write_string(sb2.to_string())
       // 组标签（分组时）
       if groups_u.length() > 0 {
@@ -620,7 +614,9 @@ pub fn scanpy_pl_violin(
         sb.write_string(band_x.to_string())
         sb.write_string("\" y=\"")
         sb.write_string((height - 8).to_string())
-        sb.write_string("\" text-anchor=\"middle\" font-size=\"9\" fill=\"#555\">")
+        sb.write_string(
+          "\" text-anchor=\"middle\" font-size=\"9\" fill=\"#555\">",
+        )
         sb.write_string(groups_u[s])
         sb.write_string("</text>\n")
       }
@@ -651,7 +647,9 @@ pub fn scanpy_pl_heatmap(
       let sb = StringBuilder()
       sb.write_string("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"")
       sb.write_string(width.to_string())
-      sb.write_string("\" height=\"200\"><text x=\"10\" y=\"60\" font-size=\"11\" fill=\"#999\">missing groupby: ")
+      sb.write_string(
+        "\" height=\"200\"><text x=\"10\" y=\"60\" font-size=\"11\" fill=\"#999\">missing groupby: ",
+      )
       sb.write_string(groupby)
       sb.write_string("</text></svg>")
       return sb.to_string()
@@ -742,11 +740,7 @@ pub fn scanpy_pl_heatmap(
     sb.write_string(uniq[g])
     sb.write_string("</text>\n")
     for vi = 0; vi < n_vars; vi = vi + 1 {
-      let t = if span > 0.0 {
-        (mat[g][vi] - lo) / span
-      } else {
-        0.0
-      }
+      let t = if span > 0.0 { (mat[g][vi] - lo) / span } else { 0.0 }
       sb.write_string("<rect x=\"")
       sb.write_string((margin_l + vi * cell_w).to_string())
       sb.write_string("\" y=\"")
@@ -763,7 +757,9 @@ pub fn scanpy_pl_heatmap(
   // 色标条
   let bar_y = margin_t + n_groups * cell_h + 20
   let bar_w = n_vars * cell_w
-  sb.write_string("<defs><linearGradient id=\"hmgrad\" x1=\"0\" y1=\"0\" x2=\"1\" y2=\"0\">")
+  sb.write_string(
+    "<defs><linearGradient id=\"hmgrad\" x1=\"0\" y1=\"0\" x2=\"1\" y2=\"0\">",
+  )
   for step = 0; step <= 10; step = step + 1 {
     let t = step.to_double() / 10.0
     sb.write_string("<stop offset=\"")
@@ -775,7 +771,7 @@ pub fn scanpy_pl_heatmap(
   sb.write_string("</linearGradient></defs>\n")
   sb.write_string(
     "<rect x=\"" +
-    (margin_l).to_string() +
+    margin_l.to_string() +
     "\" y=\"" +
     bar_y.to_string() +
     "\" width=\"" +
@@ -818,7 +814,9 @@ pub fn scanpy_pl_tracksplot(
   groupby~ : String = "",
   width~ : Int32 = 640,
 ) -> String {
-  let height = 60 + var_names.length() * 30 + (if groupby != "" { 20 } else { 0 })
+  let height = 60 +
+    var_names.length() * 30 +
+    (if groupby != "" { 20 } else { 0 })
   let sb = StringBuilder()
   sb.write_string("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"")
   sb.write_string(width.to_string())
@@ -875,11 +873,7 @@ pub fn scanpy_pl_tracksplot(
       if ci >= x.length() || col >= x[ci].length() {
         continue
       }
-      let t = if span > 0.0 {
-        (x[ci][col] - lo) / span
-      } else {
-        0.0
-      }
+      let t = if span > 0.0 { (x[ci][col] - lo) / span } else { 0.0 }
       let xx = col_w * oi.to_double()
       sb.write_string("<rect x=\"")
       sb.write_string(xx.to_string())
@@ -913,12 +907,15 @@ pub fn scanpy_pl_tracksplot(
               break
             }
           }
-          let x_mid = col_w * (oi.to_double() + (run_end - oi).to_double() / 2.0)
+          let x_mid = col_w *
+            (oi.to_double() + (run_end - oi).to_double() / 2.0)
           sb.write_string("<text x=\"")
           sb.write_string(x_mid.to_string())
           sb.write_string("\" y=\"")
           sb.write_string(y_labels.to_string())
-          sb.write_string("\" text-anchor=\"middle\" font-size=\"10\" fill=\"#555\">")
+          sb.write_string(
+            "\" text-anchor=\"middle\" font-size=\"10\" fill=\"#555\">",
+          )
           sb.write_string(g)
           sb.write_string("</text>\n")
           oi = run_end
@@ -1003,7 +1000,11 @@ pub fn scanpy_pl_stacked_violin(
       for i = 0; i < x.length() && col < x[i].length(); i = i + 1 {
         let take = match groups {
           Some(vals2) =>
-            if s < vals2.length() { vals2[i] == groups_u[s] } else { false }
+            if s < vals2.length() {
+              vals2[i] == groups_u[s]
+            } else {
+              false
+            }
           None => true
         }
         if take {
@@ -1052,14 +1053,18 @@ pub fn scanpy_pl_stacked_violin(
         }
         sb2.write_string(pts[p])
       }
-      sb2.write_string("\" fill=\"#aec7e8\" fill-opacity=\"0.7\" stroke=\"#1f77b4\" stroke-width=\"1\"/>\n")
+      sb2.write_string(
+        "\" fill=\"#aec7e8\" fill-opacity=\"0.7\" stroke=\"#1f77b4\" stroke-width=\"1\"/>\n",
+      )
       sb.write_string(sb2.to_string())
       if groups_u.length() > 0 {
         sb.write_string("<text x=\"")
         sb.write_string(band_x.to_string())
         sb.write_string("\" y=\"")
         sb.write_string((plot_top + plot_h + 12.0).to_string())
-        sb.write_string("\" text-anchor=\"middle\" font-size=\"9\" fill=\"#555\">")
+        sb.write_string(
+          "\" text-anchor=\"middle\" font-size=\"9\" fill=\"#555\">",
+        )
         sb.write_string(groups_u[s])
         sb.write_string("</text>\n")
       }
@@ -1088,7 +1093,9 @@ pub fn scanpy_pl_paga(
       let sb = StringBuilder()
       sb.write_string("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"")
       sb.write_string(width.to_string())
-      sb.write_string("\" height=\"300\"><text x=\"10\" y=\"60\" font-size=\"11\" fill=\"#999\">missing embedding: X_")
+      sb.write_string(
+        "\" height=\"300\"><text x=\"10\" y=\"60\" font-size=\"11\" fill=\"#999\">missing embedding: X_",
+      )
       sb.write_string(embedding)
       sb.write_string("</text></svg>")
       return sb.to_string()
@@ -1127,7 +1134,10 @@ pub fn scanpy_pl_paga(
   }
   for k = 0; k < n_clusters; k = k + 1 {
     if counts[k] > 0 {
-      centers[k] = [acc_x[k] / counts[k].to_double(), acc_y[k] / counts[k].to_double()]
+      centers[k] = [
+        acc_x[k] / counts[k].to_double(),
+        acc_y[k] / counts[k].to_double(),
+      ]
     }
   }
   // 坐标域映射到画布
@@ -1157,9 +1167,7 @@ pub fn scanpy_pl_paga(
   let yr = ymax - ymin
   let sx = if xr > 0.0 { plot_w / xr } else { 1.0 }
   let sy = if yr > 0.0 { plot_h / yr } else { 1.0 }
-  let px = fn(k : Int32) -> Double {
-    margin + (centers[k][0] - xmin) * sx
-  }
+  let px = fn(k : Int32) -> Double { margin + (centers[k][0] - xmin) * sx }
   let py = fn(k : Int32) -> Double {
     height.to_double() - margin - (centers[k][1] - ymin) * sy
   }
@@ -1218,7 +1226,9 @@ pub fn scanpy_pl_paga(
     sb.write_string(px(k).to_string())
     sb.write_string("\" y=\"")
     sb.write_string((py(k) + 4.0).to_string())
-    sb.write_string("\" text-anchor=\"middle\" font-size=\"10\" fill=\"white\">")
+    sb.write_string(
+      "\" text-anchor=\"middle\" font-size=\"10\" fill=\"white\">",
+    )
     sb.write_string(uniq[k])
     sb.write_string("</text>\n")
   }
@@ -1286,11 +1296,7 @@ pub fn scanpy_pl_rank_genes_dotplot(
     // 圆点（径 ∝ pts_group，色 = mean_group）
     let cy = margin_t + cell_h / 2
     let r = 3.0 + pts_group[i] * 9.0
-    let t = if span > 0.0 {
-      (mean_group[i] - lo) / span
-    } else {
-      0.0
-    }
+    let t = if span > 0.0 { (mean_group[i] - lo) / span } else { 0.0 }
     sb.write_string("<circle cx=\"")
     sb.write_string(cx.to_string())
     sb.write_string("\" cy=\"")
@@ -1311,7 +1317,9 @@ pub fn scanpy_pl_rank_genes_dotplot(
   }
   // 色标条
   let bar_y = margin_t + cell_h + 40
-  sb.write_string("<defs><linearGradient id=\"rggrad\" x1=\"0\" y1=\"0\" x2=\"1\" y2=\"0\">")
+  sb.write_string(
+    "<defs><linearGradient id=\"rggrad\" x1=\"0\" y1=\"0\" x2=\"1\" y2=\"0\">",
+  )
   for step = 0; step <= 10; step = step + 1 {
     let t = step.to_double() / 10.0
     sb.write_string("<stop offset=\"")
@@ -1358,8 +1366,8 @@ pub fn scanpy_pl_spatial(
   scanpy_pl_scatter(
     adata,
     embedding="spatial",
-    color=color,
-    title=title,
+    color~,
+    title~,
     obsm_key="spatial",
   )
 }

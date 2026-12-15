@@ -32,5 +32,7 @@ fn main {
   let rf_rooted = trf1.compare_rfd(trf2, rooted=true)
   println("RF (unrooted) = \{rf}, RF (rooted) = \{rf_rooted}")
   let (leaf_names, tt) = t.tip_tip_distances()
-  println("tip-tip matrix \{leaf_names.length()}×\{leaf_names.length()}: U1-U2 = \{tt[0][1]}")
+  println(
+    "tip-tip matrix \{leaf_names.length()}×\{leaf_names.length()}: U1-U2 = \{tt[0][1]}",
+  )
 }

@@ -7,9 +7,7 @@
 ///|
 test "rdkit_vsa_assign_bins_anchor" {
   // edges [-0.3, 0.0, 0.3]: v<-0.3→0; -0.3≤v<0→1; 0≤v<0.3→2; v≥0.3→3
-  let bins = @src.rdkit_vsa_assign_bins([-0.4, 0.0, 0.4, -0.3], [
-    -0.3, 0.0, 0.3,
-  ])
+  let bins = @src.rdkit_vsa_assign_bins([-0.4, 0.0, 0.4, -0.3], [-0.3, 0.0, 0.3])
   assert_eq(bins[0], 0)
   assert_eq(bins[1], 2)
   assert_eq(bins[2], 3)
@@ -29,7 +27,13 @@ test "rdkit_vsa_accumulate_anchor" {
   assert_true(@moonbit.assert_num_close(merged[1], 3.0, 1.0e-12))
   // 越界 bin 被丢弃（教学级 guard）
   let guarded = @src.rdkit_vsa_accumulate([5.0], [7], 3)
-  assert_true(@moonbit.assert_num_close(guarded[0] + guarded[1] + guarded[2], 0.0, 1.0e-12))
+  assert_true(
+    @moonbit.assert_num_close(
+      guarded[0] + guarded[1] + guarded[2],
+      0.0,
+      1.0e-12,
+    ),
+  )
 }
 
 // --- 维数与守恒 ------------------------------------------------------------------
@@ -85,7 +89,9 @@ test "rdkit_vsa_atom_totals" {
     s = s + v
   }
   let clamped = if s < 0.0 { 0.0 } else { s }
-  assert_true(@moonbit.assert_num_close(clamped, @src.mol_labute_asa(mol), 1.0e-9))
+  assert_true(
+    @moonbit.assert_num_close(clamped, @src.mol_labute_asa(mol), 1.0e-9),
+  )
   // CCO 无双/三键 → Σ atom logP == mol_logp（键修正 0）
   let logps = @src.mol_atom_logp_contribs(mol)
   let mut sl = 0.0

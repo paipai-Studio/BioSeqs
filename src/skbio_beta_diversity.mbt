@@ -414,7 +414,7 @@ fn skbio_binary_abcd(
 /// vectors (count > 0). All-empty pair (2a+b+c = 0) → NaN.
 pub fn skbio_dice(a : Array[Double], b : Array[Double]) -> Double {
   let (ca, cb, cc, _) = skbio_binary_abcd(a, b)
-  let denom = (2.0 * ca.to_double()) + cb.to_double() + cc.to_double()
+  let denom = 2.0 * ca.to_double() + cb.to_double() + cc.to_double()
   if denom <= 0.0 {
     return skbio_alpha_nan()
   }
@@ -527,10 +527,7 @@ pub fn skbio_cosine_dist(a : Array[Double], b : Array[Double]) -> Double {
 ///|
 /// Correlation distance (`correlation`): 1 − Pearson(u, v) (mean-centered
 /// cosine). Zero-variance vector → NaN.
-pub fn skbio_correlation_dist(
-  a : Array[Double],
-  b : Array[Double],
-) -> Double {
+pub fn skbio_correlation_dist(a : Array[Double], b : Array[Double]) -> Double {
   let n = if a.length() < b.length() { a.length() } else { b.length() }
   if n == 0 {
     return skbio_alpha_nan()

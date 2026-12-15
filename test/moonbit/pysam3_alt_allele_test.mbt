@@ -126,22 +126,22 @@ test "pysam3_classify_alt_star_allele" {
 fn stp_make_record(ref_seq : String, alts : Array[String]) -> @src.VcfRecord {
   // 用 VCF 文本解析: 写最小 VCF (教学级)
   let lines = "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nchr1\t100\t.\t" +
-  ref_seq +
-  "\t" +
-  {
-    let sb = StringBuilder()
-    let mut first = true
-    for a in alts {
-      if first {
-        first = false
-      } else {
-        sb.write_char(',')
+    ref_seq +
+    "\t" +
+    ({
+      let sb = StringBuilder()
+      let mut first = true
+      for a in alts {
+        if first {
+          first = false
+        } else {
+          sb.write_char(',')
+        }
+        sb.write_string(a)
       }
-      sb.write_string(a)
-    }
-    sb.to_string()
-  } +
-  "\t.\t.\t.\n"
+      sb.to_string()
+    }) +
+    "\t.\t.\t.\n"
   @src.parse_vcf(lines).records[0]
 }
 
@@ -194,6 +194,10 @@ test "pysam3_alt_summary_empty" {
 test "pysam3_alt_kind_order" {
   // order 单调 (SNP=0 < MNP=1 < Ins=2 < Del=3)
   assert_true(@src.AltAlleleKind::Snp.order() < @src.AltAlleleKind::Mnp.order())
-  assert_true(@src.AltAlleleKind::Mnp.order() < @src.AltAlleleKind::Insertion.order())
-  assert_true(@src.AltAlleleKind::Insertion.order() < @src.AltAlleleKind::Deletion.order())
+  assert_true(
+    @src.AltAlleleKind::Mnp.order() < @src.AltAlleleKind::Insertion.order(),
+  )
+  assert_true(
+    @src.AltAlleleKind::Insertion.order() < @src.AltAlleleKind::Deletion.order(),
+  )
 }

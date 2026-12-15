@@ -42,7 +42,7 @@ pub fn phc_logistic(
   y0~ : Double = 0.0,
 ) -> Double {
   // logistic 模型无曲率参数 v — 签名仅含 A/u/d/y0
-  a / (1.0 + @math.exp(((4.0 * u) / a) * (d - x) + 2.0)) + y0
+  a / (1.0 + @math.exp(4.0 * u / a * (d - x) + 2.0)) + y0
 }
 
 ///|
@@ -55,7 +55,7 @@ pub fn phc_gompertz(
   y0~ : Double = 0.0,
 ) -> Double {
   // gompertz 模型同样无曲率参数 v
-  a * @math.exp(-@math.exp(((u * 2.718281828459045) / a) * (d - x) + 1.0)) + y0
+  a * @math.exp(-@math.exp(u * 2.718281828459045 / a * (d - x) + 1.0)) + y0
 }
 
 ///|
@@ -69,9 +69,10 @@ pub fn phc_richards(
   v~ : Double = 1.0,
   y0~ : Double = 0.0,
 ) -> Double {
-  let inner = 1.0 + v +
+  let inner = 1.0 +
+    v +
     @math.exp(1.0 + v) *
-    @math.exp((u / a) * (1.0 + v) * (1.0 + 1.0 / v) * (d - x))
+    @math.exp(u / a * (1.0 + v) * (1.0 + 1.0 / v) * (d - x))
   a * @math.pow(inner, -(1.0 / v)) + y0
 }
 
@@ -233,7 +234,7 @@ fn phc_refine_param(
   d : Double,
   v : Double,
   y0 : Double,
-  which : Int,
+  which : Int32,
   step : Double,
 ) -> Double {
   let cur = match which {
@@ -310,19 +311,17 @@ pub fn phc_fit_growth(
     rounds = rounds + 1
   }
   let sse = phc_sse(model, x, y, a, u, d, v, y0)
-  Some(
-    PhcFitResult::{
-      a,
-      u,
-      d,
-      v,
-      y0,
-      model,
-      sse,
-      lag_guess: phc_guess_lag(x, y),
-      plateau_guess: phc_guess_plateau(x, y),
-    },
-  )
+  Some(PhcFitResult::{
+    a,
+    u,
+    d,
+    v,
+    y0,
+    model,
+    sse,
+    lag_guess: phc_guess_lag(x, y),
+    plateau_guess: phc_guess_plateau(x, y),
+  })
 }
 
 ///|
@@ -429,14 +428,14 @@ pub fn phc_parse_plate_csv(csv : String) -> PhcPlate? {
       k = k + 1
     }
     if points.length() > 0 {
-      wells.push(PhcWell::{ well_id, points })
+      wells.push(PhcWell::{ well_id, points, })
     }
     ri = ri + 1
   }
   if wells.length() == 0 {
     return None
   }
-  Some(PhcPlate::{ wells, times })
+  Some(PhcPlate::{ wells, times, })
 }
 
 // ---------------------------------------------------------------------------
@@ -501,12 +500,8 @@ pub fn phc_plot_curves(
   let oy = 26.0
   let plot_w = width.to_double() - ox - 16.0
   let plot_h = height.to_double() - oy - 40.0
-  let sx = fn(xv : Double) -> Double {
-    ox + (xv - x_min) / span_x * plot_w
-  }
-  let sy = fn(yv : Double) -> Double {
-    oy + plot_h - (yv / span_y) * plot_h
-  }
+  let sx = fn(xv : Double) -> Double { ox + (xv - x_min) / span_x * plot_w }
+  let sy = fn(yv : Double) -> Double { oy + plot_h - yv / span_y * plot_h }
   // 轴
   sb.write_string(
     "<line x1=\"" +
@@ -557,10 +552,7 @@ pub fn phc_plot_curves(
       } else {
         pts = pts + " "
       }
-      pts = pts +
-        dkp_fmt1(sx(kv.0)) +
-        "," +
-        dkp_fmt1(sy(kv.1))
+      pts = pts + dkp_fmt1(sx(kv.0)) + "," + dkp_fmt1(sy(kv.1))
     }
     sb.write_string(
       "<polyline points=\"" +
@@ -645,7 +637,10 @@ pub fn PhcFitResult::model_curve(
     let xv = x_min +
       (x_max - x_min) * i.to_double() / (n_samples - 1).to_double()
     out.push(
-      (xv, phc_model_eval(self.model, xv, self.a, self.u, self.d, self.v, self.y0)),
+      (
+        xv,
+        phc_model_eval(self.model, xv, self.a, self.u, self.d, self.v, self.y0),
+      ),
     )
     i = i + 1
   }
@@ -654,7 +649,10 @@ pub fn PhcFitResult::model_curve(
 
 ///|
 /// 孔位拟合便捷入口: 对单孔数据拟合生长模型.
-pub fn PhcWell::fit(self : PhcWell, model~ : PhcModel = Logistic) -> PhcFitResult? {
+pub fn PhcWell::fit(
+  self : PhcWell,
+  model~ : PhcModel = Logistic,
+) -> PhcFitResult? {
   let xs : Array[Double] = []
   let ys : Array[Double] = []
   for kv in self.points {

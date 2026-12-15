@@ -34,10 +34,7 @@ fn main {
   for i = 0; i < 24; i = i + 1 {
     for j = i + 1; j < 24; j = j + 1 {
       match (c.bin_location(i), c.bin_location(j)) {
-        (Some(a), Some(b)) =>
-          if a.0 != b.0 {
-            ignore(c.add_pixel(i, j, 2))
-          }
+        (Some(a), Some(b)) => if a.0 != b.0 { ignore(c.add_pixel(i, j, 2)) }
         _ => ()
       }
     }
@@ -60,7 +57,11 @@ fn main {
   println("2. overview: \{svg_ov.length()} chars, grid legend=\{grid_legend}")
 
   // 3. 联动: base 级 chrA 区段 contact map (复用第 18 项 bf3_contactmap)
-  let svg_cm = @src.bf3_contact_map_svg(zoom.base, "chrA", title="chrA base level")
+  let svg_cm = @src.bf3_contact_map_svg(
+    zoom.base,
+    "chrA",
+    title="chrA base level",
+  )
   println("3. contact map (base): \{svg_cm.length()} chars")
 
   // 4. 区域像素跨级换算

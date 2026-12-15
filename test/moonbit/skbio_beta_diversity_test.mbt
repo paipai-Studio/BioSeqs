@@ -40,13 +40,17 @@ test "skbio_beta_binary_family_anchors" {
   // hamming = 2/4 = 0.5 (= 1 − matching)
   assert_true(@moonbit.assert_num_close(@src.skbio_hamming(u, v), 0.5, 1.0e-9))
   // russellrao = 1 − 1/4 = 0.75
-  assert_true(@moonbit.assert_num_close(@src.skbio_russellrao(u, v), 0.75, 1.0e-9))
+  assert_true(
+    @moonbit.assert_num_close(@src.skbio_russellrao(u, v), 0.75, 1.0e-9),
+  )
   // sokalmichener = 1 − 2·2/(2·2+1+1) = 1 − 2/3 = 1/3
   assert_true(
     @moonbit.assert_num_close(@src.skbio_sokalmichener(u, v), 1.0 / 3.0, 1.0e-9),
   )
   // sokalsneath(I) = 1 − 1/(1+2+2) = 0.8
-  assert_true(@moonbit.assert_num_close(@src.skbio_sokalsneath(u, v), 0.8, 1.0e-9))
+  assert_true(
+    @moonbit.assert_num_close(@src.skbio_sokalsneath(u, v), 0.8, 1.0e-9),
+  )
 }
 
 ///|
@@ -56,19 +60,31 @@ test "skbio_beta_binary_edge_cases" {
   assert_true(@moonbit.assert_num_close(@src.skbio_dice(u, u), 0.0, 1.0e-9))
   assert_true(@moonbit.assert_num_close(@src.skbio_matching(u, u), 0.0, 1.0e-9))
   assert_true(@moonbit.assert_num_close(@src.skbio_hamming(u, u), 0.0, 1.0e-9))
-  assert_true(@moonbit.assert_num_close(@src.skbio_sokalmichener(u, u), 0.0, 1.0e-9))
-  assert_true(@moonbit.assert_num_close(@src.skbio_sokalsneath(u, u), 0.0, 1.0e-9))
+  assert_true(
+    @moonbit.assert_num_close(@src.skbio_sokalmichener(u, u), 0.0, 1.0e-9),
+  )
+  assert_true(
+    @moonbit.assert_num_close(@src.skbio_sokalsneath(u, u), 0.0, 1.0e-9),
+  )
   // 完全不相交（d=3）→ dice/russellrao/sokalsneath 距离 1
   let v = [0.0, 0.0, 4.0]
   let u2 = [1.0, 0.0, 0.0]
   assert_true(@moonbit.assert_num_close(@src.skbio_dice(u2, v), 1.0, 1.0e-9))
-  assert_true(@moonbit.assert_num_close(@src.skbio_sokalsneath(u2, v), 1.0, 1.0e-9))
+  assert_true(
+    @moonbit.assert_num_close(@src.skbio_sokalsneath(u2, v), 1.0, 1.0e-9),
+  )
   // 全空对 → dice NaN（2a+b+c = 0）
   assert_true(@src.skbio_dice([0.0, 0.0], [0.0, 0.0]).is_nan())
   // 对称性
   let a = [2.0, 0.0, 1.0]
   let b = [1.0, 3.0, 0.0]
-  assert_true(@moonbit.assert_num_close(@src.skbio_dice(a, b), @src.skbio_dice(b, a), 1.0e-9))
+  assert_true(
+    @moonbit.assert_num_close(
+      @src.skbio_dice(a, b),
+      @src.skbio_dice(b, a),
+      1.0e-9,
+    ),
+  )
   assert_true(
     @moonbit.assert_num_close(
       @src.skbio_sokalmichener(a, b),
@@ -90,7 +106,13 @@ test "skbio_beta_hellinger_cosine_correlation" {
   let cd = @src.skbio_cosine_dist([1.0, 0.0], [1.0, 1.0])
   assert_true(@moonbit.assert_num_close(cd, 1.0 - 1.0 / 2.0.sqrt(), 1.0e-9))
   // 完全共线 → cosine 0
-  assert_true(@moonbit.assert_num_close(@src.skbio_cosine_dist([1.0, 2.0, 3.0], [2.0, 4.0, 6.0]), 0.0, 1.0e-9))
+  assert_true(
+    @moonbit.assert_num_close(
+      @src.skbio_cosine_dist([1.0, 2.0, 3.0], [2.0, 4.0, 6.0]),
+      0.0,
+      1.0e-9,
+    ),
+  )
   // 完全线性相关 → correlation 0
   assert_true(
     @moonbit.assert_num_close(
@@ -109,7 +131,9 @@ test "skbio_beta_hellinger_cosine_correlation" {
   )
   // 零范数/零方差 → NaN
   assert_true(@src.skbio_cosine_dist([0.0, 0.0], [1.0, 1.0]).is_nan())
-  assert_true(@src.skbio_correlation_dist([1.0, 1.0, 1.0], [1.0, 2.0, 3.0]).is_nan())
+  assert_true(
+    @src.skbio_correlation_dist([1.0, 1.0, 1.0], [1.0, 2.0, 3.0]).is_nan(),
+  )
   assert_true(@src.skbio_hellinger([0.0, 0.0], [1.0, 1.0]).is_nan())
   // 对称性
   assert_true(
@@ -129,10 +153,7 @@ test "skbio_beta_diversity_matrix_new_metrics" {
   let s1 = [1.0, 1.0, 0.0, 0.0]
   let s2 = [1.0, 0.0, 1.0, 0.0]
   let s3 = [0.0, 0.0, 1.0, 1.0]
-  let m = @src.skbio_beta_diversity(
-    [s1, s2, s3],
-    metric=@src.SkbioDice,
-  )
+  let m = @src.skbio_beta_diversity([s1, s2, s3], metric=@src.SkbioDice)
   assert_eq(m.length(), 3)
   // 对角 0
   for i = 0; i < 3; i = i + 1 {
@@ -148,10 +169,7 @@ test "skbio_beta_diversity_matrix_new_metrics" {
   assert_true(@moonbit.assert_num_close(m[0][1], 0.5, 1.0e-9))
   assert_true(@moonbit.assert_num_close(m[0][2], 1.0, 1.0e-9))
   // 数量型枚举分派
-  let m2 = @src.skbio_beta_diversity(
-    [s1, s2],
-    metric=@src.SkbioCorrelation,
-  )
+  let m2 = @src.skbio_beta_diversity([s1, s2], metric=@src.SkbioCorrelation)
   assert_true(m2[0][1] >= 0.0)
   let m3 = @src.skbio_beta_diversity([s1, s2], metric=@src.SkbioHellinger)
   assert_true(m3[0][1] >= 0.0)

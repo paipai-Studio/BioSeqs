@@ -75,15 +75,18 @@ fn main {
   println("\n=== 3. capped_distance（PBC 最小镜像） ===")
   let a = [[9.0, 0.0, 0.0]]
   let b = [[1.0, 0.0, 0.0]]
-  let (p1, d1) = @src.mda_capped_distance(a, b, 3.0, box=Some([10.0, 10.0, 10.0]))
+  let (p1, d1) = @src.mda_capped_distance(
+    a,
+    b,
+    3.0,
+    box=Some([10.0, 10.0, 10.0]),
+  )
   println("  with PBC box: pairs=\{p1.length()} d=\{d1[0]} (mirror)")
   let (p2, _) = @src.mda_capped_distance(a, b, 3.0)
   println("  without box:  pairs=\{p2.length()} (raw 8.0 > 3.0)")
-  let tri = [
-    [0.0, 0.0, 0.0],
-    [1.0, 0.0, 0.0],
-    [3.0, 0.0, 0.0],
-  ]
+  let tri = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [3.0, 0.0, 0.0]]
   let (p3, d3) = @src.mda_capped_distance(tri, tri, 2.0, same=true)
-  println("  same-set self: pairs=\{p3.length()} (d(0,1)=\{d3[0]}, d(1,2)=\{d3[1]})")
+  println(
+    "  same-set self: pairs=\{p3.length()} (d(0,1)=\{d3[0]}, d(1,2)=\{d3[1]})",
+  )
 }

@@ -8,10 +8,7 @@
 ///|
 test "rdkit_grid_basic" {
   // 3 分子 cols=2 → 2 行: 总宽 440, 总高 2×(200+24)=448
-  let svg = @src.rdkit_mols_to_grid_svg(
-    ["c1ccccc1", "CCO", "O"],
-    cols=2,
-  )
+  let svg = @src.rdkit_mols_to_grid_svg(["c1ccccc1", "CCO", "O"], cols=2)
   assert_true(svg.has_prefix("<svg"))
   assert_true(svg.contains("width=\"440\""))
   assert_true(svg.contains("height=\"448\""))
@@ -24,11 +21,9 @@ test "rdkit_grid_basic" {
 
 ///|
 test "rdkit_grid_legends" {
-  let svg = @src.rdkit_mols_to_grid_svg(
-    ["c1ccccc1", "CCO"],
-    cols=2,
-    legends=["Benzene", "Ethanol"],
-  )
+  let svg = @src.rdkit_mols_to_grid_svg(["c1ccccc1", "CCO"], cols=2, legends=[
+    "Benzene", "Ethanol",
+  ])
   assert_true(svg.contains("Benzene"))
   assert_true(svg.contains("Ethanol"))
   // 无 legend → SMILES 回退
@@ -88,10 +83,7 @@ test "rdkit_depict_tile_highlight" {
 ///|
 test "rdkit_reaction_layout" {
   // 2 反应物 + 1 产物: "+" ×1（反应物间）, 箭头 shaft+triangle, 嵌套 SVG ×3
-  let svg = @src.rdkit_reaction_depict_svg(
-    ["C", "CCO"],
-    ["CCC"],
-  )
+  let svg = @src.rdkit_reaction_depict_svg(["C", "CCO"], ["CCC"])
   assert_true(svg.has_prefix("<svg"))
   assert_eq(cm_occurrences(svg, "<svg x=\""), 3)
   assert_eq(cm_occurrences(svg, ">+</text>"), 1)

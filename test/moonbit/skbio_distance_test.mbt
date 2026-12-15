@@ -137,11 +137,7 @@ test "skbio_permdisp_median_statistic" {
 
 ///|
 test "skbio_dm_to_text_format" {
-  let dm = [
-    [0.0, 1.0, 2.0],
-    [1.0, 0.0, 3.0],
-    [2.0, 3.0, 0.0],
-  ]
+  let dm = [[0.0, 1.0, 2.0], [1.0, 0.0, 3.0], [2.0, 3.0, 0.0]]
   let text = @src.skbio_dm_to_text(dm, ["a", "b", "c"])
   // 首行样本数 + 每行全对称行（定长 6 位小数）
   assert_true(text.has_prefix("3\n"))
@@ -160,11 +156,7 @@ test "skbio_dm_to_text_format" {
 
 ///|
 test "skbio_dm_roundtrip" {
-  let dm = [
-    [0.0, 1.0, 2.0],
-    [1.0, 0.0, 3.0],
-    [2.0, 3.0, 0.0],
-  ]
+  let dm = [[0.0, 1.0, 2.0], [1.0, 0.0, 3.0], [2.0, 3.0, 0.0]]
   let text = @src.skbio_dm_to_text(dm, ["a", "b", "c"])
   let (names, m) = @src.skbio_dm_from_text(text)
   assert_eq(names.length(), 3)

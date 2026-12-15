@@ -8,16 +8,16 @@
 fn main {
   println("=== 1. ALT classification (VCF 4.x semantics) ===")
   let samples : Array[(String, String)] = [
-    ("A", "G"),        // SNP
-    ("AT", "GC"),      // MNP
-    ("A", "ATG"),      // insertion
-    ("ATG", "A"),      // deletion
-    ("A", "<DEL>"),    // symbolic
-    ("A", "<NON_REF>"),// symbolic (gVCF)
-    ("A", "*"),        // spanning deletion
-    ("A", "C[2:3["),   // breakend
-    ("A", "."),        // no-variant
-    ("AT", "GCT"),     // complex (length change)
+    ("A", "G"), // SNP
+    ("AT", "GC"), // MNP
+    ("A", "ATG"), // insertion
+    ("ATG", "A"), // deletion
+    ("A", "<DEL>"), // symbolic
+    ("A", "<NON_REF>"), // symbolic (gVCF)
+    ("A", "*"), // spanning deletion
+    ("A", "C[2:3["), // breakend
+    ("A", "."), // no-variant
+    ("AT", "GCT"), // complex (length change)
   ]
   for (ref_seq, alt) in samples {
     let a = @src.pysam3_classify_alt(ref_seq, alt)

@@ -175,33 +175,33 @@ fn main {
   let skew = @bio.gd_gc_skew(genome, window=60, step=30)
   let skew_pts = skew.map(fn(kv) { "\"\{kv.0}:\{kv.1}\"" })
   println("GC skew points: \{skew_pts.length()} (window=60, step=30)")
-  let graph_track = @bio.Track::new("GC skew").set_graph(
-    @bio.DiagramGraph::{
-      points: skew,
-      color: "#2166AC",
-      fill: true,
-      baseline: 0.0,
-    },
-  )
-  let feature_track = @bio.Track::new("CDS").add_feature(
-    @bio.TrackFeature::new(
-      50,
-      180,
-      strand="+",
-      label="geneA",
-      color="#4DAF4A",
-      shape=@bio.gd_arrow_shape(),
-    ),
-  ).add_feature(
-    @bio.TrackFeature::new(
-      300,
-      420,
-      strand="-",
-      label="geneB",
-      color="#E41A1C",
-      shape=@bio.gd_arrow_shape(),
-    ),
-  )
+  let graph_track = @bio.Track::new("GC skew").set_graph(@bio.DiagramGraph::{
+    points: skew,
+    color: "#2166AC",
+    fill: true,
+    baseline: 0.0,
+  })
+  let feature_track = @bio.Track::new("CDS")
+    .add_feature(
+      @bio.TrackFeature::new(
+        50,
+        180,
+        strand="+",
+        label="geneA",
+        color="#4DAF4A",
+        shape=@bio.gd_arrow_shape(),
+      ),
+    )
+    .add_feature(
+      @bio.TrackFeature::new(
+        300,
+        420,
+        strand="-",
+        label="geneB",
+        color="#E41A1C",
+        shape=@bio.gd_arrow_shape(),
+      ),
+    )
   let circular_diagram = @bio.Diagram::add_track_object(
     @bio.Diagram::add_track_object(
       @bio.gd_create_diagram("synthetic_genome", 1, 600),

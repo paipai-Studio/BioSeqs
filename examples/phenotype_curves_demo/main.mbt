@@ -95,9 +95,7 @@ fn main {
     let name = model_names[mi]
     match @src.phc_fit_growth(xs0, ys0, model=m) {
       Some(f) =>
-        println(
-          "  \{name}: A=\{f.a} u=\{f.u} d=\{f.d} v=\{f.v} SSE=\{f.sse}",
-        )
+        println("  \{name}: A=\{f.a} u=\{f.u} d=\{f.d} v=\{f.v} SSE=\{f.sse}")
       None => println("  \{name}: fit failed")
     }
     mi = mi + 1

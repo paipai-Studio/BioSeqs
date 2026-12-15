@@ -48,13 +48,13 @@ fn main {
     "  remove_contig(chr1) removed \{nc} record(s); contigs now: [\{vh_demo_join(h3.contigs())}]",
   )
 
-  println("\n=== 3. Normalized rewrite (add_* products → canonical lines) ===")
-  let built = @src.VariantHeader::new().add_contig("chr2", 500).add_info(
-    "DP",
-    "1",
-    "Integer",
-    "Total Depth",
-  ).add_filter("LowQual", "Low quality")
+  println(
+    "\n=== 3. Normalized rewrite (add_* products → canonical lines) ===",
+  )
+  let built = @src.VariantHeader::new()
+    .add_contig("chr2", 500)
+    .add_info("DP", "1", "Integer", "Total Depth")
+    .add_filter("LowQual", "Low quality")
   for line in built.to_lines() {
     println("  \{line}")
   }
@@ -75,7 +75,5 @@ fn main {
   let refs = vcf_bad.validate_header_refs()
   let clean = vcf.validate_header_refs()
   println("  undeclared references: [\{vh_demo_join(refs)}]")
-  println(
-    "  clean fixture: [\{vh_demo_join(clean)}] (empty = consistent)",
-  )
+  println("  clean fixture: [\{vh_demo_join(clean)}] (empty = consistent)")
 }

@@ -10,14 +10,10 @@
 /// / 1 sample) and two records.
 fn vh_fixture_vcf() -> String {
   let lines = [
-    "##fileformat=VCFv4.2",
-    "##INFO=<ID=DP,Number=1,Type=Integer,Description=\"Total Depth\">",
-    "##INFO=<ID=AF,Number=A,Type=Float,Description=\"Allele Frequency\">",
-    "##FILTER=<ID=LowQual,Description=\"Low quality\">",
-    "##FORMAT=<ID=GT,Number=1,Type=String,Description=\"Genotype\">",
-    "##contig=<ID=chr1,length=1000>",
-    "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1",
-    "chr1\t100\t.\tA\tG\t.\tPASS\tDP=10\tGT\t0/1",
+    "##fileformat=VCFv4.2", "##INFO=<ID=DP,Number=1,Type=Integer,Description=\"Total Depth\">",
+    "##INFO=<ID=AF,Number=A,Type=Float,Description=\"Allele Frequency\">", "##FILTER=<ID=LowQual,Description=\"Low quality\">",
+    "##FORMAT=<ID=GT,Number=1,Type=String,Description=\"Genotype\">", "##contig=<ID=chr1,length=1000>",
+    "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1", "chr1\t100\t.\tA\tG\t.\tPASS\tDP=10\tGT\t0/1",
     "chr1\t200\t.\tG\tA\t.\tLowQual\tDP=3\tGT\t1/1",
   ]
   let sb = StringBuilder()
@@ -55,12 +51,11 @@ test "vh_records_all_and_filtered" {
 
 ///|
 test "vh_add_and_to_lines" {
-  let header = @src.VariantHeader::new().add_contig("chr2", 500).add_info(
-    "DP",
-    "1",
-    "Integer",
-    "Total Depth",
-  ).add_filter("LowQual", "Low quality").add_sample("NA12878")
+  let header = @src.VariantHeader::new()
+    .add_contig("chr2", 500)
+    .add_info("DP", "1", "Integer", "Total Depth")
+    .add_filter("LowQual", "Low quality")
+    .add_sample("NA12878")
   let lines = header.to_lines()
   // fileformat 简单形式
   assert_eq(lines[0], "##fileformat=VCFv4.2")
@@ -73,7 +68,9 @@ test "vh_add_and_to_lines" {
     ),
   )
   // FILTER 规范重建
-  assert_true(lines.contains("##FILTER=<ID=LowQual,Description=\"Low quality\">"))
+  assert_true(
+    lines.contains("##FILTER=<ID=LowQual,Description=\"Low quality\">"),
+  )
   // add_sample 追加到 #CHROM 行
   let fh = header.fixed_header.unwrap()
   assert_eq(fh.columns[fh.columns.length() - 1], "NA12878")
@@ -92,10 +89,14 @@ test "vh_to_lines_parse_roundtrip" {
   let header = vcf.header()
   let lines = header.to_lines()
   assert_eq(lines.length(), 6)
-  assert_eq(lines[1], "##INFO=<ID=DP,Number=1,Type=Integer,Description=\"Total Depth\">")
+  assert_eq(
+    lines[1],
+    "##INFO=<ID=DP,Number=1,Type=Integer,Description=\"Total Depth\">",
+  )
   assert_eq(lines[5], "##contig=<ID=chr1,length=1000>")
   // 二次解析: 拼回文本 → parse → INFO 子对象等值 (Description 原样带引号)
-  let text2 = header.to_text() + "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nchr1\t1\t.\tA\tG\t.\t.\t.\n"
+  let text2 = header.to_text() +
+    "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nchr1\t1\t.\tA\tG\t.\t.\t.\n"
   let vcf2 = @src.parse_vcf(text2)
   let info2 = vcf2.header().info()
   match info2.get("DP") {
@@ -166,12 +167,10 @@ test "vh_remove_meta_simple" {
 test "vh_replace_header" {
   let vcf = @src.parse_vcf(vh_fixture_vcf())
   // 从零构造 header (add_* 产物 value="")
-  let new_header = @src.VariantHeader::new().add_contig("chr9", 2000).add_info(
-    "DP",
-    "1",
-    "Integer",
-    "Depth after reheader",
-  ).add_sample("S1")
+  let new_header = @src.VariantHeader::new()
+    .add_contig("chr9", 2000)
+    .add_info("DP", "1", "Integer", "Depth after reheader")
+    .add_sample("S1")
   let vcf2 = vcf.replace_header(new_header)
   // records 保留
   assert_eq(vcf2.records.length(), 2)

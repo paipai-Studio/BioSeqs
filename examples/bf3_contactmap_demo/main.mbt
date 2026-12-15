@@ -54,7 +54,9 @@ fn main {
     title="ICE balanced (viridis)",
   )
   let top_vir = svg2.contains("#fde725")
-  println("2. balanced+viridis: \{svg2.length()} chars, top color=#fde725 \{top_vir}")
+  println(
+    "2. balanced+viridis: \{svg2.length()} chars, top color=#fde725 \{top_vir}",
+  )
 
   // 3. TAD 边界叠加 (insulation → boundary calling 全流程)
   let svg3 = @src.bf3_contact_map_with_tad_svg(
@@ -72,12 +74,7 @@ fn main {
 
   // 4. dots 叠加
   let dots : Array[(Int32, Int32)] = [(5, 15), (45, 55)]
-  let svg4 = @src.bf3_contact_map_svg(
-    c,
-    "chr2",
-    dots=dots,
-    title="with loop dots",
-  )
+  let svg4 = @src.bf3_contact_map_svg(c, "chr2", dots~, title="with loop dots")
   let has_circle = svg4.contains("<circle")
   println("4. dots overlay: \{svg4.length()} chars, circles=\{has_circle}")
 

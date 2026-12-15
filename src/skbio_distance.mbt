@@ -855,11 +855,7 @@ fn skbio_fmt_fixed(v : Double, p : Int32) -> String {
     scale_i = scale_i * 10
   }
   let scaled = v * scale_i.to_double()
-  let rounded = if scaled < 0.0 {
-    scaled - 0.5
-  } else {
-    scaled + 0.5
-  }
+  let rounded = if scaled < 0.0 { scaled - 0.5 } else { scaled + 0.5 }
   let r = rounded.to_int()
   let neg = r < 0
   let mag = if neg { -r } else { r }

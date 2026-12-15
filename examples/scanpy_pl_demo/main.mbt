@@ -16,18 +16,15 @@ fn pl_demo_data() -> @src.AnnData {
     ["c1", "c2", "c3", "c4", "c5", "c6"],
     ["GeneA", "GeneB", "GeneC", "GeneD"],
   )
-    .set_obs("celltype", ["T", "T", "B", "B", "T", "B"])
-    .set_obsm(
-      "X_umap",
-      [
-        [0.0, 0.0],
-        [1.0, 0.5],
-        [2.0, 1.0],
-        [3.0, 1.5],
-        [0.5, 1.0],
-        [1.5, 2.0],
-      ],
-    )
+  .set_obs("celltype", ["T", "T", "B", "B", "T", "B"])
+  .set_obsm("X_umap", [
+    [0.0, 0.0],
+    [1.0, 0.5],
+    [2.0, 1.0],
+    [3.0, 1.5],
+    [0.5, 1.0],
+    [1.5, 2.0],
+  ])
 }
 
 ///|
@@ -43,11 +40,9 @@ fn main {
   println("  expr-color svg: \{s2.length()} chars")
 
   println("\n=== 3. pl.dotplot（celltype × 2 基因） ===")
-  let s3 = @src.scanpy_pl_dotplot(
-    adata,
-    groupby="celltype",
-    var_names=["GeneA", "GeneB"],
-  )
+  let s3 = @src.scanpy_pl_dotplot(adata, groupby="celltype", var_names=[
+    "GeneA", "GeneB",
+  ])
   let s3_grad = s3.contains("plgrad")
   println("  dotplot svg: \{s3.length()} chars, gradient=\{s3_grad}")
 
@@ -57,11 +52,9 @@ fn main {
   println("  violin svg: \{s4.length()} chars, bands=\{s4_bands}")
 
   println("\n=== 5. pl.heatmap（celltype × 2 基因均值） ===")
-  let s5 = @src.scanpy_pl_heatmap(
-    adata,
-    groupby="celltype",
-    var_names=["GeneA", "GeneB"],
-  )
+  let s5 = @src.scanpy_pl_heatmap(adata, groupby="celltype", var_names=[
+    "GeneA", "GeneB",
+  ])
   let s5_grad = s5.contains("hmgrad")
   println("  heatmap svg: \{s5.length()} chars, gradient=\{s5_grad}")
 }

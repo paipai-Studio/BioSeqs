@@ -455,7 +455,7 @@ pub fn CapsMap::fragment_profiles(
     })
     let unique : Array[Int32] = []
     for c in sorted_cuts {
-      if !(unique.contains(c)) {
+      if !unique.contains(c) {
         unique.push(c)
       }
     }
@@ -470,14 +470,12 @@ pub fn CapsMap::fragment_profiles(
     if end >= prev {
       frags.push(end - prev + 1)
     }
-    out.push(
-      CapsFragmentProfile::{
-        seq_index: i,
-        cut_positions: unique,
-        fragments: frags,
-        polymorphic: false,
-      },
-    )
+    out.push(CapsFragmentProfile::{
+      seq_index: i,
+      cut_positions: unique,
+      fragments: frags,
+      polymorphic: false,
+    })
     i = i + 1
   }
   // 多态标记: 与 index 0 剖面不同的序列
@@ -568,35 +566,31 @@ pub fn caps_dcaps_scan(
   }
   let mut_idx = snp_pos - 1
   let mutated = wt_seq[0:mut_idx].to_owned() +
-  mut_base +
-  wt_seq[mut_idx + 1:wt_seq.length()].to_owned()
+    mut_base +
+    wt_seq[mut_idx + 1:wt_seq.length()].to_owned()
   let out : Array[CapsDcapsHit] = []
   for e in enzyme_list {
     let wt_cuts = find_cut_sites(wt_seq, e)
     let mut_cuts = find_cut_sites(mutated, e)
     // 差异切点 (created: mut 有 wt 无; destroyed: wt 有 mut 无)
     for c in mut_cuts {
-      if !(wt_cuts.contains(c)) {
-        out.push(
-          CapsDcapsHit::{
-            enzyme: e.name,
-            recognition: e.recognition_site,
-            effect: "created",
-            cut_pos: c,
-          },
-        )
+      if !wt_cuts.contains(c) {
+        out.push(CapsDcapsHit::{
+          enzyme: e.name,
+          recognition: e.recognition_site,
+          effect: "created",
+          cut_pos: c,
+        })
       }
     }
     for c in wt_cuts {
-      if !(mut_cuts.contains(c)) {
-        out.push(
-          CapsDcapsHit::{
-            enzyme: e.name,
-            recognition: e.recognition_site,
-            effect: "destroyed",
-            cut_pos: c,
-          },
-        )
+      if !mut_cuts.contains(c) {
+        out.push(CapsDcapsHit::{
+          enzyme: e.name,
+          recognition: e.recognition_site,
+          effect: "destroyed",
+          cut_pos: c,
+        })
       }
     }
   }

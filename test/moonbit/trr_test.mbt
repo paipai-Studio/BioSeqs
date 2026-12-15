@@ -23,16 +23,8 @@ test "trr_write_header_bytes" {
 test "trr_roundtrip" {
   // 2 帧×3 原子，含负坐标与大坐标
   let frames = [
-    [
-      [0.0, 0.0, 0.0],
-      [1.5, -2.0, 3.25],
-      [100.0, -0.75, 42.0],
-    ],
-    [
-      [10.0, 20.0, 30.0],
-      [-5.0, 0.5, 1.25],
-      [0.125, 8.0, -16.0],
-    ],
+    [[0.0, 0.0, 0.0], [1.5, -2.0, 3.25], [100.0, -0.75, 42.0]],
+    [[10.0, 20.0, 30.0], [-5.0, 0.5, 1.25], [0.125, 8.0, -16.0]],
   ]
   let traj = @src.Trajectory::new(frames)
   let bytes = @src.write_trr(traj)
@@ -53,19 +45,13 @@ test "trr_units_nm_untouched" {
   // 坐标 1.0 nm 原样 round-trip（无 Å 转换——TRR 与 DCD 单位惯例不同）
   let traj = @src.Trajectory::new([[[1.0, 2.0, 3.0]]])
   let back = @src.parse_trr(@src.write_trr(traj))
-  assert_true(
-    @moonbit.assert_num_close(back.get_frame(0)[0][1], 2.0, 1.0e-6),
-  )
+  assert_true(@moonbit.assert_num_close(back.get_frame(0)[0][1], 2.0, 1.0e-6))
 }
 
 ///|
 test "trr_multi_frame_loop" {
   // 3 帧 round-trip（EOF 帧循环终止）
-  let frames = [
-    [[0.0, 0.0, 0.0]],
-    [[1.0, 1.0, 1.0]],
-    [[2.0, 2.0, 2.0]],
-  ]
+  let frames = [[[0.0, 0.0, 0.0]], [[1.0, 1.0, 1.0]], [[2.0, 2.0, 2.0]]]
   let back = @src.parse_trr(@src.write_trr(@src.Trajectory::new(frames)))
   assert_eq(back.num_frames(), 3)
   assert_true(@moonbit.assert_num_close(back.get_frame(2)[0][0], 2.0, 1.0e-6))
@@ -137,10 +123,6 @@ test "trr_parse_with_box_skip" {
   let back = @src.parse_trr(sb.to_string())
   assert_eq(back.num_frames(), 1)
   assert_eq(back.num_atoms(), 1)
-  assert_true(
-    @moonbit.assert_num_close(back.get_frame(0)[0][0], 2.5, 1.0e-6),
-  )
-  assert_true(
-    @moonbit.assert_num_close(back.get_frame(0)[0][1], 0.0, 1.0e-6),
-  )
+  assert_true(@moonbit.assert_num_close(back.get_frame(0)[0][0], 2.5, 1.0e-6))
+  assert_true(@moonbit.assert_num_close(back.get_frame(0)[0][1], 0.0, 1.0e-6))
 }

@@ -337,17 +337,15 @@ test "skbio_pcoa_to_text_sections" {
   // 样本第一维 = [-1,0,1]（符号不定，反相约束）
   let dm = [[0.0, 1.0, 2.0], [1.0, 0.0, 1.0], [2.0, 1.0, 0.0]]
   let result = @src.skbio_pcoa(dm)
-  let text = @src.skbio_pcoa_to_text(
-    result,
-    ["s1", "s2", "s3"],
-    dims=2,
-  )
+  let text = @src.skbio_pcoa_to_text(result, ["s1", "s2", "s3"], dims=2)
   // 三段标题
   assert_true(text.contains("samples\t3\t2"))
   assert_true(text.contains("Eigvals\t3"))
   assert_true(text.contains("Proportion explained\t3"))
   // 行结构：s1/s2/s3 各 2 列坐标
-  assert_true(text.contains("s1\t") && text.contains("s2\t") && text.contains("s3\t"))
+  assert_true(
+    text.contains("s1\t") && text.contains("s2\t") && text.contains("s3\t"),
+  )
   // 首特征值 ≈ 2（文本级锚点）
   assert_true(text.contains("2.000000"))
   // prop[0] ≈ 1
@@ -355,11 +353,7 @@ test "skbio_pcoa_to_text_sections" {
   // names 长度不匹配 → 空串哨兵
   assert_eq(@src.skbio_pcoa_to_text(result, ["s1", "s2"]), "")
   // dims=0 → 全部维度（3 列）
-  let text_all = @src.skbio_pcoa_to_text(
-    result,
-    ["s1", "s2", "s3"],
-    dims=0,
-  )
+  let text_all = @src.skbio_pcoa_to_text(result, ["s1", "s2", "s3"], dims=0)
   assert_true(text_all.contains("samples\t3\t3"))
 }
 
@@ -373,7 +367,9 @@ test "skbio_pcoa_to_text_anchor_math" {
   assert_true(result.eigvals[1] < 1.0e-9)
   assert_true(result.eigvals[2] < 1.0e-9)
   // prop[0] = 1
-  assert_true(@moonbit.assert_num_close(result.proportion_explained[0], 1.0, 1.0e-9))
+  assert_true(
+    @moonbit.assert_num_close(result.proportion_explained[0], 1.0, 1.0e-9),
+  )
   // 第一维样本坐标 = t（|x|=1, 0 反相；符号不定）
   let c0 = result.samples[0][0]
   let c1 = result.samples[1][0]

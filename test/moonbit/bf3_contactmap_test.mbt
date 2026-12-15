@@ -59,20 +59,14 @@ test "bf3_cm_fall_viridis_anchors" {
 test "bf3_cm_transform" {
   // log2: log2(0+1)=0, log2(3+1)=2
   assert_true(@src.bf3_cm_transform(0.0, "log2") < 1.0e-9)
-  assert_true(
-    (@src.bf3_cm_transform(3.0, "log2") - 2.0).abs() < 1.0e-9,
-  )
+  assert_true((@src.bf3_cm_transform(3.0, "log2") - 2.0).abs() < 1.0e-9)
   // log10: log10(9+1)=1
-  assert_true(
-    (@src.bf3_cm_transform(9.0, "log10") - 1.0).abs() < 1.0e-9,
-  )
+  assert_true((@src.bf3_cm_transform(9.0, "log10") - 1.0).abs() < 1.0e-9)
   // linear / none 原值
   assert_eq(@src.bf3_cm_transform(7.5, "linear"), 7.5)
   assert_eq(@src.bf3_cm_transform(7.5, "none"), 7.5)
   // 未识别模式回退 log2
-  assert_true(
-    (@src.bf3_cm_transform(3.0, "unknown") - 2.0).abs() < 1.0e-9,
-  )
+  assert_true((@src.bf3_cm_transform(3.0, "unknown") - 2.0).abs() < 1.0e-9)
   // 负值按 0
   assert_true(@src.bf3_cm_transform(-5.0, "linear") < 1.0e-9)
 }
@@ -153,7 +147,7 @@ test "bf3_contact_map_svg_colormap" {
 test "bf3_contact_map_svg_dots_overlay" {
   let c = cm_fixture()
   let dots : Array[(Int32, Int32)] = [(1, 3), (0, 2)]
-  let svg = @src.bf3_contact_map_svg(c, "chr1", dots=dots)
+  let svg = @src.bf3_contact_map_svg(c, "chr1", dots~)
   // 2 个白色虚线圆圈
   assert_eq(cm_occurrences(svg, "<circle"), 2)
   assert_true(svg.contains("stroke-dasharray=\"4,2\""))
@@ -164,11 +158,15 @@ test "bf3_contact_map_svg_boundaries_overlay" {
   let c = cm_fixture()
   // Bf3Boundary 跨包只读 — 经 boundary_calling 从 insulation 深谷产出
   let insulation : Array[(Int32, Double)] = [
-    (0, 1.0), (1, 1.0), (2, 0.1), (3, 1.0), (4, 1.0),
+    (0, 1.0),
+    (1, 1.0),
+    (2, 0.1),
+    (3, 1.0),
+    (4, 1.0),
   ]
   let boundaries = @src.bf3_boundary_calling(insulation, 0.5, 1)
   assert_true(boundaries.length() >= 1)
-  let svg = @src.bf3_contact_map_svg(c, "chr1", boundaries=boundaries)
+  let svg = @src.bf3_contact_map_svg(c, "chr1", boundaries~)
   // 边界虚线 (垂直 + 水平), 与顶部 3 个轴刻度 line 并存
   // ("<line x1" 避开 <linearGradient 前缀误匹配)
   assert_true(svg.contains("stroke-dasharray=\"3,2\""))

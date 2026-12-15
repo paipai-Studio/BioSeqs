@@ -47,7 +47,9 @@ pub fn rdkit_depict_tile_svg(
       sb.write_string(x.to_string())
       sb.write_string("\" cy=\"")
       sb.write_string(y.to_string())
-      sb.write_string("\" r=\"11\" fill=\"#ffff99\" stroke=\"#ffa500\" stroke-width=\"1.5\"/>\n")
+      sb.write_string(
+        "\" r=\"11\" fill=\"#ffff99\" stroke=\"#ffa500\" stroke-width=\"1.5\"/>\n",
+      )
     }
   }
   // 键：两端均高亮 → 金色加粗
@@ -162,7 +164,12 @@ pub fn rdkit_mols_to_grid_svg(
     }
     // 分子 tile（嵌套子 SVG）或 invalid 占位
     let hl = rdkit_grid_highlight_atoms(smiles_list[i], highlight_query)
-    let tile = rdkit_depict_tile_svg(smiles_list[i], width=tile_w, height=tile_h, highlight=hl)
+    let tile = rdkit_depict_tile_svg(
+      smiles_list[i],
+      width=tile_w,
+      height=tile_h,
+      highlight=hl,
+    )
     sb.write_string("<svg x=\"")
     sb.write_string(x.to_string())
     sb.write_string("\" y=\"")
@@ -183,7 +190,9 @@ pub fn rdkit_mols_to_grid_svg(
       sb.write_string((x + tile_w / 2).to_string())
       sb.write_string("\" y=\"")
       sb.write_string((y + tile_h + 16).to_string())
-      sb.write_string("\" text-anchor=\"middle\" font-size=\"12\" fill=\"#333\">")
+      sb.write_string(
+        "\" text-anchor=\"middle\" font-size=\"12\" fill=\"#333\">",
+      )
       sb.write_string(legend)
       sb.write_string("</text>\n")
     }
@@ -268,24 +277,22 @@ pub fn rdkit_reaction_depict_svg(
         sb.write_string((cur + plus_w / 2).to_string())
         sb.write_string("\" y=\"")
         sb.write_string((cy + tile_h / 2).to_string())
-        sb.write_string("\" text-anchor=\"middle\" font-size=\"20\" fill=\"black\">+</text>\n")
+        sb.write_string(
+          "\" text-anchor=\"middle\" font-size=\"20\" fill=\"black\">+</text>\n",
+        )
         cur = cur + plus_w
       }
-    } else {
-      if i > nr + 1 {
-        sb.write_string("<text x=\"")
-        sb.write_string((cur + plus_w / 2).to_string())
-        sb.write_string("\" y=\"")
-        sb.write_string((cy + tile_h / 2).to_string())
-        sb.write_string("\" text-anchor=\"middle\" font-size=\"20\" fill=\"black\">+</text>\n")
-        cur = cur + plus_w
-      }
+    } else if i > nr + 1 {
+      sb.write_string("<text x=\"")
+      sb.write_string((cur + plus_w / 2).to_string())
+      sb.write_string("\" y=\"")
+      sb.write_string((cy + tile_h / 2).to_string())
+      sb.write_string(
+        "\" text-anchor=\"middle\" font-size=\"20\" fill=\"black\">+</text>\n",
+      )
+      cur = cur + plus_w
     }
-    let smiles = if in_reactants {
-      reactants[i]
-    } else {
-      products[i - nr - 1]
-    }
+    let smiles = if in_reactants { reactants[i] } else { products[i - nr - 1] }
     let tile = rdkit_depict_tile_svg(smiles, width=tile_w, height=tile_h)
     sb.write_string("<svg x=\"")
     sb.write_string(cur.to_string())

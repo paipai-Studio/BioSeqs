@@ -151,7 +151,9 @@ test "skbio_alpha_fisher" {
 test "skbio_alpha_kempton_taylor_q" {
   // counts=[1..8] (S=8): lower=round(2)=2, upper=round(6)=6
   // Q = (6−2) / ln(sorted[6]/sorted[2]) = 4 / ln(7/3) ≈ 4.7205
-  let q = @src.skbio_alpha_kempton_taylor_q([1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0])
+  let q = @src.skbio_alpha_kempton_taylor_q([
+    1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0,
+  ])
   assert_true(@moonbit.assert_num_close(q, 4.7205, 0.005))
   // 单一物种 → NaN
   assert_true(@src.skbio_alpha_kempton_taylor_q([5.0, 0.0]).is_nan())
@@ -170,11 +172,29 @@ test "skbio_alpha_gini_index" {
   let g = @src.skbio_alpha_gini_index([1.0, 2.0, 4.0, 8.0])
   assert_true(@moonbit.assert_num_close(g, 0.416667, 0.001))
   // 等丰度 [1,1,1] → log2 全 0 → 完全平等 → 0
-  assert_true(@moonbit.assert_num_close(@src.skbio_alpha_gini_index([1.0, 1.0, 1.0]), 0.0, 1.0e-12))
+  assert_true(
+    @moonbit.assert_num_close(
+      @src.skbio_alpha_gini_index([1.0, 1.0, 1.0]),
+      0.0,
+      1.0e-12,
+    ),
+  )
   // 等比丰度 [2,2,2] → log2 全 1 → 常数 → 0
-  assert_true(@moonbit.assert_num_close(@src.skbio_alpha_gini_index([2.0, 2.0, 2.0]), 0.0, 1.0e-12))
+  assert_true(
+    @moonbit.assert_num_close(
+      @src.skbio_alpha_gini_index([2.0, 2.0, 2.0]),
+      0.0,
+      1.0e-12,
+    ),
+  )
   // 单一物种 → 0
-  assert_true(@moonbit.assert_num_close(@src.skbio_alpha_gini_index([7.0, 0.0, 0.0]), 0.0, 1.0e-12))
+  assert_true(
+    @moonbit.assert_num_close(
+      @src.skbio_alpha_gini_index([7.0, 0.0, 0.0]),
+      0.0,
+      1.0e-12,
+    ),
+  )
   // 与 composition stats 的 skbio_gini 语义不同（后者带 n/(n−1) 修正）:
   // gini_index([1,2,4,8]) = 无修正 0.416667 ≠ skbio_gini([0,1,2,3]) = 0.5556
   let with_bias = @src.skbio_gini([0.0, 1.0, 2.0, 3.0])

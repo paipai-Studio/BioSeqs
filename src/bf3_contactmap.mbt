@@ -45,13 +45,7 @@ fn bf3_cm_hex_to_rgb(hex : String) -> (Int32, Int32, Int32) {
 ///|
 /// 分段线性插值色标: stops 按 t 升序排列, t 截断到 [0, 1].
 fn bf3_cm_lerp(stops : Array[(Double, String)], t : Double) -> String {
-  let tt = if t < 0.0 {
-    0.0
-  } else if t > 1.0 {
-    1.0
-  } else {
-    t
-  }
+  let tt = if t < 0.0 { 0.0 } else if t > 1.0 { 1.0 } else { t }
   let mut idx = stops.length() - 1
   for i = 0; i < stops.length() - 1; i = i + 1 {
     if tt >= stops[i].0 && tt <= stops[i + 1].0 {
@@ -76,13 +70,7 @@ fn bf3_cm_lerp(stops : Array[(Double, String)], t : Double) -> String {
   let sb = StringBuilder()
   sb.write_char('#')
   for v in [r, g, b] {
-    let vv = if v < 0 {
-      0
-    } else if v > 255 {
-      255
-    } else {
-      v
-    }
+    let vv = if v < 0 { 0 } else if v > 255 { 255 } else { v }
     let hi = vv / 16
     let lo = vv % 16
     for d in [hi, lo] {
@@ -219,15 +207,15 @@ pub fn bf3_contact_map_svg(
       offset_opt = Some(run)
       break
     }
-    run = run + (cooler.chrom_lengths[name] + cooler.bin_size - 1) / cooler.bin_size
+    run = run +
+      (cooler.chrom_lengths[name] + cooler.bin_size - 1) / cooler.bin_size
   }
   let offset = match offset_opt {
     Some(o) => o
-    None =>
-      raise CoolerError("chrom not registered in cooler: " + chrom)
+    None => raise CoolerError("chrom not registered in cooler: " + chrom)
   }
-  let n_chrom_bins =
-    (cooler.chrom_lengths[chrom] + cooler.bin_size - 1) / cooler.bin_size
+  let n_chrom_bins = (cooler.chrom_lengths[chrom] + cooler.bin_size - 1) /
+    cooler.bin_size
   let s = if start_bin < 0 { 0 } else { start_bin }
   let e_raw = if end_bin < 0 || end_bin > n_chrom_bins {
     n_chrom_bins
@@ -235,9 +223,7 @@ pub fn bf3_contact_map_svg(
     end_bin
   }
   if e_raw - s <= 0 {
-    raise CoolerError(
-      "empty bin range: [\{s}, \{e_raw}) on \{chrom}",
-    )
+    raise CoolerError("empty bin range: [\{s}, \{e_raw}) on \{chrom}")
   }
   let n = e_raw - s
   // ICE 权重 (balanced) 或全 1
@@ -271,15 +257,7 @@ pub fn bf3_contact_map_svg(
   } else if nonzero.length() == 0 {
     1.0
   } else {
-    nonzero.sort_by(fn(a, b) {
-      if a < b {
-        -1
-      } else if a > b {
-        1
-      } else {
-        0
-      }
-    })
+    nonzero.sort_by(fn(a, b) { if a < b { -1 } else if a > b { 1 } else { 0 } })
     let idx_f = (nonzero.length().to_double() * 0.95).to_int()
     let idx = if idx_f < 0 {
       0
@@ -289,7 +267,11 @@ pub fn bf3_contact_map_svg(
       idx_f
     }
     let v = nonzero[idx]
-    if v <= 0.0 { 1.0 } else { v }
+    if v <= 0.0 {
+      1.0
+    } else {
+      v
+    }
   }
   // 布局
   let margin = 44
@@ -317,7 +299,11 @@ pub fn bf3_contact_map_svg(
     height.to_string() +
     "\" fill=\"#ffffff\"/>\n",
   )
-  let heading = if title != "" { title } else { "\{chrom} contact map (\{n} bins × \{cooler.bin_size}bp)" }
+  let heading = if title != "" {
+    title
+  } else {
+    "\{chrom} contact map (\{n} bins × \{cooler.bin_size}bp)"
+  }
   sb.write_string(
     "<text x=\"4\" y=\"14\" font-size=\"11\" fill=\"#333\">" +
     heading +
@@ -502,18 +488,20 @@ pub fn bf3_contact_map_with_tad_svg(
   colormap~ : String = "fall",
   title~ : String = "",
 ) -> String raise CoolerError {
-  let insulation = bf3_insulation_score(pixels, chrom_size, bin_size, window_bins)
+  let insulation = bf3_insulation_score(
+    pixels, chrom_size, bin_size, window_bins,
+  )
   let boundaries = bf3_boundary_calling(insulation, min_strength, window_bins)
   bf3_contact_map_svg(
     cooler,
     chrom,
-    start_bin=start_bin,
-    end_bin=end_bin,
-    balanced=balanced,
-    transform=transform,
-    vmax=vmax,
-    colormap=colormap,
-    boundaries=boundaries,
-    title=title,
+    start_bin~,
+    end_bin~,
+    balanced~,
+    transform~,
+    vmax~,
+    colormap~,
+    boundaries~,
+    title~,
   )
 }

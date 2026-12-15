@@ -83,7 +83,7 @@ pub(all) struct Pysam3IndexStat {
 
 ///|
 /// 单碱基 → 通道下标 (A=0/C=1/G=2/T=3; 其余 -1 不计).
-fn pysam3_base_channel(base : String) -> Int {
+fn pysam3_base_channel(base : String) -> Int32 {
   if base == "A" || base == "a" {
     0
   } else if base == "C" || base == "c" {
@@ -128,7 +128,10 @@ fn pysam3_coverage_walk(
         while j < oplen {
           if ref_pos >= start && ref_pos < end_ {
             if read_idx < read.seq.length() {
-              let base = read.seq.unsafe_get(read_idx).unsafe_to_char().to_string()
+              let base = read.seq
+                .unsafe_get(read_idx)
+                .unsafe_to_char()
+                .to_string()
               let ch = pysam3_base_channel(base)
               if ch >= 0 {
                 // 质量阈值过滤 (Phred+33)
@@ -140,8 +143,8 @@ fn pysam3_coverage_walk(
                   }
                 }
                 if pass {
-                  channels[ch][ref_pos - start] =
-                    channels[ch][ref_pos - start] + 1
+                  channels[ch][ref_pos - start] = channels[ch][ref_pos - start] +
+                    1
                   contributed = true
                 }
               }
@@ -158,7 +161,10 @@ fn pysam3_coverage_walk(
         while j < oplen {
           if ref_pos >= start && ref_pos < end_ {
             if read_idx < read.seq.length() {
-              let base = read.seq.unsafe_get(read_idx).unsafe_to_char().to_string()
+              let base = read.seq
+                .unsafe_get(read_idx)
+                .unsafe_to_char()
+                .to_string()
               let ch = pysam3_base_channel(base)
               if ch >= 0 {
                 let mut pass = true
@@ -169,8 +175,8 @@ fn pysam3_coverage_walk(
                   }
                 }
                 if pass {
-                  channels[ch][ref_pos - start] =
-                    channels[ch][ref_pos - start] + 1
+                  channels[ch][ref_pos - start] = channels[ch][ref_pos - start] +
+                    1
                   contributed = true
                 }
               }
@@ -187,7 +193,10 @@ fn pysam3_coverage_walk(
         while j < oplen {
           if ref_pos >= start && ref_pos < end_ {
             if read_idx < read.seq.length() {
-              let base = read.seq.unsafe_get(read_idx).unsafe_to_char().to_string()
+              let base = read.seq
+                .unsafe_get(read_idx)
+                .unsafe_to_char()
+                .to_string()
               let ch = pysam3_base_channel(base)
               if ch >= 0 {
                 let mut pass = true
@@ -198,8 +207,8 @@ fn pysam3_coverage_walk(
                   }
                 }
                 if pass {
-                  channels[ch][ref_pos - start] =
-                    channels[ch][ref_pos - start] + 1
+                  channels[ch][ref_pos - start] = channels[ch][ref_pos - start] +
+                    1
                   contributed = true
                 }
               }
@@ -210,22 +219,18 @@ fn pysam3_coverage_walk(
           j = j + 1
         }
       }
-      1 => {
+      1 =>
         // I: 仅消耗 read
         read_idx = read_idx + oplen
-      }
-      4 => {
+      4 =>
         // S: 仅消耗 read
         read_idx = read_idx + oplen
-      }
-      2 => {
+      2 =>
         // D: 仅消耗 ref
         ref_pos = ref_pos + oplen
-      }
-      3 => {
+      3 =>
         // N: 仅消耗 ref
         ref_pos = ref_pos + oplen
-      }
       _ => ()
       // H/P: 无消耗
     }
@@ -261,17 +266,7 @@ pub fn pysam3_count_coverage(
       reads_used = reads_used + 1
     }
   }
-  Some(
-    Pysam3CoverageMatrix::{
-      start,
-      length: n,
-      a,
-      c,
-      g,
-      t,
-      reads_used,
-    },
-  )
+  Some(Pysam3CoverageMatrix::{ start, length: n, a, c, g, t, reads_used, })
 }
 
 ///|
@@ -333,15 +328,13 @@ pub fn pysam3_index_statistics_from_reads(
     } else {
       ("*", 0)
     }
-    out.push(
-      Pysam3IndexStat::{
-        ref_name: name,
-        ref_len: length,
-        mapped: mapped[i],
-        unmapped: unmapped[i],
-        paired: paired[i],
-      },
-    )
+    out.push(Pysam3IndexStat::{
+      ref_name: name,
+      ref_len: length,
+      mapped: mapped[i],
+      unmapped: unmapped[i],
+      paired: paired[i],
+    })
     i = i + 1
   }
   out

@@ -282,7 +282,7 @@ test "caps_fragment_profiles_polymorphism" {
   let common = "ACGTACGTACGT"
   let seq0 = common + "GAATTC" + "TTTTTTTTTTTT"
   let seq1 = common + "GAATTC" + "GGGGGGGGGGGG"
-  let seq2 = common + "GAATTC" + "GAATTCGGGGGG"  // 同样含 GAATTC
+  let seq2 = common + "GAATTC" + "GAATTCGGGGGG" // 同样含 GAATTC
   let enzymes = [
     @src.restriction_enzyme("EcoRI", "GAATTC", 1, "", ""),
     @src.restriction_enzyme("BamHI", "GGATCC", 1, "", ""),
@@ -320,7 +320,7 @@ test "caps_dcaps_scan_creates_and_destroys" {
   // 反向: 突变创建 BamHI 位点 GGATCC
   // WT ...GAATTC... 在 pos 13 (T→G): GGAATTC → 含 GGATTC? 非 GGATCC
   // 直接构造创建场景: WT 无位点, SNP 使 GGATCC 出现
-  let wt2 = "TTTTTTTTGGATCTGGGGGGGG"  // GGATCT (BamHI 差 1 碱基)
+  let wt2 = "TTTTTTTTGGATCTGGGGGGGG" // GGATCT (BamHI 差 1 碱基)
   // GGATCT 位于 pos 9..14, 第 6 碱基 T (pos 14) → C 后形成 GGATCC
   let hits2 = @src.caps_dcaps_scan(wt2, snp_pos=14, mut_base="C")
   let mut created = false
@@ -337,21 +337,22 @@ test "caps_dcaps_scan_creates_and_destroys" {
 test "caps_dcaps_scan_edge_cases" {
   let wt = "AAAAAA"
   // 越界 snp_pos → 受控 SeqError
-  let r1 = try Some(
-    @src.caps_dcaps_scan(wt, snp_pos=0, mut_base="C"),
-  ) catch {
+  let r1 = Some(@src.caps_dcaps_scan(wt, snp_pos=0, mut_base="C")) catch {
     _ => None
   }
   assert_true(r1 is None)
   // 多字符 mut_base → 受控 SeqError
-  let r2 = try Some(
-    @src.caps_dcaps_scan(wt, snp_pos=1, mut_base="CC"),
-  ) catch {
+  let r2 = Some(@src.caps_dcaps_scan(wt, snp_pos=1, mut_base="CC")) catch {
     _ => None
   }
   assert_true(r2 is None)
   // 指定酶集为空 → 无差异
   let empty_names : Array[String] = []
-  let hits = @src.caps_dcaps_scan(wt, snp_pos=1, mut_base="C", enzymes=Some(empty_names))
+  let hits = @src.caps_dcaps_scan(
+    wt,
+    snp_pos=1,
+    mut_base="C",
+    enzymes=Some(empty_names),
+  )
   assert_eq(hits.length(), 0)
 }

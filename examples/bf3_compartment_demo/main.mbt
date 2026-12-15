@@ -42,7 +42,9 @@ fn main {
 
   // 1. 无外部信号 (幂迭代符号)
   let comp1 = @src.bf3_compartment(c, "chr2")
-  println("1. no-gc track: converged=\{comp1.converged} iters=\{comp1.iterations}")
+  println(
+    "1. no-gc track: converged=\{comp1.converged} iters=\{comp1.iterations}",
+  )
   let ab : Array[String] = []
   for (bs, be, cc) in comp1.blocks {
     let kind = if cc > 0 { "A" } else { "B" }

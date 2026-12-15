@@ -133,7 +133,9 @@ fn main {
   }
 
   println("")
-  println("=== dCAPS: introduce a mutation, scan for created/destroyed sites ===")
+  println(
+    "=== dCAPS: introduce a mutation, scan for created/destroyed sites ===",
+  )
   // 在野生型首个 G (pos g_pos) 引入 G→A: EcoRI 位点被破坏 (教学演示)
   let wt = m3.sequences()[0]
   let mut g_pos = 1

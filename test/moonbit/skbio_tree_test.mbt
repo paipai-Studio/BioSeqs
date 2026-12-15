@@ -105,7 +105,12 @@ test "skbio_weighted_unifrac_norm_nan" {
   )
   assert_true(r.is_nan())
   // unnormalized 版仍为有限值
-  let plain = @src.skbio_weighted_unifrac([10.0, 0.0], [0.0, 10.0], ["a", "b"], tree)
+  let plain = @src.skbio_weighted_unifrac(
+    [10.0, 0.0],
+    [0.0, 10.0],
+    ["a", "b"],
+    tree,
+  )
   assert_false(plain.is_nan())
 }
 

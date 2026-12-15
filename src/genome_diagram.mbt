@@ -327,6 +327,7 @@ pub fn TrackFeature::length(self : TrackFeature) -> Int32 {
 
 ///|
 /// Track: a track on the diagram containing track features.
+
 ///|
 /// 曲线数据轨道 (Biopython GraphSet 对应: GC skew / AT 含量等逐位数值).
 pub(all) struct DiagramGraph {
@@ -355,7 +356,7 @@ pub fn Track::new(
   is_labeled~ : Bool = true,
   color_scheme~ : String = "default",
 ) -> Track {
-  Track::{ name, features: [], is_labeled, color_scheme, graph: None }
+  Track::{ name, features: [], is_labeled, color_scheme, graph: None, }
 }
 
 ///|
@@ -1105,11 +1106,7 @@ fn gd_gc_stat_curve(
 /// 环形布局 SVG: DiagramStyle.circular() 为 true 时由 to_svg 分派到此.
 /// 轨道自外向内排列 (feature 弧段 stroke 环), 最外为刻度环, 曲线轨道以
 /// 极坐标折线绘制 (值归一化到带内).
-fn gd_circular_svg(
-  self : Diagram,
-  width : Int32,
-  height : Int32,
-) -> String {
+fn gd_circular_svg(self : Diagram, width : Int32, height : Int32) -> String {
   let sb = StringBuilder()
   let cx = width.to_double() / 2.0
   let cy = height.to_double() / 2.0
@@ -1121,7 +1118,8 @@ fn gd_circular_svg(
   }
   // 角度: start 位于 12 点方向, 顺时针
   let angle = fn(pos : Double) -> Double {
-    -1.5707963267948966 + 6.283185307179586 * (pos - self.start.to_double()) / len
+    -1.5707963267948966 +
+    6.283185307179586 * (pos - self.start.to_double()) / len
   }
   let px = fn(angle : Double, radius : Double) -> Double {
     cx + radius * @math.cos(angle)
@@ -1219,7 +1217,7 @@ fn gd_circular_svg(
           "\" stroke-width=\"1.2\"/>\n",
         )
       }
-      None => {
+      None =>
         // feature 弧段 (stroke 环)
         for feat in track.features {
           let a1 = angle(feat.start.to_double())
@@ -1252,7 +1250,9 @@ fn gd_circular_svg(
             "\"/>\n",
           )
           if feat.label.length() > 0 && track.is_labeled {
-            let a_mid = angle((feat.start.to_double() + feat.end.to_double()) / 2.0)
+            let a_mid = angle(
+              (feat.start.to_double() + feat.end.to_double()) / 2.0,
+            )
             sb.write_string(
               "<text x=\"" +
               px(a_mid, r_mid + half + 3.0).to_string() +
@@ -1264,7 +1264,6 @@ fn gd_circular_svg(
             )
           }
         }
-      }
     }
     ti = ti + 1
   }
@@ -1283,9 +1282,7 @@ fn gd_circular_svg(
 
 ///|
 /// 环形布局下曲线轨道值归一化辅助 (供外部展示文本).
-pub fn DiagramGraph::value_range(
-  self : DiagramGraph,
-) -> (Double, Double) {
+pub fn DiagramGraph::value_range(self : DiagramGraph) -> (Double, Double) {
   let mut lo = 1.0e30
   let mut hi = -1.0e30
   for kv in self.points {
@@ -1311,7 +1308,7 @@ pub fn gd_demo_sequence(n : Int32) -> String {
   let mut i = 0
   while i < n {
     // 简单交替偏置模拟 lead/lag strand skew
-    let bias = if (i / 250) % 2 == 0 { 0 } else { 2 }
+    let bias = if i / 250 % 2 == 0 { 0 } else { 2 }
     let c = bases.unsafe_get((i + bias) % 4).unsafe_to_char().to_string()
     out.write_string(c)
     i = i + 1

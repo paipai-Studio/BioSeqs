@@ -17,18 +17,14 @@ fn ram_demo_points(
   let mut i = 0
   while i < n_alpha {
     let t = i.to_double() * 0.7
-    out.push(
-      (-63.0 + 6.0 * @math.sin(t), -45.0 + 8.0 * @math.cos(t * 1.1)),
-    )
+    out.push((-63.0 + 6.0 * @math.sin(t), -45.0 + 8.0 * @math.cos(t * 1.1)))
     i = i + 1
   }
   // β 链簇: 中心 (-150, 130)? β 区 psi 偏正 — 中心 (-120, 130)
   i = 0
   while i < n_beta {
     let t = i.to_double() * 0.9
-    out.push(
-      (-120.0 + 10.0 * @math.sin(t), 130.0 + 12.0 * @math.cos(t)),
-    )
+    out.push((-120.0 + 10.0 * @math.sin(t), 130.0 + 12.0 * @math.cos(t)))
     i = i + 1
   }
   // outlier (右上角, 非 favored)
@@ -59,12 +55,18 @@ fn main {
   let gly : Array[(Double, Double)] = []
   let mut i = 0
   while i < 12 {
-    gly.push(((-180.0 + i.to_double() * 30.0), (-150.0 + i.to_double() * 25.0)))
+    gly.push((-180.0 + i.to_double() * 30.0, -150.0 + i.to_double() * 25.0))
     i = i + 1
   }
-  println("glycine outliers=\{@src.ram_outlier_count(gly, @src.ram_glycine_favored())} (开放平面)")
+  println(
+    "glycine outliers=\{@src.ram_outlier_count(gly, @src.ram_glycine_favored())} (开放平面)",
+  )
   // Pro: 窄带采样 + 带外
-  let pro : Array[(Double, Double)] = [(-70.0, -30.0), (-80.0, -10.0), (-63.0, 150.0)]
+  let pro : Array[(Double, Double)] = [
+    (-70.0, -30.0),
+    (-80.0, -10.0),
+    (-63.0, 150.0),
+  ]
   println(
     "proline outliers=\{@src.ram_outlier_count(pro, @src.ram_proline_favored())} (3 采样, 1 带外)",
   )

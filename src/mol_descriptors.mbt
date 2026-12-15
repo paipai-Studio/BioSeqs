@@ -60,11 +60,7 @@ pub fn mol_atom_logp_contribs(mol : Molecule) -> Array[Double] {
     let deg = neighbors[k].length()
     let in_ring = mol_is_in_ring(mol, k)
     let contrib = logp_atom_contribution(a.symbol, deg, a.aromatic, in_ring)
-    let adjusted = if in_ring && !a.aromatic {
-      contrib - 0.05
-    } else {
-      contrib
-    }
+    let adjusted = if in_ring && !a.aromatic { contrib - 0.05 } else { contrib }
     out[k] = adjusted
   }
   out
@@ -940,6 +936,7 @@ fn mol_atom_vdw_radius(symbol : String) -> Double {
 }
 
 ///|
+
 ///|
 /// Per-atom Labute-style ASA contributions (第 26 项，VSA 数据栈)：
 /// sphere area − neighbor overlap − implicit-H overlap, per atom. The

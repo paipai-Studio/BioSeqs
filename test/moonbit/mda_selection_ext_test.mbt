@@ -68,7 +68,8 @@ test "mda_select_universe_around_point" {
   let r_pbc2 = @src.mda_select_universe(
     "around 2.5 name CA",
     atoms,
-    positions=Some(pos),    box=Some([10.0, 10.0, 10.0]),
+    positions=Some(pos),
+    box=Some([10.0, 10.0, 10.0]),
   )
   assert_eq(r_pbc2.length(), 4)
   // point：距 (0,0,0) 2.0 以内的原子 0/1/2（含 CA 距 1.5）

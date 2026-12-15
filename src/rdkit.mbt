@@ -128,11 +128,7 @@ pub fn morgan_fingerprint(
         FcfpNeg => "Neg"
       }
       let prev = feat_labels[idx]
-      feat_labels[idx] = if prev == "NONE" {
-        label
-      } else {
-        prev + "+" + label
-      }
+      feat_labels[idx] = if prev == "NONE" { label } else { prev + "+" + label }
     }
   }
 
@@ -151,7 +147,13 @@ pub fn morgan_fingerprint(
     let deg = neighbors[k].length()
     let arom = if a.aromatic { "A" } else { "S" }
     let head = if use_features { feat_labels[k] } else { a.symbol }
-    let mut inv = head + "|" + deg.to_string() + "|" + a.charge.to_string() + "|" + arom
+    let mut inv = head +
+      "|" +
+      deg.to_string() +
+      "|" +
+      a.charge.to_string() +
+      "|" +
+      arom
     if use_chirality && chiral_set.get(k) is Some(_) {
       inv = inv + "|chiral"
     }
@@ -342,7 +344,8 @@ pub fn parse_smiles(smiles : String) -> Molecule {
     } else if mol_is_digit(c) {
       let rn = mol_digit_value(c)
       match ring.get(rn) {
-        Some(open_atom) => {          if prev >= 0 && prev != open_atom {
+        Some(open_atom) => {
+          if prev >= 0 && prev != open_atom {
             bonds.push(MolBond::{
               from: prev,
               to: open_atom,

@@ -25,7 +25,10 @@
 ///|
 /// 染色体感知 ×2 聚合: 经 bin_location 换算每像素的 (染色体, 局部 bin),
 /// 每染色体独立 /factor 后回填新级别全局索引 — 不跨染色体混合.
-fn bf3_zoom_coarsen_aware(c : Cooler, factor : Int32) -> Cooler raise CoolerError {
+fn bf3_zoom_coarsen_aware(
+  c : Cooler,
+  factor : Int32,
+) -> Cooler raise CoolerError {
   let out = Cooler::new(c.bin_size * factor)
   for name in c.chrom_names {
     ignore(out.add_chrom(name, c.chrom_lengths[name]))
@@ -94,7 +97,7 @@ pub fn cooler_zoomify(
     }
     levels.push(next)
   }
-  CoolerZoom::{ base, levels }
+  CoolerZoom::{ base, levels, }
 }
 
 ///|
@@ -105,7 +108,10 @@ pub fn CoolerZoom::n_levels(self : CoolerZoom) -> Int32 {
 
 ///|
 /// 第 i 级 cooler (越界 → CoolerError).
-pub fn CoolerZoom::level(self : CoolerZoom, i : Int32) -> Cooler raise CoolerError {
+pub fn CoolerZoom::level(
+  self : CoolerZoom,
+  i : Int32,
+) -> Cooler raise CoolerError {
   if i < 0 || i >= self.levels.length() {
     raise CoolerError(
       "zoom level out of range: \{i} (n_levels=\{self.levels.length()})",
@@ -116,14 +122,20 @@ pub fn CoolerZoom::level(self : CoolerZoom, i : Int32) -> Cooler raise CoolerErr
 
 ///|
 /// 第 i 级 bin 大小 (base.bin_size × 2^i).
-pub fn CoolerZoom::bin_size_at(self : CoolerZoom, i : Int32) -> Int32 raise CoolerError {
+pub fn CoolerZoom::bin_size_at(
+  self : CoolerZoom,
+  i : Int32,
+) -> Int32 raise CoolerError {
   let _ = self.level(i)
   self.base.bin_size * (1 << i)
 }
 
 ///|
 /// 第 i 级聚合因子 (2^i; level 0 → 1).
-pub fn CoolerZoom::factor_at(self : CoolerZoom, i : Int32) -> Int32 raise CoolerError {
+pub fn CoolerZoom::factor_at(
+  self : CoolerZoom,
+  i : Int32,
+) -> Int32 raise CoolerError {
   let _ = self.level(i)
   1 << i
 }
@@ -260,7 +272,11 @@ pub fn bf3_zoom_overview_svg(
   } else {
     1
   }
-  let cell = if n > 0 { plot_w.to_double() / n.to_double() } else { plot_w.to_double() }
+  let cell = if n > 0 {
+    plot_w.to_double() / n.to_double()
+  } else {
+    plot_w.to_double()
+  }
   let plot_h = (cell * n.to_double()).to_int()
   let height = margin * 2 + plot_h + 40
   let sb = StringBuilder()

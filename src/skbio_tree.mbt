@@ -333,15 +333,7 @@ pub fn skbio_faith_pd(
 /// Sorted copy of a string array.
 fn skbio_tree_sorted_str(a : Array[String]) -> Array[String] {
   let out = Array::from_iter(a.iter())
-  out.sort_by(fn(x, y) {
-    if x < y {
-      -1
-    } else if x > y {
-      1
-    } else {
-      0
-    }
-  })
+  out.sort_by(fn(x, y) { if x < y { -1 } else if x > y { 1 } else { 0 } })
   out
 }
 

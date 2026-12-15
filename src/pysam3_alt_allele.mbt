@@ -76,7 +76,7 @@ pub fn AltAlleleKind::to_name(self : AltAlleleKind) -> String {
 ///|
 /// 计算 VCF 归一化惯例的公共前缀长度 (ref/alt 最长公共前缀, 但至少保留
 /// 1 个碱基在各串 — VCF 锚定碱基惯例).
-fn pysam3_common_prefix(ref_seq : String, alt : String) -> Int {
+fn pysam3_common_prefix(ref_seq : String, alt : String) -> Int32 {
   let n = if ref_seq.length() < alt.length() {
     ref_seq.length()
   } else {
@@ -86,7 +86,7 @@ fn pysam3_common_prefix(ref_seq : String, alt : String) -> Int {
   // 允许 trim 到空 (VCF 归一化: ref=A alt=ATG → trimmed_ref="") —
   // 重叠防护由 common_suffix 的界保证
   while i < n &&
-    ref_seq.unsafe_get(i).to_string() == alt.unsafe_get(i).to_string() {
+        ref_seq.unsafe_get(i).to_string() == alt.unsafe_get(i).to_string() {
     i = i + 1
   }
   i
@@ -97,16 +97,16 @@ fn pysam3_common_prefix(ref_seq : String, alt : String) -> Int {
 fn pysam3_common_suffix(
   ref_seq : String,
   alt : String,
-  prefix : Int,
-) -> Int {
+  prefix : Int32,
+) -> Int32 {
   let rl = ref_seq.length()
   let al = alt.length()
   let mut j = 0
   // 后缀不与前缀重叠: j < rl-prefix && j < al-prefix
   while j < rl - prefix &&
-    j < al - prefix &&
-    ref_seq.unsafe_get(rl - 1 - j).to_string() ==
-    alt.unsafe_get(al - 1 - j).to_string() {
+        j < al - prefix &&
+        ref_seq.unsafe_get(rl - 1 - j).to_string() ==
+        alt.unsafe_get(al - 1 - j).to_string() {
     j = j + 1
   }
   j
@@ -125,7 +125,7 @@ pub fn pysam3_classify_alt(ref_seq : String, alt : String) -> AltAllele {
   if alt == "." {
     return AltAllele::{
       alt,
-      ref_seq: ref_seq,
+      ref_seq,
       kind: NoVariant,
       length_change,
       trimmed_ref: "",
@@ -136,7 +136,7 @@ pub fn pysam3_classify_alt(ref_seq : String, alt : String) -> AltAllele {
   if (alt.has_prefix("<") && alt.has_suffix(">")) || alt == "*" {
     return AltAllele::{
       alt,
-      ref_seq: ref_seq,
+      ref_seq,
       kind: Symbolic,
       length_change,
       trimmed_ref: "",
@@ -147,7 +147,7 @@ pub fn pysam3_classify_alt(ref_seq : String, alt : String) -> AltAllele {
   if alt.contains("[") || alt.contains("]") {
     return AltAllele::{
       alt,
-      ref_seq: ref_seq,
+      ref_seq,
       kind: Breakend,
       length_change,
       trimmed_ref: "",
@@ -173,14 +173,7 @@ pub fn pysam3_classify_alt(ref_seq : String, alt : String) -> AltAllele {
   } else {
     Complex
   }
-  AltAllele::{
-    alt,
-    ref_seq: ref_seq,
-    kind,
-    length_change,
-    trimmed_ref,
-    trimmed_alt,
-  }
+  AltAllele::{ alt, ref_seq, kind, length_change, trimmed_ref, trimmed_alt, }
 }
 
 ///|
@@ -211,9 +204,7 @@ pub fn AltAllele::to_line(self : AltAllele) -> String {
 
 ///|
 /// VcfRecord → 全部 ALT 分类 (含 REF 作为首等位基因的对照分类).
-pub fn pysam3_classify_record_alts(
-  record : VcfRecord,
-) -> Array[AltAllele] {
+pub fn pysam3_classify_record_alts(record : VcfRecord) -> Array[AltAllele] {
   let out : Array[AltAllele] = Array(capacity=record.alt.length().to_int())
   for a in record.alt {
     out.push(pysam3_classify_alt(record.ref_seq, a))
@@ -223,9 +214,7 @@ pub fn pysam3_classify_record_alts(
 
 ///|
 /// ALT 类型计数 (kind 名称 → 数量).
-pub fn pysam3_alt_kind_counts(
-  alleles : Array[AltAllele],
-) -> Map[String, Int32] {
+pub fn pysam3_alt_kind_counts(alleles : Array[AltAllele]) -> Map[String, Int32] {
   let counts : Map[String, Int32] = Map([])
   for a in alleles {
     let name = a.kind.to_name()
@@ -243,10 +232,13 @@ pub fn pysam3_alt_summary(alleles : Array[AltAllele]) -> String {
   let counts = pysam3_alt_kind_counts(alleles)
   let sb = StringBuilder()
   sb.write_string("ALT allele summary:\n")
-  for name in ["SNP", "MNP", "insertion", "deletion", "symbolic", "breakend", "no-variant", "complex"] {
+  for
+    name in [
+      "SNP", "MNP", "insertion", "deletion", "symbolic", "breakend", "no-variant",
+      "complex",
+    ] {
     match counts.get(name) {
-      Some(v) =>
-        sb.write_string("  \{name}: \{v}\n")
+      Some(v) => sb.write_string("  \{name}: \{v}\n")
       None => ()
     }
   }

@@ -391,7 +391,9 @@ pub fn biotite3_blastn(
   let hits : Array[Biotite3BlastnHit] = Array(capacity=0)
   let qlen = query.length()
   if qlen > 0 {
-    for si = 0; si < subjects.length() && si < subject_names.length(); si = si + 1 {
+    for si = 0
+        si < subjects.length() && si < subject_names.length()
+        si = si + 1 {
       let s = subjects[si]
       let slen = s.length()
       let mut i = 0
@@ -420,7 +422,7 @@ pub fn biotite3_blastn(
       }
     }
   }
-  { query, hits, status: "stub-exact-match" }
+  { query, hits, status: "stub-exact-match", }
 }
 
 ///|
@@ -509,5 +511,5 @@ pub fn biotite3_dssp(array : AtomArray) -> Biotite3DsspResult {
       sse_code: codes[i],
     })
   }
-  { lines, status: "stub-teaching" }
+  { lines, status: "stub-teaching", }
 }

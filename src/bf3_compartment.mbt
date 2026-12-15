@@ -131,8 +131,8 @@ pub fn bf3_compartment(
     Some(o) => o
     None => raise CoolerError("chrom not registered in cooler: " + chrom)
   }
-  let n_chrom_bins =
-    (cooler.chrom_lengths[chrom] + cooler.bin_size - 1) / cooler.bin_size
+  let n_chrom_bins = (cooler.chrom_lengths[chrom] + cooler.bin_size - 1) /
+    cooler.bin_size
   let s = if start_bin < 0 { 0 } else { start_bin }
   let e_raw = if end_bin < 0 || end_bin > n_chrom_bins {
     n_chrom_bins
@@ -178,11 +178,7 @@ pub fn bf3_compartment(
     if active[i] {
       for j = 0; j < n; j = j + 1 {
         if active[j] {
-          row[j] = if i == j {
-            1.0
-          } else {
-            bf3_cmp_pearson(rows[i], rows[j])
-          }
+          row[j] = if i == j { 1.0 } else { bf3_cmp_pearson(rows[i], rows[j]) }
         }
       }
     }
@@ -345,7 +341,9 @@ pub fn bf3_compartment_track_svg(
     let t = v / vmax
     (zero_y.to_double() - t * (curve_h / 2 - 4).to_double()).to_int()
   }
-  sb.write_string("<polyline fill=\"none\" stroke=\"#333\" stroke-width=\"1.2\" points=\"")
+  sb.write_string(
+    "<polyline fill=\"none\" stroke=\"#333\" stroke-width=\"1.2\" points=\"",
+  )
   for i = 0; i < n; i = i + 1 {
     let x = (margin.to_double() + (i.to_double() + 0.5) * cell).to_int()
     if i > 0 {

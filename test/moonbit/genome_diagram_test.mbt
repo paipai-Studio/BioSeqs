@@ -511,35 +511,35 @@ test "gd_circular_render_with_graph" {
   let seq = @src.gd_demo_sequence(400)
   let diagram = @src.gd_create_diagram("plasmid", 1, 400)
   // 外部构造 CDS 轨道 (自定义颜色/箭头 feature)
-  let cds_track = @src.Track::new("CDS").add_feature(
-    @src.TrackFeature::new(
-      10,
-      120,
-      strand="+",
-      label="geneA",
-      color="#4DAF4A",
-      shape=@src.gd_arrow_shape(),
-    ),
-  ).add_feature(
-    @src.TrackFeature::new(
-      200,
-      300,
-      strand="-",
-      label="geneB",
-      color="#377EB8",
-      shape=@src.gd_arrow_shape(),
-    ),
-  )
+  let cds_track = @src.Track::new("CDS")
+    .add_feature(
+      @src.TrackFeature::new(
+        10,
+        120,
+        strand="+",
+        label="geneA",
+        color="#4DAF4A",
+        shape=@src.gd_arrow_shape(),
+      ),
+    )
+    .add_feature(
+      @src.TrackFeature::new(
+        200,
+        300,
+        strand="-",
+        label="geneB",
+        color="#377EB8",
+        shape=@src.gd_arrow_shape(),
+      ),
+    )
   // GC skew 曲线轨道
   let skew = @src.gd_gc_skew(seq, window=50, step=25)
-  let skew_track = @src.Track::new("GC skew").set_graph(
-    @src.DiagramGraph::{
-      points: skew,
-      color: "#2166AC",
-      fill: false,
-      baseline: 0.0,
-    },
-  )
+  let skew_track = @src.Track::new("GC skew").set_graph(@src.DiagramGraph::{
+    points: skew,
+    color: "#2166AC",
+    fill: false,
+    baseline: 0.0,
+  })
   // 嵌入轨道 + 环形样式
   let styled = @src.Diagram::add_track_object(
     @src.Diagram::add_track_object(diagram, cds_track),

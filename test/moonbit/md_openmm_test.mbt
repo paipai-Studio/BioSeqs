@@ -404,14 +404,7 @@ test "md_simulate_langevin_harmonic_bounded" {
   let bonds = [(0, 1, 1.5, 50.0)]
   @src.md_seed_rng(7L)
   let (_, fpos, _) = @src.md_simulate_langevin(
-    pos,
-    vel,
-    masses,
-    bonds,
-    0.002,
-    300.0,
-    1.0,
-    500,
+    pos, vel, masses, bonds, 0.002, 300.0, 1.0, 500,
   )
   let dx = fpos[1][0] - fpos[0][0]
   let dy = fpos[1][1] - fpos[0][1]

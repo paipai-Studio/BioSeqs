@@ -47,7 +47,7 @@ pub fn VariantHeader::num_records(
   self : VariantHeader,
   key~ : String = "",
 ) -> Int32 {
-  self.records(key=key).length()
+  self.records(key~).length()
 }
 
 // ---------------------------------------------------------------------------
@@ -85,7 +85,7 @@ fn pysam3_vh_with_meta(
   self : VariantHeader,
   meta : Array[VcfMetaHeader],
 ) -> VariantHeader {
-  VariantHeader::{ meta_headers: meta, fixed_header: self.fixed_header }
+  VariantHeader::{ meta_headers: meta, fixed_header: self.fixed_header, }
 }
 
 ///|

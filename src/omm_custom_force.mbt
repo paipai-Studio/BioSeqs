@@ -628,8 +628,7 @@ pub fn omm_custom_external_energy(
   for p in f.particles {
     if p.particle < positions.length() {
       let pos = positions[p.particle]
-      e = e +
-        omm_custom_external_eval(f, pos[0], pos[1], pos[2], p.params)
+      e = e + omm_custom_external_eval(f, pos[0], pos[1], pos[2], p.params)
     }
   }
   e

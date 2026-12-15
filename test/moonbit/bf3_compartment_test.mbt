@@ -194,7 +194,7 @@ test "bf3_compartment_track_svg" {
   let mut rects = 0
   let mut i = 0
   while i < svg.length() - 5 {
-    if svg[i:i+5] == "<rect" {
+    if svg[i:i + 5] == "<rect" {
       rects = rects + 1
     }
     i = i + 1

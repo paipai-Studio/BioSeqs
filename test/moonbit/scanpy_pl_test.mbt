@@ -8,29 +8,26 @@
 /// 6 细胞×3 基因 AnnData + group 分组列 + X_umap embedding。
 fn pl_fixture() -> @src.AnnData {
   let adata = @src.AnnData::new(
-    [
-      [5.0, 2.0, 1.0],
-      [6.0, 1.0, 0.5],
-      [7.0, 3.0, 2.0],
-      [8.0, 2.5, 1.5],
-      [5.5, 0.5, 0.2],
-      [6.5, 0.8, 0.4],
-    ],
-    ["c1", "c2", "c3", "c4", "c5", "c6"],
-    ["Gene1", "Gene2", "Gene3"],
-  )
-    .set_obs("group", ["A", "A", "B", "B", "A", "B"])
-    .set_obsm(
-      "X_umap",
       [
-        [0.0, 0.0],
-        [1.0, 0.5],
-        [2.0, 1.0],
-        [3.0, 1.5],
-        [0.5, 1.0],
-        [1.5, 2.0],
+        [5.0, 2.0, 1.0],
+        [6.0, 1.0, 0.5],
+        [7.0, 3.0, 2.0],
+        [8.0, 2.5, 1.5],
+        [5.5, 0.5, 0.2],
+        [6.5, 0.8, 0.4],
       ],
+      ["c1", "c2", "c3", "c4", "c5", "c6"],
+      ["Gene1", "Gene2", "Gene3"],
     )
+    .set_obs("group", ["A", "A", "B", "B", "A", "B"])
+    .set_obsm("X_umap", [
+      [0.0, 0.0],
+      [1.0, 0.5],
+      [2.0, 1.0],
+      [3.0, 1.5],
+      [0.5, 1.0],
+      [1.5, 2.0],
+    ])
   adata
 }
 
@@ -76,11 +73,9 @@ test "scanpy_pl_scatter_missing_embedding" {
 ///|
 test "scanpy_pl_dotplot_anchors" {
   let adata = pl_fixture()
-  let svg = @src.scanpy_pl_dotplot(
-    adata,
-    groupby="group",
-    var_names=["Gene1", "Gene2"],
-  )
+  let svg = @src.scanpy_pl_dotplot(adata, groupby="group", var_names=[
+    "Gene1", "Gene2",
+  ])
   assert_true(svg.has_prefix("<svg"))
   // 格点数 = 2 组 × 2 var = 4 圆点
   assert_eq(cm_occurrences(svg, "<circle"), 4)
@@ -101,11 +96,9 @@ test "scanpy_pl_dotplot_mean_anchor" {
   // → lo=1.1667, hi=7.5 → span=6.3333
   // 组 A Gene1 t = (5.5−1.1667)/6.3333 ≈ 0.684 → 偏红端
   let adata = pl_fixture()
-  let svg = @src.scanpy_pl_dotplot(
-    adata,
-    groupby="group",
-    var_names=["Gene1", "Gene2"],
-  )
+  let svg = @src.scanpy_pl_dotplot(adata, groupby="group", var_names=[
+    "Gene1", "Gene2",
+  ])
   // 偏红端色格 hex 前缀（r ≥ 200）出现在 A/Gene1 格
   // 简化：整体 SVG 含连续渐变 hex（# 开头 6 位）非占位
   assert_true(svg.contains("#") is true)
@@ -142,11 +135,9 @@ test "scanpy_pl_violin_no_groupby" {
 ///|
 test "scanpy_pl_heatmap_cells" {
   let adata = pl_fixture()
-  let svg = @src.scanpy_pl_heatmap(
-    adata,
-    groupby="group",
-    var_names=["Gene1", "Gene2", "Gene3"],
-  )
+  let svg = @src.scanpy_pl_heatmap(adata, groupby="group", var_names=[
+    "Gene1", "Gene2", "Gene3",
+  ])
   assert_true(svg.has_prefix("<svg"))
   // 热图格子 = 2 组 × 3 var = 6 rect（+ 白底 1 + 色标 1 = 8）
   assert_eq(cm_occurrences(svg, "<rect"), 8)
@@ -224,7 +215,7 @@ test "scanpy_pl_paga_edges_nodes" {
   let paga_matrix = [[0.0, 5.0], [0.0, 0.0]]
   let svg = @src.scanpy_pl_paga(
     adata,
-    paga_matrix=paga_matrix,
+    paga_matrix~,
     labels=[0, 0, 1, 1],
     embedding="umap",
   )
@@ -259,17 +250,14 @@ test "scanpy_pl_rank_genes_dotplot_anchor" {
 test "scanpy_pl_spatial_alias" {
   // spatial 坐标 + 基因着色 → scatter spatial 键语义别名委托
   let adata = pl_fixture()
-  let _ = adata.set_obsm(
-    "spatial",
-    [
-      [100.0, 200.0],
-      [110.0, 205.0],
-      [120.0, 210.0],
-      [130.0, 215.0],
-      [140.0, 220.0],
-      [150.0, 225.0],
-    ],
-  )
+  let _ = adata.set_obsm("spatial", [
+    [100.0, 200.0],
+    [110.0, 205.0],
+    [120.0, 210.0],
+    [130.0, 215.0],
+    [140.0, 220.0],
+    [150.0, 225.0],
+  ])
   let svg = @src.scanpy_pl_spatial(adata, color="Gene1")
   assert_true(svg.has_prefix("<svg"))
   assert_eq(cm_occurrences(svg, "<circle"), 6)
