@@ -184,3 +184,87 @@ test "skbio_tip_tip_distances_anchors" {
     assert_true(@moonbit.assert_num_close(m3[i][i], 0.0, 1.0e-12))
   }
 }
+
+// ============================================================
+// 第 42 项：TreeNode 高级操作（ladderize / shear / compare_subsets）
+// ============================================================
+
+///|
+test "skbio_ladderize_ascending" {
+  // ((a,b),c) ascending：internal 2 叶 > c 1 叶 → 升序 [c, (a,b)]
+  // children[0] 是 tip c（少叶在前）
+  let t = @src.skbio_tree_read("((a,b),c);")
+  let out = t.ladderize()
+  assert_eq(out.children.length(), 2)
+  assert_true(out.children[0].is_tip())
+  assert_true(out.children[0].name.unwrap() == "c")
+  assert_true(out.children[1].is_tip() is false)
+}
+
+///|
+test "skbio_ladderize_descending" {
+  // descending：多叶在前 → children[0] 是 internal (a,b)
+  let t = @src.skbio_tree_read("((a,b),c);")
+  let out = t.ladderize(ascending=false)
+  assert_true(out.children[0].is_tip() is false)
+  assert_true(out.children[1].is_tip())
+}
+
+///|
+test "skbio_ladderize_deep_and_stable" {
+  // 嵌套：root [internal((a,b),c) 3叶, d 1叶] → 升序 [d, internal]；
+  // internal 内部 [(a,b) 2叶, c 1叶] → 升序 [c, (a,b)]（深层递归）
+  let t = @src.skbio_tree_read("((a,b),c),d);")
+  let out = t.ladderize()
+  // 深层：root children 升序 [d(1叶), internal(3叶)]
+  assert_true(out.children[0].is_tip())
+  assert_true(out.children[0].name.unwrap() == "d")
+  let internal = out.children[1]
+  assert_true(internal.is_tip() is false)
+  // internal 内部升序 [c(1叶), (a,b)(2叶)]
+  assert_true(internal.children[0].name.unwrap() == "c")
+  assert_true(internal.children[1].is_tip() is false)
+  // 深层稳定：两 tip 叶数相同 → 保持原序（x 先 y 后）
+  let t2 = @src.skbio_tree_read("(x,y);")
+  let out2 = t2.ladderize()
+  assert_true(out2.children[0].name.unwrap() == "x")
+  assert_true(out2.children[1].name.unwrap() == "y")
+}
+
+///|
+test "skbio_shear_partial" {
+  // ((a,b),c) keep [a]：b 剪、c 剪、a 保留——单子内部节点不折叠
+  // （教学级：scikit-bio shear 同样保留骨架）
+  let t = @src.skbio_tree_read("((a,b),c);")
+  let sheared = t.shear(["a"]).unwrap()
+  assert_eq(sheared.children.length(), 1)
+  let internal = sheared.children[0]
+  assert_true(internal.is_tip() is false)
+  assert_eq(internal.children.length(), 1)
+  assert_eq(internal.children[0].name.unwrap(), "a")
+}
+
+///|
+test "skbio_shear_none_and_full" {
+  // 全部 tips 被删 → None；全部保留 → 原树等价
+  let t = @src.skbio_tree_read("((a,b),c);")
+  assert_true(t.shear(["x"]) is None)
+  let full = t.shear(["a", "b", "c"]).unwrap()
+  assert_eq(full.children.length(), 2)
+}
+
+///|
+test "skbio_compare_subsets_anchors" {
+  // unrooted：((a,b),(c,d)) vs ((a,c),(b,d))——S1={ab} S2={ac}（规范化
+  // 后各 1 个非平凡 split）→ 单向 1（rfd 对称差 2 = 2×1）
+  let t1 = @src.skbio_tree_read("((a,b),(c,d));")
+  let t2 = @src.skbio_tree_read("((a,c),(b,d));")
+  assert_eq(t1.compare_subsets(t2), 1)
+  // rooted：{ab},{cd} vs {ac},{bd} → 单向 2（rfd rooted 4 = 2+2）
+  assert_eq(t1.compare_subsets(t2, rooted=true), 2)
+  // 同树 → 0
+  assert_eq(t1.compare_subsets(t1), 0)
+  // 叶集不等 → -1 哨兵
+  let t3 = @src.skbio_tree_read("((a,b),(c,e));")
+  assert_eq(t1.compare_subsets(t3), -1)
+}

@@ -976,3 +976,120 @@ pub fn skbio_dm_from_text(
   }
   (names, dm)
 }
+
+// ============================================================================
+// 第 42 项：DistanceMatrix 类形态（scikit-bio DistanceMatrix 对照——
+// ids + 对称矩阵三视图：index/name 取值 + condensed 上三角压缩）
+// ============================================================================
+
+///|
+/// scikit-bio `DistanceMatrix` 对照（第 42 项）：`ids` + symmetric matrix。
+/// Teaching-grade：无 hash 加速（O(1) 索引即数组直取，name 查找线性）、
+/// 不可变惯例（构造后只读）。
+pub(all) struct SkbioDistanceMatrix {
+  ids : Array[String]
+  matrix : Array[Array[Double]]
+}
+
+///|
+/// Construct with uniqueness validation：`ids` 重复 → None、`matrix` 非
+/// 方阵或行列数 ≠ ids.length → None（教学级哨兵）。对称性不强制（与
+/// scikit-bio 一致——上三角被视为权威）。
+pub fn skbio_distance_matrix_new(
+  ids : Array[String],
+  matrix : Array[Array[Double]],
+) -> SkbioDistanceMatrix? {
+  let n = ids.length()
+  if n == 0 || matrix.length() != n {
+    return None
+  }
+  let seen : Map[String, Bool] = Map([])
+  for s in ids {
+    match seen.get(s) {
+      Some(_) => {
+        return None
+      }
+      None => seen.set(s, true)
+    }
+  }
+  for i = 0; i < n; i = i + 1 {
+    if matrix[i].length() != n {
+      return None
+    }
+  }
+  Some({ ids, matrix })
+}
+
+///|
+/// Number of ids.
+pub fn SkbioDistanceMatrix::n(self : SkbioDistanceMatrix) -> Int32 {
+  self.ids.length()
+}
+
+///|
+/// Ids（副本只读用途）。
+pub fn SkbioDistanceMatrix::id_list(self : SkbioDistanceMatrix) -> Array[String] {
+  Array::from_iter(self.ids.iter())
+}
+
+///|
+/// Name → index（未注册 → None）。
+pub fn SkbioDistanceMatrix::index_of(
+  self : SkbioDistanceMatrix,
+  name : String,
+) -> Int32? {
+  for i = 0; i < self.ids.length(); i = i + 1 {
+    if self.ids[i] == name {
+      return Some(i)
+    }
+  }
+  None
+}
+
+///|
+/// Distance by indices（越界 → None）。
+pub fn SkbioDistanceMatrix::get(
+  self : SkbioDistanceMatrix,
+  i : Int32,
+  j : Int32,
+) -> Double? {
+  let n = self.ids.length()
+  if i < 0 || j < 0 || i >= n || j >= n {
+    return None
+  }
+  Some(self.matrix[i][j])
+}
+
+///|
+/// Distance by names（任一名字未注册 → None）。
+pub fn SkbioDistanceMatrix::get_by_names(
+  self : SkbioDistanceMatrix,
+  a : String,
+  b : String,
+) -> Double? {
+  let ia = match self.index_of(a) {
+    Some(i) => i
+    None => return None
+  }
+  let ib = match self.index_of(b) {
+    Some(j) => j
+    None => return None
+  }
+  Some(self.matrix[ia][ib])
+}
+
+///|
+/// Condensed upper-triangle form（行序：(0,1), (0,2), …, (0,n−1),
+/// (1,2), …）——长度 n·(n−1)/2。n < 2 → 空数组。
+pub fn SkbioDistanceMatrix::condensed(
+  self : SkbioDistanceMatrix,
+) -> Array[Double] {
+  let n = self.ids.length()
+  let out : Array[Double] = Array(capacity=0)
+  for i = 0; i < n; i = i + 1 {
+    for j = i + 1; j < n; j = j + 1 {
+      out.push(self.matrix[i][j])
+    }
+  }
+  out
+}

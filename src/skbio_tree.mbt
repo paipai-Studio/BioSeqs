@@ -117,13 +117,36 @@ fn skbio_parse_node(s : String, i : Int32) -> (SkbioNode, Int32) {
 /// Read a rooted Newick string into a `SkbioNode` tree (the `TreeNode.read`
 /// subset). Supports nested parentheses, comma-separated children, tip and
 /// internal-node labels, and `:branch-length` on every node.
+/// 第 42 项修复：顶层多子解析——`((a,b),c),d` 类 newick 的 root 有多个
+/// 顶层逗号分隔的子，parse_node 只解析第一个顶层子（剩余 ",d" 丢失）——
+/// 顶层循环收集全部子后合成虚拟 root（无名 length 0）。单顶层子 newick
+/// （如 "(a,b);"、"((a,b),(c,d));"）行为不变。
 pub fn skbio_tree_read(newick : String) -> SkbioNode {
   let s = newick.trim().replace(old=";", new="").to_owned()
   if s.length() == 0 {
     return SkbioNode::{ name: None, length: 0.0, children: [], }
   }
-  let (node, _) = skbio_parse_node(s, 0)
-  node
+  // 顶层多子循环（第 42 项修复）：parse_node 只解析第一个顶层子，
+  // 剩余顶层逗号子逐个收集——合成虚拟 root。
+  let children : Array[SkbioNode] = Array(capacity=0)
+  let mut pos = 0
+  let mut iter_guard = 0
+  while pos < s.length() && iter_guard < 100000 {
+    iter_guard = iter_guard + 1
+    let (c, nj) = skbio_parse_node(s, pos)
+    children.push(c)
+    pos = nj
+    if pos < s.length() && char_at(s, pos) == "," {
+      pos = pos + 1
+      continue
+    }
+    break
+  }
+  if children.length() == 1 {
+    return children[0]
+  }
+  // 多顶层子 → 虚拟 root（无名、length 0——newick 顶层多子惯例）
+  SkbioNode::new(None, 0.0, children)
 }
 
 ///|
@@ -541,4 +564,141 @@ pub fn SkbioNode::tip_tip_distances(
     matrix.push(row)
   }
   (leaves, matrix)
+}
+
+// ============================================================================
+// 第 42 项：TreeNode 高级操作（ladderize / shear / compare_subsets）
+// ============================================================================
+
+///|
+/// Subtree leaf count.
+fn skbio_node_leaf_count(node : SkbioNode) -> Int32 {
+  if node.is_tip() {
+    return 1
+  }
+  let mut cnt = 0
+  for ch in node.children {
+    cnt = cnt + skbio_node_leaf_count(ch)
+  }
+  cnt
+}
+
+///|
+/// String membership in an array（线性查找，小数组足够）.
+fn skbio_tree_str_in(arr : Array[String], s : String) -> Bool {
+  for x in arr {
+    if x == s {
+      return true
+    }
+  }
+  false
+}
+
+///|
+/// `TreeNode.ladderize` 对照（第 42 项）：递归 copy-on-write——每节点
+/// children 先各自 ladderize（深层优先），再按子树叶数排序（`ascending~`
+/// 默认 true = 少叶在前，scikit-bio ladderize(ascending=True) 对照；叶数
+/// 相同保持原序——稳定排序）。
+pub fn SkbioNode::ladderize(
+  self : SkbioNode,
+  ascending~ : Bool = true,
+) -> SkbioNode {
+  let new_children : Array[SkbioNode] = Array(capacity=0)
+  for ch in self.children {
+    new_children.push(ch.ladderize(ascending=ascending))
+  }
+  let pairs : Array[(Int32, SkbioNode)] = Array(capacity=0)
+  for ch in new_children {
+    pairs.push((skbio_node_leaf_count(ch), ch))
+  }
+  let idx : Array[Int32] = Array(capacity=0)
+  for i = 0; i < pairs.length(); i = i + 1 {
+    idx.push(i)
+  }
+  idx.sort_by(fn(a, b) {
+    let sa = pairs[a].0
+    let sb = pairs[b].0
+    let cmp = if sa < sb {
+      -1
+    } else if sa > sb {
+      1
+    } else {
+      0
+    }
+    if ascending {
+      cmp
+    } else {
+      -cmp
+    }
+  })
+  let sorted_ch : Array[SkbioNode] = Array(capacity=0)
+  for i = 0; i < idx.length(); i = i + 1 {
+    sorted_ch.push(pairs[idx[i]].1)
+  }
+  SkbioNode::new(self.name, self.length, sorted_ch)
+}
+
+///|
+/// `TreeNode.shear` 对照（第 42 项）：keep only tips whose names are in
+/// `keep`——叶名不在 keep → 剪除；内部节点 children 逐个 shear 后全空 →
+/// 剪除。**教学级不折叠单子内部节点**（scikit-bio shear 同样保留骨架，
+/// doc 声明）。全部 tips 被删 → None。
+pub fn SkbioNode::shear(
+  self : SkbioNode,
+  keep : Array[String],
+) -> SkbioNode? {
+  if self.is_tip() {
+    match self.name {
+      Some(nm) =>
+        if skbio_tree_str_in(keep, nm) {
+          return Some(self)
+        } else {
+          return None
+        }
+      None => return None
+    }
+  }
+  let new_children : Array[SkbioNode] = Array(capacity=0)
+  for ch in self.children {
+    match ch.shear(keep) {
+      Some(sub) => new_children.push(sub)
+      None => ()
+    }
+  }
+  if new_children.length() == 0 {
+    return None
+  }
+  Some(SkbioNode::new(self.name, self.length, new_children))
+}
+
+///|
+/// `TreeNode.compare_subsets` 对照（第 42 项）：单向 split 计数——self 的
+/// splits 中不在 other 的数量（compare_rfd 的对称差为双向 2·count）。
+/// Trees with different tip-name sets → −1（哨兵对齐 compare_rfd）。
+pub fn SkbioNode::compare_subsets(
+  self : SkbioNode,
+  other : SkbioNode,
+  rooted~ : Bool = false,
+) -> Int32 {
+  let s1 = skbio_tree_sorted_str(self.tips())
+  let s2 = skbio_tree_sorted_str(other.tips())
+  if s1.length() != s2.length() {
+    return -1
+  }
+  for i = 0; i < s1.length(); i = i + 1 {
+    if s1[i] != s2[i] {
+      return -1
+    }
+  }
+  let out1 : Map[String, Bool] = Map([])
+  let out2 : Map[String, Bool] = Map([])
+  let _ = skbio_node_splits(self, true, rooted, s1, out1)
+  let _ = skbio_node_splits(other, true, rooted, s1, out2)
+  let mut missing = 0
+  for (k, _) in out1 {
+    if out2.get(k) is None {
+      missing = missing + 1
+    }
+  }
+  missing
 }
