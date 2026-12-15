@@ -487,3 +487,107 @@ pub fn collapse_replicates(
     dispersions: dds.dispersions,
   }
 }
+
+// ===========================================================================
+// pooled size factors（scran computeSumFactors 对照）
+// ===========================================================================
+
+///|
+/// estimate_size_factors_pooled——scran computeSumFactors 教学级对照：
+/// 基因按几何均值降序分组，每池 pool_size 个基因（scran cells.in.pool 惯例），
+/// 每池对每样本聚合 ratio（池内 count/几何均值 比值的几何均值），样本
+/// size factor = 各池 ratio 的中位数，最后归一化均值 = 1（与
+/// estimate_size_factors 同惯例）。
+/// 池聚合动机（scran）：低计数基因的单基因 ratio 方差大，池级几何均值更稳；
+/// 按表达量排序分组使池内基因表达水平相近。
+/// 诚实声明：基因数 ≤ 2 时 median-of-ratios 本质不可识别（池退化为全基因，
+/// 任何估计器都无法从数据本身区分 size factor 与真实组间差异——2 基因
+/// 恒定锚基因被 4× 差异基因污染成假显著的探针实证，todo2 教训入档）；
+/// pool_size ≥ 基因数时退化为全基因单池聚合（仍比逐基因中位数稳健）。
+pub fn estimate_size_factors_pooled(
+  dds : DESeqDataSet,
+  pool_size~ : Int32 = 20,
+) -> DESeqDataSet {
+  let n_genes = dds.counts.length()
+  let n_samples = dds.col_names.length()
+  if n_genes == 0 || n_samples == 0 {
+    return dds
+  }
+  let geo_means : Array[Double] = Array(capacity=0)
+  for i = 0; i < n_genes; i = i + 1 {
+    let gene_counts : Array[Double] = Array(capacity=0)
+    for j = 0; j < n_samples; j = j + 1 {
+      gene_counts.push(dds.counts[i][j].to_double())
+    }
+    geo_means.push(stat_geometric_mean(gene_counts))
+  }
+  // 按几何均值降序（插入排序稳定，与 independent_filtering 同款）
+  let idx : Array[Int32] = Array(capacity=0)
+  for i = 0; i < n_genes; i = i + 1 {
+    idx.push(i)
+  }
+  for a = 1; a < n_genes; a = a + 1 {
+    let key = idx[a]
+    let key_v = geo_means[key]
+    let mut b = a - 1
+    while b >= 0 && geo_means[idx[b]] < key_v {
+      idx[b + 1] = idx[b]
+      b = b - 1
+    }
+    idx[b + 1] = key
+  }
+  let ps = if pool_size < 1 { 1 } else { pool_size }
+  let n_pools = (n_genes + ps - 1) / ps
+  // 池级 ratio 矩阵 [pool][sample]
+  let pool_matrix : Array[Array[Double]] = Array(capacity=0)
+  for p = 0; p < n_pools; p = p + 1 {
+    pool_matrix.push(Array::make(n_samples, 1.0))
+  }
+  let mut start = 0
+  let mut pool_idx = 0
+  while start < n_genes {
+    let end = if start + ps < n_genes { start + ps } else { n_genes }
+    for j = 0; j < n_samples; j = j + 1 {
+      let ratios : Array[Double] = Array(capacity=0)
+      for k = start; k < end; k = k + 1 {
+        let gi = idx[k]
+        if geo_means[gi] > 0.0 && dds.counts[gi][j] > 0 {
+          ratios.push(dds.counts[gi][j].to_double() / geo_means[gi])
+        }
+      }
+      pool_matrix[pool_idx][j] = if ratios.length() > 0 {
+        stat_geometric_mean(ratios)
+      } else {
+        1.0
+      }
+    }
+    start = start + ps
+    pool_idx = pool_idx + 1
+  }
+  // 样本 sf = 池维度中位数 → 归一化均值 1
+  let sfs : Array[Double] = Array(capacity=0)
+  for j = 0; j < n_samples; j = j + 1 {
+    let col : Array[Double] = Array(capacity=0)
+    for p = 0; p < n_pools; p = p + 1 {
+      col.push(pool_matrix[p][j])
+    }
+    sfs.push(stat_median(col))
+  }
+  let mut mean_sf = 0.0
+  for sf in sfs {
+    mean_sf = mean_sf + sf
+  }
+  mean_sf = mean_sf / n_samples.to_double()
+  let norm_sf : Array[Double] = Array(capacity=0)
+  for sf in sfs {
+    norm_sf.push(sf / mean_sf)
+  }
+  DESeqDataSet::{
+    counts: dds.counts,
+    row_names: dds.row_names,
+    col_names: dds.col_names,
+    design: dds.design,
+    size_factors: norm_sf,
+    dispersions: dds.dispersions,
+  }
+}

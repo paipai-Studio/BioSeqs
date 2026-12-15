@@ -420,3 +420,53 @@ test "test_deseq_strong_signal_significant" {
   // log2FC 方向与量级（2.5× → log2 ~1.3，含 0 计数样本组均值比更陡）
   assert_true(res.log2_fold_change[0] > 0.5)
 }
+
+///|
+test "test_estimate_size_factors_pooled_anchor" {
+  // 手算锚点：[[100,200],[400,800]] → geo [141.42,565.69] → ratios 全 [0.7071,1.4142]
+  // 单池聚合（默认 pool_size=20 ≥ 2 基因）→ pool_ratio [0.7071,1.4142]
+  // → 归一 [0.6667,1.3333]
+  let counts : Array[Array[Int32]] = Array(capacity=0)
+  counts.push([100, 200])
+  counts.push([400, 800])
+  let dds = @src.DESeqDataSet::new(counts, ["A", "B"], ["S1", "S2"], [
+    [1.0, 0.0],
+    [1.0, 1.0],
+  ])
+  let pooled = @src.estimate_size_factors_pooled(dds)
+  assert_eq(pooled.size_factors.length(), 2)
+  let s0 = pooled.size_factors[0]
+  let s1 = pooled.size_factors[1]
+  let d0 = if s0 > 0.66667 { s0 - 0.66667 } else { 0.66667 - s0 }
+  assert_true(d0 < 0.001)
+  let d1 = if s1 > 1.33333 { s1 - 1.33333 } else { 1.33333 - s1 }
+  assert_true(d1 < 0.001)
+}
+
+///|
+test "test_estimate_size_factors_pooled_multi_pool" {
+  // 12 基因全 2× 比例 + pool_size=7 → 2 池（ceil(12/7)）→ 池级中位数
+  // → sf [0.6667,1.3333]：比值 2、归一均值 1
+  let counts : Array[Array[Int32]] = Array(capacity=0)
+  let rows : Array[String] = Array(capacity=0)
+  for g = 0; g < 12; g = g + 1 {
+    counts.push([(g + 1) * 10, (g + 1) * 20])
+    rows.push("G\{g}")
+  }
+  let dds = @src.DESeqDataSet::new(counts, rows, ["S1", "S2"], [
+    [1.0, 0.0],
+    [1.0, 1.0],
+  ])
+  let pooled = @src.estimate_size_factors_pooled(dds, pool_size=7)
+  assert_eq(pooled.size_factors.length(), 2)
+  let s0 = pooled.size_factors[0]
+  let s1 = pooled.size_factors[1]
+  let ratio_err = if s1 > 2.0 * s0 { s1 - 2.0 * s0 } else { 2.0 * s0 - s1 }
+  assert_true(ratio_err < 0.001)
+  let sum_err = if s0 + s1 > 2.0 { s0 + s1 - 2.0 } else { 2.0 - s0 - s1 }
+  assert_true(sum_err < 0.001)
+  // 容错：空 counts 原样返回
+  let empty = @src.DESeqDataSet::new([], [], [], [])
+  let same = @src.estimate_size_factors_pooled(empty)
+  assert_eq(same.counts.length(), 0)
+}

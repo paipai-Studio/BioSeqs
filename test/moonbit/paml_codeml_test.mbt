@@ -650,3 +650,35 @@ test "codeml results reject incomplete pairwise estimate" {
     "t=0.1 S=10 N=20 dN/dS=0.5 dN=0.01\n",
   )
 }
+
+///|
+test "codeml chi2 parse official layout" {
+  // 官方 Chi2.txt 布局：标题/空行跳过，数字行 "2Δℓ df P" 逐条解析
+  let chi2 = @src.codeml_chi2_parse(
+    "Chi-square calculator\n" +
+    "(Chi-square test for dN/dS models)\n" +
+    "\n" +
+    " 6.5285 1 0.01063\n" +
+    " 0.1234 2 0.94009\n",
+  )
+  assert_eq(chi2.entries.length(), 2)
+  let s0 = chi2.entries[0].statistic
+  let e0 = if s0 > 6.5285 { s0 - 6.5285 } else { 6.5285 - s0 }
+  assert_true(e0 < 0.0001)
+  assert_eq(chi2.entries[0].df, 1)
+  let p0 = chi2.entries[0].p_value
+  let ep = if p0 > 0.01063 { p0 - 0.01063 } else { 0.01063 - p0 }
+  assert_true(ep < 0.0001)
+  assert_eq(chi2.entries[1].df, 2)
+  let s1 = chi2.entries[1].statistic
+  let e1 = if s1 > 0.1234 { s1 - 0.1234 } else { 0.1234 - s1 }
+  assert_true(e1 < 0.0001)
+}
+
+///|
+test "codeml chi2 parse tolerant" {
+  // 空文件 → 空 entries；数字数 < 3 的行跳过（标题/残缺行容错）
+  assert_eq(@src.codeml_chi2_parse("").entries.length(), 0)
+  let partial = @src.codeml_chi2_parse("only two 1.0 2\n")
+  assert_eq(partial.entries.length(), 0)
+}

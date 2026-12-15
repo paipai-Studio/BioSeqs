@@ -1771,3 +1771,71 @@ pub fn BioApiServer::handle_raw(self : BioApiServer, raw : String) -> String {
     None => web_render_response(web_json_err(400, "malformed http request"))
   }
 }
+
+// ===========================================================================
+// 公开响应构造与便捷注册 API（todo4 扩展）
+// ===========================================================================
+
+///|
+/// JSON 响应构造——私有 web_json_ok 的公开正式 API（外部管线直接构造）。
+pub fn web_json_response(status~ : Int32, value~ : JsonValue) -> WebResponse {
+  { status, content_type: "application/json", body: json_to_string(value), }
+}
+
+///|
+/// JSON 错误响应——私有 web_json_err 的公开正式 API：
+/// body = {"error": message}。
+pub fn web_json_error(status~ : Int32, message~ : String) -> WebResponse {
+  let obj : Map[String, JsonValue] = Map([("error", JsonStr(message))])
+  {
+    status,
+    content_type: "application/json",
+    body: json_to_string(JsonObj(obj)),
+  }
+}
+
+///|
+/// query 便捷取值——键缺失或值为空串时回退 default（查询参数可选化）。
+pub fn web_query_get_or(
+  req : WebRequest,
+  key~ : String,
+  default~ : String,
+) -> String {
+  match req.query.get(key) {
+    Some(v) => if v == "" { default } else { v }
+    None => default
+  }
+}
+
+///|
+/// 便捷注册 GET 路由（register_route 糖）。
+pub fn BioApiServer::register_get(
+  self : BioApiServer,
+  path~ : String,
+  handler~ : (WebRequest) -> WebResponse,
+) -> Unit {
+  self.register_route(http_method="GET", path~, handler~)
+}
+
+///|
+/// 便捷注册 POST 路由（register_route 糖）。
+pub fn BioApiServer::register_post(
+  self : BioApiServer,
+  path~ : String,
+  handler~ : (WebRequest) -> WebResponse,
+) -> Unit {
+  self.register_route(http_method="POST", path~, handler~)
+}
+
+///|
+/// CORS preflight 预设路由（OPTIONS → 204 空体）。教学级诚实声明：
+/// WebResponse 结构无 headers 字段，真实 CORS 响应头透传依赖部署层网关/
+/// 代理，本端点仅提供 preflight 探测的 204 快速应答。
+pub fn BioApiServer::register_cors_preflight(
+  self : BioApiServer,
+  path~ : String,
+) -> Unit {
+  self.register_route(http_method="OPTIONS", path~, handler=fn(_req) {
+    { status: 204, content_type: "text/plain", body: "", }
+  })
+}

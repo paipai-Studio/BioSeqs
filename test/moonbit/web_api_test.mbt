@@ -647,3 +647,50 @@ test "web_path_plus_is_literal" {
     None => abort("should parse")
   }
 }
+
+///|
+test "web_json_response_error_helpers" {
+  // 公开 JSON 响应构造（私有 web_json_ok/web_json_err 的正式 API 化）
+  let ok = @src.web_json_response(status=200, value=JsonStr("data"))
+  assert_eq(ok.status, 200)
+  assert_eq(ok.content_type, "application/json")
+  assert_true(ok.body.contains("data"))
+  let err = @src.web_json_error(status=404, message="gene not found")
+  assert_eq(err.status, 404)
+  assert_eq(err.content_type, "application/json")
+  assert_true(err.body.contains("error"))
+  assert_true(err.body.contains("gene not found"))
+}
+
+///|
+test "web_query_get_or" {
+  match
+    @src.web_parse_request("GET /api/x?gene=BRCA1&empty= HTTP/1.1\r\n\r\n") {
+    Some(req) => {
+      assert_eq(@src.web_query_get_or(req, key="gene", default="none"), "BRCA1")
+      assert_eq(@src.web_query_get_or(req, key="empty", default="d"), "d")
+      assert_eq(
+        @src.web_query_get_or(req, key="absent", default="dflt"),
+        "dflt",
+      )
+    }
+    None => abort("should parse")
+  }
+}
+
+///|
+test "register_get_post_cors_preflight" {
+  let srv = @src.BioApiServer::new()
+  @src.BioApiServer::register_get(srv, path="/api/demo", handler=fn(_req) {
+    @src.web_json_response(status=200, value=JsonStr("hit"))
+  })
+  // GET 命中便捷注册路由
+  assert_true(srv.handle_raw("GET /api/demo HTTP/1.1\r\n\r\n").contains("200"))
+  // POST 到仅 GET 路由 → 405
+  assert_true(srv.handle_raw("POST /api/demo HTTP/1.1\r\n\r\n").contains("405"))
+  // preflight 注册后 OPTIONS → 204
+  @src.BioApiServer::register_cors_preflight(srv, path="/api/demo")
+  assert_true(
+    srv.handle_raw("OPTIONS /api/demo HTTP/1.1\r\n\r\n").contains("204"),
+  )
+}
