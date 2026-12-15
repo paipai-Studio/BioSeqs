@@ -605,7 +605,7 @@ pub fn SkbioNode::ladderize(
 ) -> SkbioNode {
   let new_children : Array[SkbioNode] = Array(capacity=0)
   for ch in self.children {
-    new_children.push(ch.ladderize(ascending=ascending))
+    new_children.push(ch.ladderize(ascending~))
   }
   let pairs : Array[(Int32, SkbioNode)] = Array(capacity=0)
   for ch in new_children {
@@ -618,13 +618,7 @@ pub fn SkbioNode::ladderize(
   idx.sort_by(fn(a, b) {
     let sa = pairs[a].0
     let sb = pairs[b].0
-    let cmp = if sa < sb {
-      -1
-    } else if sa > sb {
-      1
-    } else {
-      0
-    }
+    let cmp = if sa < sb { -1 } else if sa > sb { 1 } else { 0 }
     if ascending {
       cmp
     } else {
@@ -643,10 +637,7 @@ pub fn SkbioNode::ladderize(
 /// `keep`——叶名不在 keep → 剪除；内部节点 children 逐个 shear 后全空 →
 /// 剪除。**教学级不折叠单子内部节点**（scikit-bio shear 同样保留骨架，
 /// doc 声明）。全部 tips 被删 → None。
-pub fn SkbioNode::shear(
-  self : SkbioNode,
-  keep : Array[String],
-) -> SkbioNode? {
+pub fn SkbioNode::shear(self : SkbioNode, keep : Array[String]) -> SkbioNode? {
   if self.is_tip() {
     match self.name {
       Some(nm) =>

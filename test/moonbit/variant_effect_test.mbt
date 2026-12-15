@@ -103,14 +103,14 @@ test "vep_hgvs_genomic" {
 test "vep_region_classify_anchors" {
   let exons = [(10, 20), (30, 40)]
   // exon 内
-  assert_eq(@src.vep_region_classify(15, exons=exons), "exon")
-  assert_eq(@src.vep_region_classify(10, exons=exons), "exon")
-  assert_eq(@src.vep_region_classify(40, exons=exons), "exon")
+  assert_eq(@src.vep_region_classify(15, exons~), "exon")
+  assert_eq(@src.vep_region_classify(10, exons~), "exon")
+  assert_eq(@src.vep_region_classify(40, exons~), "exon")
   // intron（两 exon 之间）
-  assert_eq(@src.vep_region_classify(25, exons=exons), "intron")
+  assert_eq(@src.vep_region_classify(25, exons~), "intron")
   // upstream / downstream
-  assert_eq(@src.vep_region_classify(5, exons=exons), "upstream")
-  assert_eq(@src.vep_region_classify(45, exons=exons), "downstream")
+  assert_eq(@src.vep_region_classify(5, exons~), "upstream")
+  assert_eq(@src.vep_region_classify(45, exons~), "downstream")
   // 空 exons → intergenic
   let empty : Array[(Int32, Int32)] = []
   assert_eq(@src.vep_region_classify(15, exons=empty), "intergenic")

@@ -184,7 +184,11 @@ pub fn vep_annotate_snv(
     codon_offset: codon_off,
     aa_pos,
     aa_ref,
-    aa_alt: if kind is Nonsense { "" } else { aa_one_alt },
+    aa_alt: if kind is Nonsense {
+      ""
+    } else {
+      aa_one_alt
+    },
   })
 }
 

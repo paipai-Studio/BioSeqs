@@ -1006,9 +1006,7 @@ pub fn skbio_distance_matrix_new(
   let seen : Map[String, Bool] = Map([])
   for s in ids {
     match seen.get(s) {
-      Some(_) => {
-        return None
-      }
+      Some(_) => return None
       None => seen.set(s, true)
     }
   }
@@ -1017,7 +1015,7 @@ pub fn skbio_distance_matrix_new(
       return None
     }
   }
-  Some({ ids, matrix })
+  Some({ ids, matrix, })
 }
 
 ///|
@@ -1028,7 +1026,9 @@ pub fn SkbioDistanceMatrix::n(self : SkbioDistanceMatrix) -> Int32 {
 
 ///|
 /// Ids（副本只读用途）。
-pub fn SkbioDistanceMatrix::id_list(self : SkbioDistanceMatrix) -> Array[String] {
+pub fn SkbioDistanceMatrix::id_list(
+  self : SkbioDistanceMatrix,
+) -> Array[String] {
   Array::from_iter(self.ids.iter())
 }
 

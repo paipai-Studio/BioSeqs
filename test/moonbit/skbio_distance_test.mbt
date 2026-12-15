@@ -219,7 +219,9 @@ test "skbio_distance_matrix_get_anchors" {
   assert_eq(dm.index_of("b").unwrap(), 1)
   assert_true(dm.index_of("z") is None)
   // name 取值
-  assert_true(@moonbit.assert_num_close(dm.get_by_names("c", "a").unwrap(), 2.0, 1.0e-12))
+  assert_true(
+    @moonbit.assert_num_close(dm.get_by_names("c", "a").unwrap(), 2.0, 1.0e-12),
+  )
   assert_true(dm.get_by_names("a", "z") is None)
 }
 
