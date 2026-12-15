@@ -343,3 +343,80 @@ test "test_collapse_replicates" {
   ])
   assert_eq(bad2.col_names.length(), 6)
 }
+
+///|
+test "test_estimate_dispersions_within_group" {
+  // 组间 4× + 组内恒定 → 分散度应基于组内（α 为负夹下限），不混入组间差异
+  // 手算：norm 全等 2500 → 组内 var=0 → α<0 → 夹 0.001 → prior 收缩后 ~0.001
+  // （修复前全样本 var_obs 把 4× 组间差异算进方差 → disp 巨大）
+  let counts : Array[Array[Int32]] = Array(capacity=0)
+  counts.push([1000, 1000, 1000, 4000, 4000, 4000])
+  let dds = @src.DESeqDataSet::new(
+    counts,
+    ["GeneA"],
+    ["C1", "C2", "C3", "T1", "T2", "T3"],
+    [[1.0, 0.0], [1.0, 0.0], [1.0, 0.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0]],
+  )
+  let dds2 = @src.estimate_dispersions(@src.estimate_size_factors(dds))
+  assert_true(dds2.dispersions[0] < 0.05)
+}
+
+///|
+test "test_deseq_overdispersed_signal" {
+  // 组内 CV~10% + 组间 4× → Wald p 应显著（修复前探针 p=0.9997 反向不显著）
+  // 一上一下两个 4× 基因：对 size factor 的影响对称抵消（2 基因数据下
+  // median-of-ratios 退化为均值，恒定锚基因会被污染成假显著——探针实证）
+  let counts : Array[Array[Int32]] = Array(capacity=0)
+  counts.push([1000, 1100, 900, 4000, 4400, 3600])
+  counts.push([4000, 4400, 3600, 1000, 1100, 900])
+  let dds = @src.DESeqDataSet::new(
+    counts,
+    ["Up", "Down"],
+    ["C1", "C2", "C3", "T1", "T2", "T3"],
+    [[1.0, 0.0], [1.0, 0.0], [1.0, 0.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0]],
+  )
+  let dds2 = @src.estimate_dispersions(@src.estimate_size_factors(dds))
+  let res = @src.deseq(dds2)
+  // 4× 上调显著（手算：sf 归一 [1,1.1,0.9,1,1.1,0.9] → norm 完美 →
+  // disp 夹下限 → SE~0.02 → z~64 → p=0）
+  assert_true(res.p_value[0] < 0.05)
+  // 4× 下调同样真显著（方向相反）
+  assert_true(res.p_value[1] < 0.05)
+  // log2FC 方向相反且量级正确（4× → log2=2，size factor 未吃掉效应）
+  assert_true(res.log2_fold_change[0] > 1.5)
+  assert_true(res.log2_fold_change[1] < -1.5)
+}
+
+///|
+test "test_deseq_low_count_null" {
+  // 低计数无差异（1/2 交替）→ NB GLM 权重降权后应不显著
+  // （修复前 log 域 OLS 无权重 → log(1) vs log(2) 被放大成假显著 p~1e-14）
+  let counts : Array[Array[Int32]] = Array(capacity=0)
+  counts.push([1, 2, 1, 2, 1, 2])
+  counts.push([2, 1, 2, 1, 2, 1])
+  let dds = @src.DESeqDataSet::new(
+    counts,
+    ["LoA", "LoB"],
+    ["C1", "C2", "C3", "T1", "T2", "T3"],
+    [[1.0, 0.0], [1.0, 0.0], [1.0, 0.0], [1.0, 1.0], [1.0, 1.0], [1.0, 1.0]],
+  )
+  let dds2 = @src.estimate_dispersions(@src.estimate_size_factors(dds))
+  let res = @src.deseq(dds2)
+  // 组均值比 log(1.25)=0.22 → disp 大 → SE 大 → z~0.45 → p~0.65
+  assert_true(res.p_value[0] > 0.05)
+  assert_true(res.p_value[1] > 0.05)
+}
+
+///|
+test "test_deseq_strong_signal_significant" {
+  // sample 数据 GeneA 2.5× → 修复后应显著（修复前 Wald p=0.658）
+  // GeneK（fold=1.0 恒定）应不显著
+  let dds = @src.sample_deseq_dataset()
+  let dds_sf = @src.estimate_size_factors(dds)
+  let dds_disp = @src.estimate_dispersions(dds_sf)
+  let res = @src.deseq(dds_disp)
+  assert_true(res.p_value[0] < 0.05)
+  assert_true(res.p_value[10] > 0.05)
+  // log2FC 方向与量级（2.5× → log2 ~1.3，含 0 计数样本组均值比更陡）
+  assert_true(res.log2_fold_change[0] > 0.5)
+}
