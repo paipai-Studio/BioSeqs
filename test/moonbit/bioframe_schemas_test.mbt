@@ -124,3 +124,43 @@ test "bf_rows_to_intervals: empty → empty" {
   let ivs = @src.bf_rows_to_intervals([], [])
   assert_eq(ivs.length(), 0)
 }
+
+// ---- bf_is_chrom_dtype_identifier ------------------------------------------
+
+///|
+test "bf_is_chrom_dtype_identifier: object family accepted" {
+  assert_true(@src.bf_is_chrom_dtype_identifier("object"))
+  assert_true(@src.bf_is_chrom_dtype_identifier("O"))
+}
+
+///|
+test "bf_is_chrom_dtype_identifier: string family accepted" {
+  assert_true(@src.bf_is_chrom_dtype_identifier("str"))
+  assert_true(@src.bf_is_chrom_dtype_identifier("string"))
+  assert_true(@src.bf_is_chrom_dtype_identifier("string[pyarrow]"))
+  assert_true(@src.bf_is_chrom_dtype_identifier("unicode"))
+  assert_true(@src.bf_is_chrom_dtype_identifier("bytes"))
+}
+
+///|
+test "bf_is_chrom_dtype_identifier: numpy U{n}/S{n} single-letter forms accepted" {
+  assert_true(@src.bf_is_chrom_dtype_identifier("U10"))
+  assert_true(@src.bf_is_chrom_dtype_identifier("S10"))
+}
+
+///|
+test "bf_is_chrom_dtype_identifier: categorical family accepted" {
+  assert_true(@src.bf_is_chrom_dtype_identifier("category"))
+  assert_true(@src.bf_is_chrom_dtype_identifier("categorical"))
+  assert_true(@src.bf_is_chrom_dtype_identifier("CategoricalDtype"))
+}
+
+///|
+test "bf_is_chrom_dtype_identifier: numeric dtypes rejected" {
+  assert_true(!@src.bf_is_chrom_dtype_identifier("int64"))
+  assert_true(!@src.bf_is_chrom_dtype_identifier("uint8"))
+  assert_true(!@src.bf_is_chrom_dtype_identifier("float32"))
+  assert_true(!@src.bf_is_chrom_dtype_identifier("bool"))
+  assert_true(!@src.bf_is_chrom_dtype_identifier("datetime64"))
+  assert_true(!@src.bf_is_chrom_dtype_identifier("timedelta64"))
+}
