@@ -372,3 +372,156 @@ pub fn bf_frac_mapped(
   }
   out
 }
+
+// ================================================================
+// pair_by_distance (official bioframe.extras.pair_by_distance)
+// ================================================================
+
+///|
+/// One paired-interval result of `bf_pair_by_distance`.
+pub struct BfPairDistance {
+  /// First (upstream) interval of the pair.
+  left : BedInterval
+  /// Second (downstream) interval of the pair.
+  right : BedInterval
+  /// Original input index of the first interval.
+  index_1 : Int32
+  /// Original input index of the second interval.
+  index_2 : Int32
+  /// `|index_1 - index_2| - 1` on the original input order (matches the
+  /// official implementation, which computes intervening counts from the
+  /// pre-sort pandas index).
+  intervening : Int32
+}
+
+///|
+/// Bioframe equivalent: `pair_by_distance` (extras).
+///
+/// From an array of genomic intervals, find all unique pairs whose reference
+/// distance `d` satisfies `min_sep < d < max_sep` (strict open interval,
+/// matching the official probe-overlap semantics).  The reference is the
+/// interval midpoint for `relative_to="midpoints"` (default) or the
+/// inter-interval gap (`end` of the left interval to `start` of the right)
+/// for `relative_to="endpoints"`.  Pairs are always on the same chromosome,
+/// and the first interval of each pair is upstream of the second.
+///
+/// `intervening` is `|index_1 - index_2| - 1` on the *original input* order,
+/// and pairs are filtered to
+/// `min_intervening <= intervening <= max_intervening` (`max_intervening`
+/// defaults to `len - 1` when left at the -1 sentinel).
+///
+/// Teaching-level differences from the official implementation: parameter
+/// validation failures (min_sep >= max_sep, negative bounds, unknown
+/// relative_to) return `None` instead of raising ValueError; the output
+/// always carries the original indices (official `return_index=False` drops
+/// them); the `suffixes`/`cols` knobs are not modeled and `keep_order`
+/// sorts the output by (index_1, index_2).  Pair search is O(n^2) where the
+/// official uses an interval overlap.
+pub fn bf_pair_by_distance(
+  intervals : Array[BedInterval],
+  min_sep : Int32,
+  max_sep : Int32,
+  min_intervening~ : Int32 = 0,
+  max_intervening~ : Int32 = -1,
+  relative_to~ : String = "midpoints",
+  keep_order~ : Bool = false,
+) -> Array[BfPairDistance]? {
+  if min_sep >= max_sep {
+    return None
+  }
+  if min_sep < 0 {
+    return None
+  }
+  if relative_to != "midpoints" && relative_to != "endpoints" {
+    return None
+  }
+  if min_intervening < 0 {
+    return None
+  }
+  let max_interv = if max_intervening < 0 {
+    intervals.length() - 1
+  } else {
+    max_intervening
+  }
+  if min_intervening > max_interv {
+    return None
+  }
+  // Sort by (chrom, start, end), remembering the original input index.
+  let order : Array[(Int32, BedInterval)] = []
+  let mut i : Int32 = 0
+  for iv in intervals {
+    order.push((i, iv))
+    i = i + 1
+  }
+  order.sort_by(fn(a, b) { bf_pair_cmp_interval(a.1, b.1) })
+  // Reference coordinates of each (sorted) interval.  In the official probe
+  // construction the right probe of an interval uses its midpoint (or `end`),
+  // while the left probe uses its midpoint (or `start`), so endpoints mode
+  // needs two references per interval.
+  let n = order.length()
+  let ref_right : Array[Int32] = Array::make(n, 0)
+  let ref_left : Array[Int32] = Array::make(n, 0)
+  for k = 0; k < n; k = k + 1 {
+    let iv = order[k].1
+    if relative_to == "endpoints" {
+      ref_right[k] = iv.end
+      ref_left[k] = iv.start
+    } else {
+      let mid = (iv.start + iv.end) / 2
+      ref_right[k] = mid
+      ref_left[k] = mid
+    }
+  }
+  let out : Array[BfPairDistance] = []
+  for a = 0; a < n; a = a + 1 {
+    let ia = order[a]
+    for b = a + 1; b < n; b = b + 1 {
+      let ib = order[b]
+      if ia.1.chrom != ib.1.chrom {
+        continue
+      }
+      let d = ref_left[b] - ref_right[a]
+      if d <= min_sep || d >= max_sep {
+        continue
+      }
+      let intervening = if ia.0 < ib.0 {
+        ib.0 - ia.0 - 1
+      } else {
+        ia.0 - ib.0 - 1
+      }
+      if intervening < min_intervening || intervening > max_interv {
+        continue
+      }
+      out.push({
+        left: ia.1,
+        right: ib.1,
+        index_1: ia.0,
+        index_2: ib.0,
+        intervening,
+      })
+    }
+  }
+  if keep_order {
+    out.sort_by(fn(a : BfPairDistance, b : BfPairDistance) -> Int32 {
+      if a.index_1 != b.index_1 {
+        a.index_1 - b.index_1
+      } else {
+        a.index_2 - b.index_2
+      }
+    })
+  }
+  Some(out)
+}
+
+///|
+/// Sort intervals by (chrom, start, end) for `bf_pair_by_distance`.
+fn bf_pair_cmp_interval(a : BedInterval, b : BedInterval) -> Int32 {
+  let c = a.chrom.compare(b.chrom)
+  if c != 0 {
+    return c
+  }
+  if a.start != b.start {
+    return a.start - b.start
+  }
+  a.end - b.end
+}
