@@ -3,6 +3,17 @@
 /// 库内 HMMER 域此前仅有 infernal_io/hhr 格式 I/O，Bio.HMM 的模型类与
 /// 解码算法零对照，本模块补齐。
 ///
+/// **与库内既有 HMM 模块的互补关系（第六轮全量审计补注交叉引用）**：
+///   - src/hmm.mbt：概率域实现（α/β 累乘）——含 Baum-Welch 训练、基因
+///     预测应用；长序列概率连乘有下溢风险
+///   - src/profile_hmm.mbt：Profile HMM（HMMER hmmbuild 对照域）
+///   - src/hmm_markov_model.mbt：MarkovModelBuilder 全家（转移/发射
+///     score/pseudocount/随机化七方法）
+///   - 本模块（biopython_hmm.mbt）：对数域数值稳定版（logsumexp 防
+///     下溢，Bio.HMM.viterbi 返回形态对照）+ 校验构造器六路拒绝 +
+///     posterior（forward-backward γ 合并）——真差异为数值域与后验，
+///     与概率域实现互补而非重复
+///
 /// 官方面：
 ///   - Bio.HMM.MarkovModel（状态/符号/初始/转移/发射概率容器）→ BioHmm
 ///   - Bio.HMM.viterbi(sequence, ...) → (log_likelihood, states)
@@ -10,8 +21,9 @@
 ///
 /// 教学级诚实声明：
 ///   - 全部 DP 在对数域（ln 概率，零概率用 -1e18 哨兵防 -inf NaN）
-///   - logsumexp 数值稳定求和；Baum-Welch 训练未实现（官方训练loop亦未
-///     公开导出），本面覆盖模型构造 + Viterbi 解码 + forward 似然 + 后验
+///   - logsumexp 数值稳定求和；Baum-Welch 训练在本模块未实现（官方
+///     Bio.HMM 无公开导出，库内概率域实现见 src/hmm.mbt），本面覆盖
+///     模型构造 + Viterbi 解码 + forward 似然 + 后验
 ///   - 经典 CpG 岛例（Durbin 书参数）为测试锚点
 
 // ===========================================================================
