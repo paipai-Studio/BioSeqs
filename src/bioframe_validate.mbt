@@ -254,3 +254,59 @@ pub fn bf_validate_or_raise(
     raise BfValidationError(errors[0])
   }
 }
+
+///|
+/// Bioframe equivalent: `is_cataloged`.
+///
+/// Tests if all region names in `view_region_names` (the values of a
+/// bedframe's `df_view_col` column, default 'view_region') are present
+/// in the view's `view_name_col` (the `name` field of each `BfViewRegion`).
+///
+/// Does not check that view region names are unique (matches official
+/// `is_cataloged` Notes). Empty `view_region_names` is vacuously true.
+///
+/// MoonBit mapping: the official `df[df_view_col]` column is passed as a
+/// separate `Array[String]` because `BedInterval` has no view_region field.
+pub fn bf_is_cataloged(
+  view_region_names : Array[String],
+  view : BfViewFrame,
+) -> Bool {
+  let name_map : Map[String, Bool] = Map([])
+  for vr in view.regions {
+    name_map[vr.name] = true
+  }
+  for name in view_region_names {
+    let found = match name_map.get(name) {
+      None => false
+      Some(_) => true
+    }
+    if !found {
+      return false
+    }
+  }
+  true
+}
+
+///|
+/// Bioframe equivalent: `is_cataloged(..., raise_errors=True)`.
+///
+/// Raises `BfValidationError` on the first region name that is not
+/// cataloged in the view.
+pub fn bf_is_cataloged_or_raise(
+  view_region_names : Array[String],
+  view : BfViewFrame,
+) -> Unit raise BfValidationError {
+  let name_map : Map[String, Bool] = Map([])
+  for vr in view.regions {
+    name_map[vr.name] = true
+  }
+  for name in view_region_names {
+    let found = match name_map.get(name) {
+      None => false
+      Some(_) => true
+    }
+    if !found {
+      raise BfValidationError("region '" + name + "' is not cataloged in view")
+    }
+  }
+}

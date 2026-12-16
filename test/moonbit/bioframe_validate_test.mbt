@@ -96,3 +96,69 @@ test "indexed ops ignore malformed A rows" {
   assert_eq(coverage[1], 0)
   assert_eq(coverage[2], 0)
 }
+
+///|
+/// Tests for bf_is_cataloged / bf_is_cataloged_or_raise (bioframe is_cataloged).
+
+///|
+test "bf_is_cataloged: empty view_region_names is vacuously true" {
+  let view = @src.bf_make_viewframe_regions([("chr1", "chr1", 0, 100)])
+  assert_true(@src.bf_is_cataloged([], view))
+}
+
+///|
+test "bf_is_cataloged: all names present returns true" {
+  let view = @src.bf_make_viewframe_regions([
+    ("chr1", "chr1", 0, 100),
+    ("chr2", "chr2", 0, 200),
+  ])
+  assert_true(@src.bf_is_cataloged(["chr1", "chr2"], view))
+}
+
+///|
+test "bf_is_cataloged: a name absent from view returns false" {
+  let view = @src.bf_make_viewframe_regions([
+    ("chr1", "chr1", 0, 100),
+    ("chr2", "chr2", 0, 200),
+  ])
+  assert_true(!@src.bf_is_cataloged(["chr1", "chr3"], view))
+}
+
+///|
+test "bf_is_cataloged: empty view with non-empty names returns false" {
+  let view = @src.bf_make_viewframe_regions([])
+  assert_true(!@src.bf_is_cataloged(["chr1"], view))
+}
+
+///|
+test "bf_is_cataloged: duplicate view names do not affect result (uniqueness not checked)" {
+  let view = @src.bf_make_viewframe_regions([
+    ("chr1", "chr1", 0, 50),
+    ("chr1", "chr1", 60, 100),
+  ])
+  assert_true(@src.bf_is_cataloged(["chr1"], view))
+}
+
+///|
+test "bf_is_cataloged_or_raise: raises on first uncataloged region" {
+  let view = @src.bf_make_viewframe_regions([("chr1", "chr1", 0, 100)])
+  let raised = try {
+    @src.bf_is_cataloged_or_raise(["chr3"], view)
+    false
+  } catch {
+    BfValidationError(_) => true
+  }
+  assert_true(raised)
+}
+
+///|
+test "bf_is_cataloged_or_raise: does not raise when all cataloged" {
+  let view = @src.bf_make_viewframe_regions([("chr1", "chr1", 0, 100)])
+  let ok : Bool = try {
+    @src.bf_is_cataloged_or_raise(["chr1"], view)
+    true
+  } catch {
+    BfValidationError(_) => false
+  }
+  assert_true(ok)
+}
