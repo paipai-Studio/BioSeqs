@@ -167,3 +167,18 @@ test "bf_parse_region: chrom-only and interval forms" {
     None => ()
   }
 }
+
+///|
+test "bf_to_ucsc_colorstring_tuple: RGB and RGBA tuple forms" {
+  assert_eq(@src.bf_to_ucsc_colorstring_tuple([1.0, 0.0, 0.0]), "255,0,0")
+  assert_eq(@src.bf_to_ucsc_colorstring_tuple([0.0, 1.0, 0.0]), "0,255,0")
+  assert_eq(@src.bf_to_ucsc_colorstring_tuple([0.0, 0.0, 1.0]), "0,0,255")
+  assert_eq(@src.bf_to_ucsc_colorstring_tuple([0.5, 0.5, 0.5]), "127,127,127")
+  assert_eq(@src.bf_to_ucsc_colorstring_tuple([1.0, 0.0, 0.0, 0.5]), "255,0,0")
+}
+
+///|
+test "bf_to_ucsc_colorstring_tuple: malformed length maps to 0" {
+  assert_eq(@src.bf_to_ucsc_colorstring_tuple([1.0, 0.0]), "0")
+  assert_eq(@src.bf_to_ucsc_colorstring_tuple([]), "0")
+}
