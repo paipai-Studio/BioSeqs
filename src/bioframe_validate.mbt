@@ -310,3 +310,83 @@ pub fn bf_is_cataloged_or_raise(
     }
   }
 }
+
+///|
+/// Bioframe equivalent: `is_viewframe`.
+///
+/// Checks that a viewframe is valid. This includes:
+/// - every region satisfies the bedframe requirements (non-empty chrom,
+///   non-negative start, end >= start)
+/// - every region has a non-empty name (the `view_name_col` column)
+/// - names in the view are unique
+/// - intervals are non-overlapping (within the same chromosome)
+///
+/// Empty viewframes are vacuously true. The overlap predicate matches
+/// `bf_is_overlapping` (`a.start < b.end && b.start < a.end`).
+pub fn bf_is_viewframe(view : BfViewFrame) -> Bool {
+  let names : Map[String, Bool] = Map([])
+  for vr in view.regions {
+    if vr.name.length() == 0 || vr.chrom.length() == 0 {
+      return false
+    }
+    if vr.start < 0 || vr.end < vr.start {
+      return false
+    }
+    match names.get(vr.name) {
+      None => names[vr.name] = true
+      Some(_) => return false
+    }
+  }
+  let regions = view.regions
+  for i = 0; i < regions.length(); i = i + 1 {
+    for j = i + 1; j < regions.length(); j = j + 1 {
+      let a = regions[i]
+      let b = regions[j]
+      if a.chrom == b.chrom && a.start < b.end && b.start < a.end {
+        return false
+      }
+    }
+  }
+  true
+}
+
+///|
+/// Bioframe equivalent: `is_viewframe(..., raise_errors=True)`.
+///
+/// Raises `BfValidationError` on the first violated viewframe property.
+pub fn bf_is_viewframe_or_raise(
+  view : BfViewFrame,
+) -> Unit raise BfValidationError {
+  let names : Map[String, Bool] = Map([])
+  for vr in view.regions {
+    if vr.name.length() == 0 {
+      raise BfValidationError("empty region name")
+    }
+    if vr.chrom.length() == 0 {
+      raise BfValidationError("empty chromosome in region '" + vr.name + "'")
+    }
+    if vr.start < 0 {
+      raise BfValidationError("start < 0 in region '" + vr.name + "'")
+    }
+    if vr.end < vr.start {
+      raise BfValidationError("end < start in region '" + vr.name + "'")
+    }
+    match names.get(vr.name) {
+      None => names[vr.name] = true
+      Some(_) =>
+        raise BfValidationError("duplicate view name '" + vr.name + "'")
+    }
+  }
+  let regions = view.regions
+  for i = 0; i < regions.length(); i = i + 1 {
+    for j = i + 1; j < regions.length(); j = j + 1 {
+      let a = regions[i]
+      let b = regions[j]
+      if a.chrom == b.chrom && a.start < b.end && b.start < a.end {
+        raise BfValidationError(
+          "overlapping regions '" + a.name + "' and '" + b.name + "'",
+        )
+      }
+    }
+  }
+}

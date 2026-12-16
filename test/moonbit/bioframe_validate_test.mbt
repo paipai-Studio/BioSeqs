@@ -162,3 +162,109 @@ test "bf_is_cataloged_or_raise: does not raise when all cataloged" {
   }
   assert_true(ok)
 }
+
+///|
+/// Tests for bf_is_viewframe / bf_is_viewframe_or_raise (bioframe is_viewframe).
+
+///|
+test "bf_is_viewframe: valid two-region viewframe" {
+  let view = @src.bf_make_viewframe_regions([
+    ("chr1", "chr1", 0, 100),
+    ("chr2", "chr2", 0, 200),
+  ])
+  assert_true(@src.bf_is_viewframe(view))
+}
+
+///|
+test "bf_is_viewframe: empty viewframe is vacuously true" {
+  let view = @src.bf_make_viewframe_regions([])
+  assert_true(@src.bf_is_viewframe(view))
+}
+
+///|
+test "bf_is_viewframe: adjacent same-chrom regions do not overlap" {
+  let view = @src.bf_make_viewframe_regions([
+    ("left", "chr1", 0, 50),
+    ("right", "chr1", 50, 100),
+  ])
+  assert_true(@src.bf_is_viewframe(view))
+}
+
+///|
+test "bf_is_viewframe: duplicate names rejected" {
+  let view = @src.bf_make_viewframe_regions([
+    ("chr1", "chr1", 0, 50),
+    ("chr1", "chr1", 60, 100),
+  ])
+  assert_true(!@src.bf_is_viewframe(view))
+}
+
+///|
+test "bf_is_viewframe: overlapping same-chrom regions rejected" {
+  let view = @src.bf_make_viewframe_regions([
+    ("a", "chr1", 0, 100),
+    ("b", "chr1", 50, 150),
+  ])
+  assert_true(!@src.bf_is_viewframe(view))
+}
+
+///|
+test "bf_is_viewframe: invalid coordinates rejected" {
+  let view = @src.bf_make_viewframe_regions([("chr1", "chr1", 100, 50)])
+  assert_true(!@src.bf_is_viewframe(view))
+  let neg = @src.bf_make_viewframe_regions([("chr1", "chr1", -5, 50)])
+  assert_true(!@src.bf_is_viewframe(neg))
+}
+
+///|
+test "bf_is_viewframe: empty chrom or name rejected" {
+  let view = @src.bf_make_viewframe_regions([("chr1", "", 0, 100)])
+  assert_true(!@src.bf_is_viewframe(view))
+  let no_name = @src.bf_make_viewframe_regions([("", "chr1", 0, 100)])
+  assert_true(!@src.bf_is_viewframe(no_name))
+}
+
+///|
+test "bf_is_viewframe_or_raise: raises on duplicate name" {
+  let view = @src.bf_make_viewframe_regions([
+    ("chr1", "chr1", 0, 50),
+    ("chr1", "chr1", 60, 100),
+  ])
+  let raised = try {
+    @src.bf_is_viewframe_or_raise(view)
+    false
+  } catch {
+    BfValidationError(_) => true
+  }
+  assert_true(raised)
+}
+
+///|
+test "bf_is_viewframe_or_raise: raises on overlapping regions" {
+  let view = @src.bf_make_viewframe_regions([
+    ("a", "chr1", 0, 100),
+    ("b", "chr1", 50, 150),
+  ])
+  let raised = try {
+    @src.bf_is_viewframe_or_raise(view)
+    false
+  } catch {
+    BfValidationError(_) => true
+  }
+  assert_true(raised)
+}
+
+///|
+test "bf_is_viewframe_or_raise: does not raise on valid viewframe" {
+  let view = @src.bf_make_viewframe_regions([
+    ("chr1", "chr1", 0, 100),
+    ("chr2", "chr2", 0, 200),
+  ])
+  let ok : Bool = try {
+    @src.bf_is_viewframe_or_raise(view)
+    true
+  } catch {
+    BfValidationError(_) => false
+  }
+  assert_true(ok)
+}
