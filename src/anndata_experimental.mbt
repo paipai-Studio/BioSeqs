@@ -381,3 +381,88 @@ pub fn AnnCollectionView::to_adata(self : AnnCollectionView) -> AnnData {
   }
   AnnData::new(x, obs_names, var_names)
 }
+
+// ================================================================
+// register_anndata_namespace (official anndata.experimental)
+// via scverse_misc.make_register_namespace_decorator(AnnData, "adata")
+// ================================================================
+
+///|
+/// A registered AnnData extension namespace — the MoonBit mapping of the
+/// official `AccessorNameSpace` descriptor machinery (scverse_misc
+/// `_extensions.py`): the namespace class instance is cached on the AnnData
+/// instance under `name` on first `adata.<name>` attribute access.
+pub struct AnnNamespace {
+  /// The attribute name under which the namespace is registered.
+  name : String
+  /// Method names exposed by the namespace class (MoonBit has no runtime
+  /// class registry, so the official namespace class is represented by the
+  /// list of its public method names).
+  methods : Array[String]
+  /// Number of times this name had been re-registered over an existing
+  /// custom namespace when this entry was produced (the official machinery
+  /// emits a UserWarning on each override instead).
+  overrides : Int32
+}
+
+///|
+/// Reserved namespace names — the MoonBit mapping of the official
+/// `reserved_namespaces = set(dir(AnnData))` snapshot: names already present
+/// on the AnnData surface cannot be overridden by a custom namespace.
+pub fn anndata_reserved_namespace_names() -> Array[String] {
+  [
+    "X", "obs", "var", "obsm", "varm", "obsp", "varp", "layers", "uns", "obs_names",
+    "var_names", "shape", "n_obs", "n_vars", "T", "write", "to_df", "subset", "copy",
+    "raw", "filename", "file", "is_view", "keys", "obs_column", "var_column", "x_matrix",
+  ]
+}
+
+///|
+/// Global registry of AnnData extension namespaces (the official machinery
+/// stores namespaces as class attributes on AnnData itself; MoonBit maps
+/// this class-level state to a package-level registry).
+let ann_namespace_registry : Map[String, AnnNamespace] = Map([])
+
+///|
+/// Register an extension namespace under `name` — MoonBit mapping of the
+/// official decorator `@register_anndata_namespace(name)` applied to a
+/// namespace class.  MoonBit has no runtime class registry or decorators,
+/// so the namespace class is represented by its public `methods` list.
+///
+/// Behavior alignment with the official machinery:
+/// - reserved names (already on the AnnData surface) return `None` — the
+///   official raises `AttributeError("cannot override reserved attribute")`
+/// - re-registering over an existing custom namespace succeeds with an
+///   incremented `overrides` count — the official emits a UserWarning
+/// - the official also validates the namespace class `__init__` signature
+///   (second parameter named `adata`, annotated AnnData, five error paths);
+///   MoonBit has no signature inspection, so this check is not modeled
+pub fn anndata_register_namespace(
+  name : String,
+  methods~ : Array[String] = [],
+) -> AnnNamespace? {
+  for reserved in anndata_reserved_namespace_names() {
+    if reserved == name {
+      return None
+    }
+  }
+  let overrides = match ann_namespace_registry.get(name) {
+    Some(existing) => existing.overrides + 1
+    None => 0
+  }
+  let copied : Array[String] = []
+  for m in methods {
+    copied.push(m)
+  }
+  let ns = AnnNamespace::{ name, methods: copied, overrides, }
+  ann_namespace_registry[name] = ns
+  Some(ns)
+}
+
+///|
+/// Look up a registered namespace by name — the MoonBit mapping of the
+/// `adata.<name>` attribute access that returns the namespace instance
+/// (cached on the instance after first access by the official descriptor).
+pub fn anndata_namespace(name : String) -> AnnNamespace? {
+  ann_namespace_registry.get(name)
+}

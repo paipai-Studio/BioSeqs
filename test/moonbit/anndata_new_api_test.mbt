@@ -449,3 +449,86 @@ test "AnnCollectionView_to_adata_out_of_range_obs_zero_fills" {
   assert_true(@moonbit.assert_num_close(x[0][0], 0.0, 1.0e-10))
   assert_true(@moonbit.assert_num_close(x[0][1], 0.0, 1.0e-10))
 }
+
+// ---- anndata_register_namespace (official anndata.experimental) ------------
+
+///|
+test "anndata_register_namespace: fresh registration and lookup" {
+  // 唯一名避免全局 registry 跨测试污染
+  let ns = @src.anndata_register_namespace("tools_regns_fresh", methods=[
+    "describe", "normalize",
+  ])
+  match ns {
+    Some(n) => {
+      assert_eq(n.name, "tools_regns_fresh")
+      assert_eq(n.methods.length(), 2)
+      assert_eq(n.methods[0], "describe")
+      assert_eq(n.methods[1], "normalize")
+      assert_eq(n.overrides, 0)
+    }
+    None => assert_true(false)
+  }
+  match @src.anndata_namespace("tools_regns_fresh") {
+    Some(n) => assert_eq(n.name, "tools_regns_fresh")
+    None => assert_true(false)
+  }
+}
+
+///|
+test "anndata_register_namespace: reserved names rejected" {
+  // 官方 AttributeError "cannot override reserved attribute"
+  match @src.anndata_register_namespace("X") {
+    Some(_) => assert_true(false)
+    None => assert_true(true)
+  }
+  match @src.anndata_register_namespace("obs") {
+    Some(_) => assert_true(false)
+    None => assert_true(true)
+  }
+  match @src.anndata_register_namespace("uns") {
+    Some(_) => assert_true(false)
+    None => assert_true(true)
+  }
+}
+
+///|
+test "anndata_register_namespace: re-registration increments overrides" {
+  let first = @src.anndata_register_namespace("tools_regns_re")
+  match first {
+    Some(n) => assert_eq(n.overrides, 0)
+    None => assert_true(false)
+  }
+  let second = @src.anndata_register_namespace("tools_regns_re", methods=["m1"])
+  match second {
+    Some(n) => {
+      assert_eq(n.overrides, 1)
+      assert_eq(n.methods.length(), 1)
+    }
+    None => assert_true(false)
+  }
+  let third = @src.anndata_register_namespace("tools_regns_re")
+  match third {
+    Some(n) => assert_eq(n.overrides, 2)
+    None => assert_true(false)
+  }
+}
+
+///|
+test "anndata_reserved_namespace_names: core AnnData surface" {
+  let reserved = @src.anndata_reserved_namespace_names()
+  assert_true(reserved.contains("X"))
+  assert_true(reserved.contains("obs"))
+  assert_true(reserved.contains("var"))
+  assert_true(reserved.contains("obsm"))
+  assert_true(reserved.contains("uns"))
+  assert_true(reserved.contains("n_obs"))
+  assert_true(reserved.contains("write"))
+}
+
+///|
+test "anndata_namespace: unregistered name returns None" {
+  match @src.anndata_namespace("never_registered_ns") {
+    Some(_) => assert_true(false)
+    None => assert_true(true)
+  }
+}
