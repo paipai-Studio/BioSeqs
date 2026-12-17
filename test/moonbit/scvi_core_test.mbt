@@ -417,3 +417,71 @@ test "scvi_data_read_10x_atac_shape_mismatch_returns_none" {
     None => assert_true(true)
   }
 }
+
+// ---- reads_to_fragments（official scvi.data.reads_to_fragments）-------------
+
+///|
+test "scvi_data_reads_to_fragments_ceil_half_anchor" {
+  // 官方公式 ceil(reads/2)：每片段 paired-end 两端各一 read
+  let ad = @src.AnnData::new([[1.0, 2.0, 5.0], [3.0, 0.0, 7.0]], ["c1", "c2"], [
+    "p1", "p2", "p3",
+  ])
+  match @src.scvi_data_reads_to_fragments(ad) {
+    Some(out) => {
+      // fragments layer 已添加
+      match out.layers.get("fragments") {
+        Some(f) => {
+          assert_eq(f.length(), 2)
+          assert_eq(f[0].length(), 3)
+          assert_true(f[0][0] == 1.0) // ceil(0.5)=1
+          assert_true(f[0][1] == 1.0) // ceil(1.0)=1
+          assert_true(f[0][2] == 3.0) // ceil(2.5)=3
+          assert_true(f[1][0] == 2.0) // ceil(1.5)=2
+          assert_true(f[1][1] == 0.0) // ceil(0.0)=0
+          assert_true(f[1][2] == 4.0) // ceil(3.5)=4
+        }
+        None => assert_true(false)
+      }
+      // 纯函数：原 AnnData 未被修改（官方 in-place 的教学级差异）
+      match ad.layers.get("fragments") {
+        Some(_) => assert_true(false)
+        None => assert_true(true)
+      }
+    }
+    None => assert_true(false)
+  }
+}
+
+///|
+test "scvi_data_reads_to_fragments_read_layer_and_missing" {
+  let ad = @src.AnnData::new([[4.0]], ["c1"], ["p1"])
+  ignore(ad.set_layer("counts", [[9.0]]))
+  // read_layer="counts" → 从 counts 层读 ceil(9/2)=5
+  match @src.scvi_data_reads_to_fragments(ad, read_layer="counts") {
+    Some(out) =>
+      match out.layers.get("fragments") {
+        Some(f) => assert_true(f[0][0] == 5.0)
+        None => assert_true(false)
+      }
+    None => assert_true(false)
+  }
+  // read_layer 缺失 → None（官方 KeyError）
+  match @src.scvi_data_reads_to_fragments(ad, read_layer="missing") {
+    Some(_) => assert_true(false)
+    None => assert_true(true)
+  }
+  // 自定义 fragment_layer 键
+  match @src.scvi_data_reads_to_fragments(ad, fragment_layer="frags") {
+    Some(out) => {
+      match out.layers.get("frags") {
+        Some(_) => assert_true(true)
+        None => assert_true(false)
+      }
+      match out.layers.get("fragments") {
+        Some(_) => assert_true(false)
+        None => assert_true(true)
+      }
+    }
+    None => assert_true(false)
+  }
+}

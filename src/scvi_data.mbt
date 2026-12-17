@@ -408,3 +408,69 @@ pub fn scvi_data_read_10x_atac(
   }
   Some(AnnData::new(counts, obs_names, var_names))
 }
+
+// ================================================================
+// reads_to_fragments (official scvi.data.reads_to_fragments)
+// ================================================================
+
+///|
+/// MoonBit mapping of the official `scvi.data.reads_to_fragments`
+/// (src/scvi/data/_preprocessing.py L489-515): convert scATAC-seq read
+/// counts to approximate fragment counts.
+///
+/// Official semantics: each fragment produces two reads (paired-end), so
+/// the approximate fragment count is `ceil(reads / 2)` element-wise.  The
+/// reads come from `.layers[read_layer]` when given, otherwise from `.X`
+/// (densified through `x_matrix` when the X is stored as a sparse array);
+/// the result is stored in `.layers[fragment_layer]` (default
+/// 'fragments').
+///
+/// MoonBit teaching-level mapping: a new AnnData is returned with the
+/// added layer (the official mutates `adata.layers` in place; MoonBit
+/// struct fields are not mutable here).  Returns None when `read_layer`
+/// is given but not present in `.layers` (the official surfaces a
+/// KeyError).
+pub fn scvi_data_reads_to_fragments(
+  adata : AnnData,
+  read_layer~ : String = "",
+  fragment_layer~ : String = "fragments",
+) -> AnnData? {
+  let reads : Array[Array[Double]] = if read_layer == "" {
+    adata.x_matrix()
+  } else {
+    match adata.layers.get(read_layer) {
+      Some(m) => m
+      None => return None
+    }
+  }
+  // fragments = ceil(reads / 2) element-wise (official np.ceil(reads / 2))
+  let fragments : Array[Array[Double]] = []
+  for row in reads {
+    let out_row = Array(capacity=row.length())
+    for v in row {
+      out_row.push((v / 2.0).ceil())
+    }
+    fragments.push(out_row)
+  }
+  // Copy the existing layers, then add the fragment layer.
+  let new_layers : Map[String, Array[Array[Double]]] = Map([])
+  for kv in adata.layers {
+    new_layers[kv.0] = kv.1
+  }
+  new_layers[fragment_layer] = fragments
+  Some(AnnData::{
+    x: adata.x,
+    x_sparse: adata.x_sparse,
+    obs: adata.obs,
+    variables: adata.variables,
+    layers: new_layers,
+    obsm: adata.obsm,
+    varm: adata.varm,
+    obsp: adata.obsp,
+    varp: adata.varp,
+    obs_names: adata.obs_names,
+    var_names: adata.var_names,
+    uns: adata.uns,
+    raw: adata.raw,
+  })
+}
