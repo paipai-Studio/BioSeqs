@@ -951,3 +951,191 @@ test "cobra add moma quadratic path returns none" {
     None => assert_true(true)
   }
 }
+
+// ---- add_room（official cobra.flux_analysis.add_room）------------------------
+
+///|
+test "cobra add room binary tolerances" {
+  // 官方默认 linear=False（二元 indicator）：容差窗口
+  // w_u = flux + delta*|flux| + epsilon = 10 + 0.3 + 0.001 = 10.301
+  // w_l = flux - delta*|flux| - epsilon = 10 - 0.3 - 0.001 = 9.699
+  let m = @src.FbaModel::{
+    metabolites: ["A", "B", "C"],
+    reactions: [
+      {
+        id: "R_ex_A",
+        name: "R_ex_A",
+        lower_bound: 0.0,
+        upper_bound: 10.0,
+        objective: 0.0,
+        genes: [],
+      },
+      {
+        id: "R1",
+        name: "R1",
+        lower_bound: 0.0,
+        upper_bound: 10.0,
+        objective: 1.0,
+        genes: [],
+      },
+      {
+        id: "R2",
+        name: "R2",
+        lower_bound: 0.0,
+        upper_bound: 10.0,
+        objective: 0.0,
+        genes: [],
+      },
+      {
+        id: "R_ex_C",
+        name: "R_ex_C",
+        lower_bound: 0.0,
+        upper_bound: 10.0,
+        objective: 0.0,
+        genes: [],
+      },
+    ],
+    stoichiometry: [
+      [1.0, -1.0, 0.0, 0.0],
+      [0.0, 1.0, -1.0, 0.0],
+      [0.0, 0.0, 1.0, -1.0],
+    ],
+  }
+  match @src.cobra_add_room(m) {
+    Some(plan) => {
+      // 官方默认 linear=False（与 MOMA linear=True 默认相反）
+      assert_true(!plan.linear)
+      // room_old_objective = 原目标值（FBA max R1 = 10）
+      assert_true(plan.old_objective == 10.0)
+      // reference fluxes：四反应全 10
+      assert_eq(plan.reference_fluxes.length(), 4)
+      assert_eq(plan.reference_fluxes[0].0, "R_ex_A")
+      assert_true(plan.reference_fluxes[0].1 == 10.0)
+      // 容差窗口手算锚点：w_u = 10 + 0.3 + 0.001 = 10.301
+      assert_true((plan.upper_tolerances[1].1 - 10.301).abs() < 1.0e-9)
+      // w_l = 10 - 0.3 - 0.001 = 9.699
+      assert_true((plan.lower_tolerances[1].1 - 9.699).abs() < 1.0e-9)
+      // 纯函数：原模型不变
+      assert_eq(m.reactions.length(), 4)
+    }
+    None => assert_true(false)
+  }
+}
+
+///|
+test "cobra add room linear relaxation forces zero tolerances" {
+  // 官方 linear=True 强制 delta = epsilon = 0.0（循环内归零——
+  // 与二元 formulation 的可观测差异）：w_u = w_l = flux = 10.0
+  let m = @src.FbaModel::{
+    metabolites: ["A", "B", "C"],
+    reactions: [
+      {
+        id: "R_ex_A",
+        name: "R_ex_A",
+        lower_bound: 0.0,
+        upper_bound: 10.0,
+        objective: 0.0,
+        genes: [],
+      },
+      {
+        id: "R1",
+        name: "R1",
+        lower_bound: 0.0,
+        upper_bound: 10.0,
+        objective: 1.0,
+        genes: [],
+      },
+      {
+        id: "R2",
+        name: "R2",
+        lower_bound: 0.0,
+        upper_bound: 10.0,
+        objective: 0.0,
+        genes: [],
+      },
+      {
+        id: "R_ex_C",
+        name: "R_ex_C",
+        lower_bound: 0.0,
+        upper_bound: 10.0,
+        objective: 0.0,
+        genes: [],
+      },
+    ],
+    stoichiometry: [
+      [1.0, -1.0, 0.0, 0.0],
+      [0.0, 1.0, -1.0, 0.0],
+      [0.0, 0.0, 1.0, -1.0],
+    ],
+  }
+  match @src.cobra_add_room(m, linear=true, delta=0.03, epsilon=0.001) {
+    Some(plan) => {
+      assert_true(plan.linear)
+      // 容差窗口归零：w_u = w_l = 10.0
+      assert_true((plan.upper_tolerances[1].1 - 10.0).abs() < 1.0e-12)
+      assert_true((plan.lower_tolerances[1].1 - 10.0).abs() < 1.0e-12)
+    }
+    None => assert_true(false)
+  }
+}
+
+///|
+test "cobra add room solution overrides tolerance centers" {
+  // 官方 solution 参数：提供条目覆盖 FBA 解（容差中心 w_i 平移）
+  let m = @src.FbaModel::{
+    metabolites: ["A", "B", "C"],
+    reactions: [
+      {
+        id: "R_ex_A",
+        name: "R_ex_A",
+        lower_bound: 0.0,
+        upper_bound: 10.0,
+        objective: 0.0,
+        genes: [],
+      },
+      {
+        id: "R1",
+        name: "R1",
+        lower_bound: 0.0,
+        upper_bound: 10.0,
+        objective: 1.0,
+        genes: [],
+      },
+      {
+        id: "R2",
+        name: "R2",
+        lower_bound: 0.0,
+        upper_bound: 10.0,
+        objective: 0.0,
+        genes: [],
+      },
+      {
+        id: "R_ex_C",
+        name: "R_ex_C",
+        lower_bound: 0.0,
+        upper_bound: 10.0,
+        objective: 0.0,
+        genes: [],
+      },
+    ],
+    stoichiometry: [
+      [1.0, -1.0, 0.0, 0.0],
+      [0.0, 1.0, -1.0, 0.0],
+      [0.0, 0.0, 1.0, -1.0],
+    ],
+  }
+  match @src.cobra_add_room(m, solution=[("R1", 5.0)]) {
+    Some(plan) => {
+      // R1 容差中心平移到 5：w_u = 5 + 0.15 + 0.001 = 5.151
+      assert_true((plan.reference_fluxes[1].1 - 5.0).abs() < 1.0e-12)
+      assert_true((plan.upper_tolerances[1].1 - 5.151).abs() < 1.0e-9)
+      // w_l = 5 - 0.15 - 0.001 = 4.849
+      assert_true((plan.lower_tolerances[1].1 - 4.849).abs() < 1.0e-9)
+      // 未提供条目用 FBA 解（R_ex_A = 10）：w_u = 10.301
+      assert_true((plan.upper_tolerances[0].1 - 10.301).abs() < 1.0e-9)
+      // old_objective 恒来自当前模型 FBA 解
+      assert_true(plan.old_objective == 10.0)
+    }
+    None => assert_true(false)
+  }
+}
