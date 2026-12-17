@@ -694,3 +694,104 @@ test "cobra3 spectra cc zero cutoff forwarded to blocked detection" {
   let out2 = @src.cobra_spectra_cc(m, tol=1.0e-3, seed=42)
   assert_eq(out2.reactions.length(), 4)
 }
+
+// ---- add_loopless（official cobra.flux_analysis.add_loopless）----------------
+
+///|
+/// add_loopless 循环模型构造辅助：R_ex_A + A→B→C→A 循环（R1/R2/R3）+ R_ex_C。
+fn spec24_cycle_model() -> @src.FbaModel {
+  @src.FbaModel::{
+    metabolites: ["A", "B", "C"],
+    reactions: [
+      spec22_reaction("R_ex_A", 0.0, 10.0),
+      spec22_reaction("R1", 0.0, 10.0),
+      spec22_reaction("R2", 0.0, 10.0),
+      spec22_reaction("R3", 0.0, 10.0),
+      spec22_reaction("R_ex_C", 0.0, 10.0),
+    ],
+    stoichiometry: [
+      [1.0, -1.0, 0.0, 1.0, 0.0],
+      [0.0, 1.0, -1.0, 0.0, 0.0],
+      [0.0, 0.0, 1.0, -1.0, -1.0],
+    ],
+  }
+}
+
+///|
+test "cobra add loopless cycle model has nullspace basis" {
+  // A→B→C→A 循环：零空间基 [1,1,1]（R1=R2=R3，dim 1）
+  let m = spec24_cycle_model()
+  match
+    @src.cobra_add_loopless(m, method_name="original", reactions=[
+      "R1", "R2", "R3",
+    ]) {
+    Some(plan) => {
+      // R_ex_A/R_ex_C 是 boundary 不参与约束；R1/R2/R3 的零空间基
+      assert_eq(plan.nullspace_ids.length(), 3)
+      assert_eq(plan.basis.length(), 1)
+      assert_eq(plan.basis[0].length(), 3)
+      // 基向量分量等值（R1=R2=R3 循环关系）
+      let v = plan.basis[0]
+      assert_true(v[0].abs() == v[1].abs())
+      assert_true(v[1].abs() == v[2].abs())
+      assert_true(v[0].abs() > 1.0e-9)
+      // 三反应都获得 indicator（非零基行）
+      assert_eq(plan.constrained_ids.length(), 3)
+      // 纯函数：原模型不变
+      assert_eq(m.reactions.length(), 5)
+    }
+    None => assert_true(false)
+  }
+}
+
+///|
+test "cobra add loopless acyclic model empty basis" {
+  // 无环链模型：R_ex_A → R1 → R2 → R_ex_C——零空间空（满列秩）
+  let m = @src.FbaModel::{
+    metabolites: ["A", "B", "C"],
+    reactions: [
+      spec22_reaction("R_ex_A", 0.0, 10.0),
+      spec22_reaction("R1", 0.0, 10.0),
+      spec22_reaction("R2", 0.0, 10.0),
+      spec22_reaction("R_ex_C", 0.0, 10.0),
+    ],
+    stoichiometry: [
+      [1.0, -1.0, 0.0, 0.0],
+      [0.0, 1.0, -1.0, 0.0],
+      [0.0, 0.0, 1.0, -1.0],
+    ],
+  }
+  match
+    @src.cobra_add_loopless(m, method_name="original", reactions=["R1", "R2"]) {
+    Some(plan) => {
+      // R1/R2 子矩阵满列秩 → 零空间空 → 无 indicator
+      assert_eq(plan.basis.length(), 0)
+      assert_eq(plan.constrained_ids.length(), 0)
+    }
+    None => assert_true(false)
+  }
+}
+
+///|
+test "cobra add loopless boundary exclusion and reactions narrowing" {
+  // reactions 窄化到单反应 R1：子矩阵 [[-1],[1]] 满列秩 → 零空间空
+  let m = spec24_cycle_model()
+  match @src.cobra_add_loopless(m, method_name="original", reactions=["R1"]) {
+    Some(plan) => {
+      assert_eq(plan.nullspace_ids.length(), 1)
+      assert_eq(plan.nullspace_ids[0], "R1")
+      assert_eq(plan.basis.length(), 0)
+    }
+    None => assert_true(false)
+  }
+}
+
+///|
+test "cobra add loopless unsupported method returns none" {
+  let m = spec24_cycle_model()
+  // 官方 ValueError（unsupported method）→ None
+  match @src.cobra_add_loopless(m, method_name="SGD") {
+    Some(_) => assert_true(false)
+    None => assert_true(true)
+  }
+}
