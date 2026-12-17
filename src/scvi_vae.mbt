@@ -387,3 +387,145 @@ pub fn scvi_get_marginal_ll(
   }
   total_ll
 }
+
+// ================================================================
+// mlxSCVI (official scvi.model.mlxSCVI — MLX backend variant)
+// ================================================================
+
+///|
+/// MLX-backend SCVI configuration — the MoonBit mapping of the official
+/// `scvi.model.mlxSCVI(adata, n_hidden=128, n_latent=10, dropout_rate=0.1,
+/// gene_likelihood='nb')` constructor.  MoonBit has neither the MLX nor the
+/// PyTorch framework: the VAE math is shared with `ScVIModel` (the MLX
+/// backend runs the same encoder/decoder/NB likelihood), and the backend
+/// difference is modeled as a backend tag plus the official
+/// method-availability differences (`get_normalized_expression` and
+/// `differential_abundance` are "Not implemented for this model class" in
+/// the official MLX variant).
+pub struct MlxScviConfig {
+  /// Number of nodes per hidden layer (official n_hidden=128).
+  n_hidden : Int32
+  /// Dimensionality of the latent space (official n_latent=10).
+  n_latent : Int32
+  /// Dropout rate, recorded but not modeled (official dropout_rate=0.1).
+  dropout_rate : Double
+  /// Gene likelihood: "nb" (official default) or "poisson" — the MLX
+  /// variant does not offer "zinb" (unlike the PyTorch ScVIConfig default).
+  gene_likelihood : String
+}
+
+///|
+/// MLX-backend SCVI model wrapping the shared VAE math.  The official
+/// `device` attribute notes "MLX automatically handles device placement",
+/// so device selection is unified (see `scvi_mlx_device`).
+pub struct MlxScviModel {
+  config : MlxScviConfig
+  /// Shared VAE math — identical encoder/decoder to the PyTorch-backed
+  /// ScVIModel (same seed-42 deterministic initialization).
+  inner : ScVIModel
+}
+
+///|
+/// Construct an MLX-backend SCVI model with the official default parameters
+/// (n_hidden=128, n_latent=10, dropout_rate=0.1, gene_likelihood='nb').
+/// Returns None when gene_likelihood is not "nb" or "poisson" (the official
+/// Literal['nb', 'poisson'] restriction).
+pub fn scvi_mlx_init_model(
+  n_genes : Int32,
+  n_batch~ : Int32 = 1,
+  n_hidden~ : Int32 = 128,
+  n_latent~ : Int32 = 10,
+  dropout_rate~ : Double = 0.1,
+  gene_likelihood~ : String = "nb",
+) -> MlxScviModel? {
+  if gene_likelihood != "nb" && gene_likelihood != "poisson" {
+    return None
+  }
+  let config : ScVIConfig = {
+    n_hidden,
+    n_latent,
+    n_layers: 1,
+    dropout_rate,
+    dispersion: "gene",
+    gene_likelihood,
+    latent_distribution: "normal",
+    learning_rate: 0.001,
+    max_epochs: 100,
+  }
+  let inner = scvi_init_model(n_genes, n_batch, config)
+  Some({
+    config: { n_hidden, n_latent, dropout_rate, gene_likelihood, },
+    inner,
+  })
+}
+
+///|
+/// Switch the backend of an existing ScVIModel to MLX — the weights (and
+/// therefore all deterministic downstream math) are shared, matching the
+/// official claim that the MLX variant implements the same single-cell
+/// variational inference model on a different framework.
+pub fn scvi_mlx_from_scvi(
+  inner : ScVIModel,
+  dropout_rate~ : Double = 0.1,
+  gene_likelihood~ : String = "nb",
+) -> MlxScviModel? {
+  if gene_likelihood != "nb" && gene_likelihood != "poisson" {
+    return None
+  }
+  Some({
+    config: {
+      n_hidden: inner.config.n_hidden,
+      n_latent: inner.config.n_latent,
+      dropout_rate,
+      gene_likelihood,
+    },
+    inner,
+  })
+}
+
+///|
+/// Get the latent representation for each cell (official
+/// `get_latent_representation(..., give_mean=True, ...)`): the posterior
+/// mean via the encoder.  Takes one cell's expression vector; the returned
+/// vector has length `n_latent`.  The official `give_mean=False` posterior
+/// sampling path is not modeled at teaching level.
+pub fn scvi_mlx_get_latent_representation(
+  model : MlxScviModel,
+  x : Array[Double],
+) -> Array[Double] {
+  let (mu, _log_var) = scvi_encode(model.inner, x)
+  mu
+}
+
+///|
+/// Official `get_normalized_expression` is "Not implemented for this model
+/// class" (raises NotImplementedError) — mapped to None here.
+pub fn scvi_mlx_get_normalized_expression(
+  model : MlxScviModel,
+) -> Array[Array[Double]]? {
+  let _ = model
+  None
+}
+
+///|
+/// Official `differential_abundance` is "Not implemented for this model
+/// class" (raises NotImplementedError) — mapped to None here.
+pub fn scvi_mlx_differential_abundance(model : MlxScviModel) -> Array[Double]? {
+  let _ = model
+  None
+}
+
+///|
+/// Official `device` attribute: "MLX automatically handles device placement"
+/// — the MoonBit teaching mapping reports the unified device identifier.
+pub fn scvi_mlx_device(model : MlxScviModel) -> String {
+  let _ = model
+  "mlx-unified"
+}
+
+///|
+/// Backend tag: "mlx" (vs the PyTorch-backed ScVIModel).
+pub fn scvi_mlx_backend(model : MlxScviModel) -> String {
+  let _ = model
+  "mlx"
+}

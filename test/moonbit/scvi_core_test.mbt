@@ -136,3 +136,83 @@ test "scanvi_train_predicts_labels" {
   let proba = @src.scanvi_predict_proba(trained, x_unlabeled[0])
   assert_eq(proba.length(), 2)
 }
+
+// ---- mlxSCVI (official scvi.model.mlxSCVI — MLX backend variant) -----------
+
+///|
+test "scvi_mlx_init_model_default_params_and_backend" {
+  // 官方默认 n_hidden=128/n_latent=10/dropout_rate=0.1/gene_likelihood='nb'
+  match @src.scvi_mlx_init_model(5) {
+    Some(model) => {
+      assert_eq(@src.scvi_mlx_backend(model), "mlx")
+      assert_eq(model.config.n_hidden, 128)
+      assert_eq(model.config.n_latent, 10)
+      assert_eq(model.config.gene_likelihood, "nb")
+      assert_eq(@src.scvi_mlx_device(model), "mlx-unified")
+    }
+    None => assert_true(false)
+  }
+}
+
+///|
+test "scvi_mlx_gene_likelihood_literal_restriction" {
+  // 官方 Literal['nb', 'poisson']——非法值 None
+  match @src.scvi_mlx_init_model(5, gene_likelihood="zinb") {
+    Some(_) => assert_true(false)
+    None => assert_true(true)
+  }
+  match @src.scvi_mlx_init_model(5, gene_likelihood="gamma") {
+    Some(_) => assert_true(false)
+    None => assert_true(true)
+  }
+  // poisson 合法
+  match @src.scvi_mlx_init_model(5, gene_likelihood="poisson") {
+    Some(model) => assert_eq(model.config.gene_likelihood, "poisson")
+    None => assert_true(false)
+  }
+}
+
+///|
+test "scvi_mlx_latent_length_and_backend_equivalence" {
+  // MLX 变体与 PyTorch-backed SCVI 共享同一 VAE 数学：from_scvi 包装后
+  // latent 表示与原模型的 scvi_encode mu 精确一致
+  let inner = match @src.scvi_mlx_init_model(5) {
+    Some(m) => m.inner
+    None => abort("mlx init should succeed")
+  }
+  let mlx = match @src.scvi_mlx_from_scvi(inner) {
+    Some(m) => m
+    None => abort("from_scvi should succeed")
+  }
+  let x = [1.0, 2.0, 0.5, 3.0, 0.0]
+  let latent = @src.scvi_mlx_get_latent_representation(mlx, x)
+  assert_eq(latent.length(), 10)
+  let (mu, _log_var) = @src.scvi_encode(inner, x)
+  for i = 0; i < 10; i = i + 1 {
+    assert_true((latent[i] - mu[i]).abs() < 1.0e-12)
+  }
+  // from_scvi 非法 gene_likelihood → None
+  match @src.scvi_mlx_from_scvi(inner, gene_likelihood="zinb") {
+    Some(_) => assert_true(false)
+    None => assert_true(true)
+  }
+}
+
+///|
+test "scvi_mlx_not_implemented_methods_map_to_none" {
+  match @src.scvi_mlx_init_model(5) {
+    Some(model) => {
+      // 官方 get_normalized_expression / differential_abundance 标注
+      // "Not implemented for this model class"（NotImplementedError）
+      match @src.scvi_mlx_get_normalized_expression(model) {
+        Some(_) => assert_true(false)
+        None => assert_true(true)
+      }
+      match @src.scvi_mlx_differential_abundance(model) {
+        Some(_) => assert_true(false)
+        None => assert_true(true)
+      }
+    }
+    None => assert_true(false)
+  }
+}
