@@ -127,3 +127,97 @@ pub fn cobra_moma_knockout(
   let (ko_model, _) = fba_knockout(model, genes)
   cobra_moma(ko_model, reference)
 }
+
+// ================================================================
+// add_moma (official cobra.flux_analysis.add_moma)
+// ================================================================
+
+///|
+/// MOMA-readiness annotation — the MoonBit mapping of the official
+/// `cobra.flux_analysis.add_moma` in-place model mutation (the official
+/// function adds variables/constraints/objective to `model.solver` and
+/// returns None; MoonBit FbaModel has no constraint list or variable API,
+/// so the mutation is NOT modeled — instead the plan that would drive the
+/// mutation is returned as a pure value, honestly declared).
+pub struct CobraAddMomaPlan {
+  /// Reference fluxes per reaction id — the re-centering values v_i of the
+  /// official v^t := v^d - v transformation.
+  reference_fluxes : Array[(String, Double)]
+  /// The former objective value — the official `moma_old_objective`
+  /// variable (saved so it can be extracted after MOMA optimization).
+  old_objective : Double
+  /// Whether the linear (L1) formulation applies (official linear=True
+  /// default; the official quadratic formulation requires a QP solver).
+  linear : Bool
+}
+
+///|
+/// MoonBit mapping of the official `cobra.flux_analysis.add_moma`
+/// (src/cobra/flux_analysis/moma.py): add MOMA constraints and objective
+/// representing the minimization of metabolic adjustment (Segrè et al.
+/// 2002; the linear formulation is Becker et al. 2007).
+///
+/// Official semantics (line-by-line): a repeated adjustment raises
+/// ValueError when "moma_old_objective" already exists as a solver
+/// variable; `solution=None` computes the reference via pFBA; the v^t :=
+/// v^d - v variable transformation re-centers the flux space at the old
+/// solution; linear MOMA minimizes sum|v^t| through
+/// `add_absolute_expression` (one moma_dist variable per reaction, all
+/// with objective coefficient 1.0), while the quadratic formulation adds
+/// mom_dist variables pinned to the reference flux via equality
+/// constraints and minimizes sum(dist^2) with a QP-solver fallback
+/// (`choose_solver(model, qp=True)`); a `moma_old_objective` variable
+/// pinned to the old objective expression (lb=ub=0) preserves the former
+/// objective value.
+///
+/// MoonBit teaching-level mapping: FbaModel has no solver variable API, so
+/// none of the variable/constraint additions are modeled — the plan that
+/// would drive them is returned.  `solution=[]` (official None) computes
+/// the reference via plain `fba_solve` (the official pFBA reference is not
+/// modeled — teaching-level honesty); provided entries override the FBA
+/// fluxes per reaction id.  `linear=False` maps to None (MoonBit has no
+/// QP solver; the official falls back via choose_solver(qp=True)).  The
+/// old objective value always comes from the current model's FBA solve
+/// (the official Solution parameter carries its own objective_value; the
+/// teaching-level flux-pair parameter has no such field — honestly
+/// declared).  The repeated-adjustment check (moma_old_objective already
+/// present) is not modeled — MoonBit has no persistent solver namespace.
+/// The model itself is left unchanged (the official mutates it in place).
+pub fn cobra_add_moma(
+  model : FbaModel,
+  solution~ : Array[(String, Double)] = [],
+  linear~ : Bool = true,
+) -> CobraAddMomaPlan? raise FbaError {
+  // Official quadratic formulation requires a QP solver — MoonBit has no
+  // QP solver, so the non-linear path maps to None (honestly declared
+  // against the official choose_solver(model, qp=True) fallback).
+  if !linear {
+    return None
+  }
+  // Official solution=None → pFBA reference; teaching-level: plain FBA
+  // solve (no auxiliary-variable parsimonious step — honestly declared).
+  let sol = fba_solve(model)
+  if sol.status != "optimal" {
+    return None
+  }
+  let reference_map : Map[String, Double] = Map([])
+  for pair in solution {
+    reference_map[pair.0] = pair.1
+  }
+  // Reference fluxes: provided entries override the FBA solve values per
+  // reaction id (official Solution.fluxes semantics).
+  let reference_fluxes : Array[(String, Double)] = []
+  for j = 0; j < model.reactions.length(); j = j + 1 {
+    let r = model.reactions[j]
+    let v = match reference_map.get(r.id) {
+      Some(v) => v
+      None => sol.fluxes[j]
+    }
+    reference_fluxes.push((r.id, v))
+  }
+  // Official moma_old_objective variable value: the former objective.
+  // The teaching-level flux-pair solution parameter has no objective
+  // field, so the value always comes from the current model's FBA solve.
+  let old_objective = sol.objective_value
+  Some({ reference_fluxes, old_objective, linear, })
+}

@@ -795,3 +795,159 @@ test "cobra add loopless unsupported method returns none" {
     None => assert_true(true)
   }
 }
+
+// ---- add_moma（official cobra.flux_analysis.add_moma）------------------------
+
+///|
+test "cobra add moma reference from fba solve" {
+  // 链模型 R_ex_A → R1 → R2 → R_ex_C，R1 objective=1.0 → FBA 解全 10
+  let m = @src.FbaModel::{
+    metabolites: ["A", "B", "C"],
+    reactions: [
+      {
+        id: "R_ex_A",
+        name: "R_ex_A",
+        lower_bound: 0.0,
+        upper_bound: 10.0,
+        objective: 0.0,
+        genes: [],
+      },
+      {
+        id: "R1",
+        name: "R1",
+        lower_bound: 0.0,
+        upper_bound: 10.0,
+        objective: 1.0,
+        genes: [],
+      },
+      {
+        id: "R2",
+        name: "R2",
+        lower_bound: 0.0,
+        upper_bound: 10.0,
+        objective: 0.0,
+        genes: [],
+      },
+      {
+        id: "R_ex_C",
+        name: "R_ex_C",
+        lower_bound: 0.0,
+        upper_bound: 10.0,
+        objective: 0.0,
+        genes: [],
+      },
+    ],
+    stoichiometry: [
+      [1.0, -1.0, 0.0, 0.0],
+      [0.0, 1.0, -1.0, 0.0],
+      [0.0, 0.0, 1.0, -1.0],
+    ],
+  }
+  match @src.cobra_add_moma(m) {
+    Some(plan) => {
+      // 官方 moma_old_objective = 原目标值（FBA max R1 = 10）
+      assert_true(plan.old_objective == 10.0)
+      assert_true(plan.linear)
+      // reference fluxes：四反应全 10（链通 ub=10）
+      assert_eq(plan.reference_fluxes.length(), 4)
+      assert_eq(plan.reference_fluxes[0].0, "R_ex_A")
+      assert_true(plan.reference_fluxes[0].1 == 10.0)
+      assert_true(plan.reference_fluxes[1].1 == 10.0)
+      assert_true(plan.reference_fluxes[3].1 == 10.0)
+      // 纯函数：原模型不变
+      assert_eq(m.reactions.length(), 4)
+    }
+    None => assert_true(false)
+  }
+}
+
+///|
+test "cobra add moma solution overrides fba values" {
+  // 官方 solution 参数：提供条目覆盖 FBA 解（per reaction id）
+  let m = @src.FbaModel::{
+    metabolites: ["A", "B", "C"],
+    reactions: [
+      {
+        id: "R_ex_A",
+        name: "R_ex_A",
+        lower_bound: 0.0,
+        upper_bound: 10.0,
+        objective: 0.0,
+        genes: [],
+      },
+      {
+        id: "R1",
+        name: "R1",
+        lower_bound: 0.0,
+        upper_bound: 10.0,
+        objective: 1.0,
+        genes: [],
+      },
+      {
+        id: "R2",
+        name: "R2",
+        lower_bound: 0.0,
+        upper_bound: 10.0,
+        objective: 0.0,
+        genes: [],
+      },
+      {
+        id: "R_ex_C",
+        name: "R_ex_C",
+        lower_bound: 0.0,
+        upper_bound: 10.0,
+        objective: 0.0,
+        genes: [],
+      },
+    ],
+    stoichiometry: [
+      [1.0, -1.0, 0.0, 0.0],
+      [0.0, 1.0, -1.0, 0.0],
+      [0.0, 0.0, 1.0, -1.0],
+    ],
+  }
+  match @src.cobra_add_moma(m, solution=[("R1", 5.0), ("R2", 5.0)]) {
+    Some(plan) => {
+      // 提供条目覆盖（R1=5, R2=5），未提供条目用 FBA 解（R_ex_A=10, R_ex_C=10）
+      assert_true(plan.reference_fluxes[1].1 == 5.0)
+      assert_true(plan.reference_fluxes[2].1 == 5.0)
+      assert_true(plan.reference_fluxes[0].1 == 10.0)
+      assert_true(plan.reference_fluxes[3].1 == 10.0)
+      // old_objective 恒来自当前模型 FBA 解（教学级参数形态无 objective 字段）
+      assert_true(plan.old_objective == 10.0)
+    }
+    None => assert_true(false)
+  }
+}
+
+///|
+test "cobra add moma quadratic path returns none" {
+  // 官方 linear=False → QP solver 回退 choose_solver(qp=True)——MoonBit
+  // 无 QP 求解器 → None 诚实声明
+  let m = @src.FbaModel::{
+    metabolites: ["A", "B"],
+    reactions: [
+      {
+        id: "R_ex_A",
+        name: "R_ex_A",
+        lower_bound: 0.0,
+        upper_bound: 10.0,
+        objective: 0.0,
+        genes: [],
+      },
+      {
+        id: "R1",
+        name: "R1",
+        lower_bound: 0.0,
+        upper_bound: 10.0,
+        objective: 1.0,
+        genes: [],
+      },
+    ],
+    stoichiometry: [[1.0, -1.0]],
+  }
+  match @src.cobra_add_moma(m, linear=false) {
+    Some(_) => assert_true(false)
+    None => assert_true(true)
+  }
+}
