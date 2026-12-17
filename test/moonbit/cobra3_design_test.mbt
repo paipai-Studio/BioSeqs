@@ -595,3 +595,102 @@ test "cobra3 nullspace fast snp directions validation" {
     None => assert_true(true)
   }
 }
+
+// ---- spectra_cc（official cobra.flux_analysis.spectra_cc）--------------------
+
+///|
+/// spectra_cc 测试模型构造辅助：FbaReaction 六字段（pub(all) 跨包可构造）。
+fn spec22_reaction(id : String, lb : Double, ub : Double) -> @src.FbaReaction {
+  { id, name: id, lower_bound: lb, upper_bound: ub, objective: 0.0, genes: [], }
+}
+
+///|
+test "cobra3 spectra cc removes blocked reactions" {
+  // 4 代谢物 5 反应：R_ex_A → R1 → R2 → R_ex_C 链通；R3 是 D 孤儿（blocked）
+  // cobra 计量约定：substrate 负/product 正（R1: A→B 应 A=-1, B=+1）
+  let m = @src.FbaModel::{
+    metabolites: ["A", "B", "C", "D"],
+    reactions: [
+      spec22_reaction("R_ex_A", 0.0, 10.0),
+      spec22_reaction("R1", 0.0, 10.0),
+      spec22_reaction("R2", 0.0, 10.0),
+      spec22_reaction("R_ex_C", 0.0, 10.0),
+      spec22_reaction("R3", 0.0, 10.0),
+    ],
+    stoichiometry: [
+      [1.0, -1.0, 0.0, 0.0, 0.0],
+      [0.0, 1.0, -1.0, 0.0, 0.0],
+      [0.0, 0.0, 1.0, -1.0, 0.0],
+      [0.0, 0.0, 0.0, 0.0, 1.0],
+    ],
+  }
+  let out = @src.cobra_spectra_cc(m)
+  // R3 blocked（D 无消耗者）→ consistent 子模型保留 4 反应
+  assert_eq(out.reactions.length(), 4)
+  assert_eq(out.reactions[0].id, "R_ex_A")
+  assert_eq(out.reactions[1].id, "R1")
+  assert_eq(out.reactions[2].id, "R2")
+  assert_eq(out.reactions[3].id, "R_ex_C")
+  // metabolites 全保留（官方 _subset_model 语义——孤立代谢物也保留）
+  assert_eq(out.metabolites.length(), 4)
+  // stoichiometry 列裁剪（5→4），D 行保留 [0,0,0,0]
+  assert_eq(out.stoichiometry.length(), 4)
+  assert_eq(out.stoichiometry[0].length(), 4)
+  assert_true(out.stoichiometry[0][0] == 1.0)
+  assert_true(out.stoichiometry[3][0] == 0.0)
+  assert_true(out.stoichiometry[3][3] == 0.0)
+  // 纯函数：原模型不变
+  assert_eq(m.reactions.length(), 5)
+}
+
+///|
+test "cobra3 spectra cc fully consistent model unchanged" {
+  // R3 剔除后的 4 反应模型：全部 consistent → 返回同 reactions
+  let m = @src.FbaModel::{
+    metabolites: ["A", "B", "C", "D"],
+    reactions: [
+      spec22_reaction("R_ex_A", 0.0, 10.0),
+      spec22_reaction("R1", 0.0, 10.0),
+      spec22_reaction("R2", 0.0, 10.0),
+      spec22_reaction("R_ex_C", 0.0, 10.0),
+    ],
+    stoichiometry: [
+      [1.0, -1.0, 0.0, 0.0],
+      [0.0, 1.0, -1.0, 0.0],
+      [0.0, 0.0, 1.0, -1.0],
+      [0.0, 0.0, 0.0, 0.0],
+    ],
+  }
+  let out = @src.cobra_spectra_cc(m)
+  assert_eq(out.reactions.length(), 4)
+  assert_eq(out.reactions[0].id, "R_ex_A")
+  assert_eq(out.reactions[3].id, "R_ex_C")
+  assert_eq(out.stoichiometry[0].length(), 4)
+}
+
+///|
+test "cobra3 spectra cc zero cutoff forwarded to blocked detection" {
+  // zero_cutoff > 0 传递给 blocked 检测（官方 zero_cutoff=None→model.tolerance
+  // 的 None 哨兵为 0.0）；默认 0.0 与显式正值路径均产出合法子模型
+  let m = @src.FbaModel::{
+    metabolites: ["A", "B", "C", "D"],
+    reactions: [
+      spec22_reaction("R_ex_A", 0.0, 10.0),
+      spec22_reaction("R1", 0.0, 10.0),
+      spec22_reaction("R2", 0.0, 10.0),
+      spec22_reaction("R_ex_C", 0.0, 10.0),
+      spec22_reaction("R3", 0.0, 10.0),
+    ],
+    stoichiometry: [
+      [1.0, -1.0, 0.0, 0.0, 0.0],
+      [0.0, 1.0, -1.0, 0.0, 0.0],
+      [0.0, 0.0, 1.0, -1.0, 0.0],
+      [0.0, 0.0, 0.0, 0.0, 1.0],
+    ],
+  }
+  let out = @src.cobra_spectra_cc(m, zero_cutoff=1.0e-9)
+  assert_eq(out.reactions.length(), 4)
+  // tol/seed 记录不建模（官方随机权重 LP 教学级未建模）——默认参数调用即验证
+  let out2 = @src.cobra_spectra_cc(m, tol=1.0e-3, seed=42)
+  assert_eq(out2.reactions.length(), 4)
+}
