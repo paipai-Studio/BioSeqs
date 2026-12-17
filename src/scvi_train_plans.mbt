@@ -383,3 +383,211 @@ pub fn scvi_train_with_plan(
   m.trained = true
   m
 }
+
+// ================================================================
+// SemiSupervisedAdversarialTrainingPlanConfig
+// (official scvi.train.SemiSupervisedAdversarialTrainingPlanConfig)
+// ================================================================
+
+///|
+/// Semi-supervised adversarial training plan configuration — the MoonBit
+/// mapping of the official
+/// `scvi.train.SemiSupervisedAdversarialTrainingPlanConfig` dataclass
+/// (src/scvi/train/_config.py L207-253), combining the semi-supervised and
+/// adversarial knobs for `SemiSupervisedAdversarialTrainingPlan`.  The
+/// existing `ScviTrainingPlanConfig` (with `.semisupervised` and
+/// `.adversarial` constructors) is kept untouched — this separate struct
+/// maps the official dataclass field-for-field.  The official
+/// `optimizer_creator` (Callable) and `loss_kwargs` (dict) fields have no
+/// MoonBit analogue and are omitted (teaching-level omission).
+pub struct ScviSemiSupervisedAdversarialPlanConfig {
+  /// The obs key the adversarial classifier targets (official 'batch').
+  key_adversarial : String
+  /// Official Literal 'Adam' | 'AdamW' | 'Custom' (default 'Adam').
+  optimizer : String
+  /// Weight of the classification loss (official classification_ratio=50).
+  classification_ratio : Int32
+  /// Learning rate (official lr=0.001).
+  lr : Double
+  /// Optimizer weight decay (official weight_decay=1e-06).
+  weight_decay : Double
+  /// KL warm-up in steps; 0 encodes the official None.
+  n_steps_kl_warmup : Int32
+  /// KL warm-up in epochs; 0 encodes the official None (default 400).
+  n_epochs_kl_warmup : Int32
+  /// Reduce-LR-on-plateau switch (official reduce_lr_on_plateau=False).
+  reduce_lr_on_plateau : Bool
+  /// Plateau LR factor (official lr_factor=0.6).
+  lr_factor : Double
+  /// Plateau LR patience (official lr_patience=30).
+  lr_patience : Int32
+  /// Plateau LR threshold (official lr_threshold=0.0).
+  lr_threshold : Double
+  /// Scheduler metric — official Literal 'elbo_validation' |
+  /// 'reconstruction_loss_validation' | 'kl_local_validation'.
+  lr_scheduler_metric : String
+  /// Plateau LR floor (official lr_min=0.0).
+  lr_min : Double
+  /// Use an adversarially-trained classifier head (official False).
+  adversarial_classifier : Bool
+  /// Official float | Literal['auto'] — "auto" or a non-negative numeric
+  /// string.
+  scale_adversarial_loss : String
+}
+
+///|
+/// Official default configuration (every field at its official default).
+pub fn ScviSemiSupervisedAdversarialPlanConfig::default() -> ScviSemiSupervisedAdversarialPlanConfig {
+  {
+    key_adversarial: "batch",
+    optimizer: "Adam",
+    classification_ratio: 50,
+    lr: 0.001,
+    weight_decay: 0.000001,
+    n_steps_kl_warmup: 0,
+    n_epochs_kl_warmup: 400,
+    reduce_lr_on_plateau: false,
+    lr_factor: 0.6,
+    lr_patience: 30,
+    lr_threshold: 0.0,
+    lr_scheduler_metric: "elbo_validation",
+    lr_min: 0.0,
+    adversarial_classifier: false,
+    scale_adversarial_loss: "auto",
+  }
+}
+
+///|
+/// Parse a non-negative decimal number (the teaching-level counterpart of
+/// the official scale_adversarial_loss float branch).  Returns None when
+/// the string is not a valid non-negative decimal number.
+fn scvi_ssadv_parse_scale(s : String) -> Double? {
+  let n = s.length()
+  if n == 0 {
+    return None
+  }
+  let mut value = 0.0
+  let mut seen_digit = false
+  let mut seen_dot = false
+  let mut scale = 1.0
+  let mut i = 0
+  while i < n {
+    let c = s.unsafe_get(i).to_int()
+    if c >= 48 && c <= 57 {
+      seen_digit = true
+      value = value * 10.0 + (c - 48).to_double()
+      if seen_dot {
+        scale = scale / 10.0
+      }
+    } else if c == 46 {
+      // '.'
+      if seen_dot {
+        return None
+      }
+      seen_dot = true
+    } else {
+      return None
+    }
+    i = i + 1
+  }
+  if !seen_digit {
+    return None
+  }
+  Some(value * scale)
+}
+
+///|
+/// Validated constructor with the official Literal restrictions — returns
+/// None when optimizer is not 'Adam'/'AdamW'/'Custom', when
+/// lr_scheduler_metric is not one of the three official validation
+/// metrics, or when scale_adversarial_loss is neither "auto" nor a valid
+/// non-negative numeric string.
+pub fn scvi_semi_supervised_adversarial_plan_config_new(
+  key_adversarial~ : String = "batch",
+  optimizer~ : String = "Adam",
+  classification_ratio~ : Int32 = 50,
+  lr~ : Double = 0.001,
+  weight_decay~ : Double = 0.000001,
+  n_steps_kl_warmup~ : Int32 = 0,
+  n_epochs_kl_warmup~ : Int32 = 400,
+  reduce_lr_on_plateau~ : Bool = false,
+  lr_factor~ : Double = 0.6,
+  lr_patience~ : Int32 = 30,
+  lr_threshold~ : Double = 0.0,
+  lr_scheduler_metric~ : String = "elbo_validation",
+  lr_min~ : Double = 0.0,
+  adversarial_classifier~ : Bool = false,
+  scale_adversarial_loss~ : String = "auto",
+) -> ScviSemiSupervisedAdversarialPlanConfig? {
+  if optimizer != "Adam" && optimizer != "AdamW" && optimizer != "Custom" {
+    return None
+  }
+  if lr_scheduler_metric != "elbo_validation" &&
+    lr_scheduler_metric != "reconstruction_loss_validation" &&
+    lr_scheduler_metric != "kl_local_validation" {
+    return None
+  }
+  if scale_adversarial_loss != "auto" {
+    match scvi_ssadv_parse_scale(scale_adversarial_loss) {
+      Some(v) => if v < 0.0 { return None }
+      None => return None
+    }
+  }
+  Some({
+    key_adversarial,
+    optimizer,
+    classification_ratio,
+    lr,
+    weight_decay,
+    n_steps_kl_warmup,
+    n_epochs_kl_warmup,
+    reduce_lr_on_plateau,
+    lr_factor,
+    lr_patience,
+    lr_threshold,
+    lr_scheduler_metric,
+    lr_min,
+    adversarial_classifier,
+    scale_adversarial_loss,
+  })
+}
+
+///|
+/// `to_kwargs()` — the official method converting the config into plan
+/// keyword arguments.  MoonBit teaching-level mapping: a string-valued map
+/// (values stringified), with the None-sentinel keys (KL warm-up values 0)
+/// dropped.  The official optimizer_creator (Callable) and loss_kwargs
+/// expansion are not modeled.
+pub fn ScviSemiSupervisedAdversarialPlanConfig::to_kwargs(
+  self : ScviSemiSupervisedAdversarialPlanConfig,
+) -> Map[String, String] {
+  let kwargs : Map[String, String] = Map([])
+  kwargs["key_adversarial"] = self.key_adversarial
+  kwargs["optimizer"] = self.optimizer
+  kwargs["classification_ratio"] = self.classification_ratio.to_string()
+  kwargs["lr"] = self.lr.to_string()
+  kwargs["weight_decay"] = self.weight_decay.to_string()
+  if self.n_steps_kl_warmup > 0 {
+    kwargs["n_steps_kl_warmup"] = self.n_steps_kl_warmup.to_string()
+  }
+  if self.n_epochs_kl_warmup > 0 {
+    kwargs["n_epochs_kl_warmup"] = self.n_epochs_kl_warmup.to_string()
+  }
+  kwargs["reduce_lr_on_plateau"] = if self.reduce_lr_on_plateau {
+    "true"
+  } else {
+    "false"
+  }
+  kwargs["lr_factor"] = self.lr_factor.to_string()
+  kwargs["lr_patience"] = self.lr_patience.to_string()
+  kwargs["lr_threshold"] = self.lr_threshold.to_string()
+  kwargs["lr_scheduler_metric"] = self.lr_scheduler_metric
+  kwargs["lr_min"] = self.lr_min.to_string()
+  kwargs["adversarial_classifier"] = if self.adversarial_classifier {
+    "true"
+  } else {
+    "false"
+  }
+  kwargs["scale_adversarial_loss"] = self.scale_adversarial_loss
+  kwargs
+}

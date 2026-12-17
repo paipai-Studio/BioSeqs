@@ -771,3 +771,131 @@ test "scvi_data_organize_multiome_anndatas_multi_only" {
     None => assert_true(false)
   }
 }
+
+// ---- SemiSupervisedAdversarialTrainingPlanConfig（official
+// scvi.train.SemiSupervisedAdversarialTrainingPlanConfig）---------------------
+
+///|
+test "scvi_ssadv_plan_config_defaults_official_anchors" {
+  let cfg = @src.ScviSemiSupervisedAdversarialPlanConfig::default()
+  // 官方默认值逐字段锚点
+  assert_eq(cfg.key_adversarial, "batch")
+  assert_eq(cfg.optimizer, "Adam")
+  assert_eq(cfg.classification_ratio, 50)
+  assert_eq(cfg.lr, 0.001)
+  assert_eq(cfg.n_epochs_kl_warmup, 400)
+  assert_eq(cfg.lr_factor, 0.6)
+  assert_eq(cfg.lr_patience, 30)
+  assert_eq(cfg.lr_scheduler_metric, "elbo_validation")
+  assert_eq(cfg.scale_adversarial_loss, "auto")
+  assert_true(!cfg.reduce_lr_on_plateau)
+  assert_true(!cfg.adversarial_classifier)
+  // None 哨兵字段
+  assert_eq(cfg.n_steps_kl_warmup, 0)
+}
+
+///|
+test "scvi_ssadv_plan_config_literal_validation" {
+  // 官方 optimizer 三值 Literal
+  match
+    @src.scvi_semi_supervised_adversarial_plan_config_new(optimizer="AdamW") {
+    Some(cfg) => assert_eq(cfg.optimizer, "AdamW")
+    None => assert_true(false)
+  }
+  match @src.scvi_semi_supervised_adversarial_plan_config_new(optimizer="SGD") {
+    Some(_) => assert_true(false)
+    None => assert_true(true)
+  }
+  // 官方 lr_scheduler_metric 三值 Literal
+  match
+    @src.scvi_semi_supervised_adversarial_plan_config_new(
+      lr_scheduler_metric="reconstruction_loss_validation",
+    ) {
+    Some(_) => assert_true(true)
+    None => assert_true(false)
+  }
+  match
+    @src.scvi_semi_supervised_adversarial_plan_config_new(
+      lr_scheduler_metric="loss",
+    ) {
+    Some(_) => assert_true(false)
+    None => assert_true(true)
+  }
+  // scale_adversarial_loss：官方 float | Literal['auto']
+  match
+    @src.scvi_semi_supervised_adversarial_plan_config_new(
+      scale_adversarial_loss="auto",
+    ) {
+    Some(cfg) => assert_eq(cfg.scale_adversarial_loss, "auto")
+    None => assert_true(false)
+  }
+  match
+    @src.scvi_semi_supervised_adversarial_plan_config_new(
+      scale_adversarial_loss="0.5",
+    ) {
+    Some(cfg) => assert_eq(cfg.scale_adversarial_loss, "0.5")
+    None => assert_true(false)
+  }
+  // 非数值 / 负数 → None
+  match
+    @src.scvi_semi_supervised_adversarial_plan_config_new(
+      scale_adversarial_loss="abc",
+    ) {
+    Some(_) => assert_true(false)
+    None => assert_true(true)
+  }
+  match
+    @src.scvi_semi_supervised_adversarial_plan_config_new(
+      scale_adversarial_loss="-1.0",
+    ) {
+    Some(_) => assert_true(false)
+    None => assert_true(true)
+  }
+}
+
+///|
+test "scvi_ssadv_plan_config_to_kwargs" {
+  // 默认 config 的 kwargs：非哨兵字段全含，None 哨兵键剔除
+  let kwargs = @src.ScviSemiSupervisedAdversarialPlanConfig::default().to_kwargs()
+  match kwargs.get("classification_ratio") {
+    Some(v) => assert_eq(v, "50")
+    None => assert_true(false)
+  }
+  match kwargs.get("key_adversarial") {
+    Some(v) => assert_eq(v, "batch")
+    None => assert_true(false)
+  }
+  match kwargs.get("lr") {
+    Some(v) => assert_eq(v, "0.001")
+    None => assert_true(false)
+  }
+  // None 哨兵键被剔除（官方 to_kwargs 剔除 None）
+  match kwargs.get("n_steps_kl_warmup") {
+    Some(_) => assert_true(false)
+    None => assert_true(true)
+  }
+  // 自定义 config：classification_ratio/scale/optimizer 覆盖
+  match
+    @src.scvi_semi_supervised_adversarial_plan_config_new(
+      classification_ratio=100,
+      optimizer="AdamW",
+      scale_adversarial_loss="0.5",
+    ) {
+    Some(cfg) => {
+      let kw = cfg.to_kwargs()
+      match kw.get("classification_ratio") {
+        Some(v) => assert_eq(v, "100")
+        None => assert_true(false)
+      }
+      match kw.get("optimizer") {
+        Some(v) => assert_eq(v, "AdamW")
+        None => assert_true(false)
+      }
+      match kw.get("scale_adversarial_loss") {
+        Some(v) => assert_eq(v, "0.5")
+        None => assert_true(false)
+      }
+    }
+    None => assert_true(false)
+  }
+}
