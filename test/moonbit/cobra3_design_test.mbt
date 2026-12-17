@@ -519,3 +519,79 @@ test "cobra3 design loopless fba removes internal cycle" {
   assert_true(res.fluxes[r2].abs() < 1.0e-5)
   assert_true((res.fluxes[r1] - 10.0).abs() < 1.0e-5)
 }
+
+// ---- nullspace_fast_snp（official cobra.flux_analysis.nullspace_fast_snp）----
+
+///|
+test "cobra3 nullspace fast snp gaussian basis anchors" {
+  // S=[[1,-1,0]]：零空间基 [[1,1,0],[0,0,1]]（2 自由列——RREF 手算）
+  let s1 = [[1.0, -1.0, 0.0]]
+  match @src.cobra_nullspace_fast_snp(s1) {
+    Some(basis) => {
+      assert_eq(basis.length(), 2)
+      assert_eq(basis[0].length(), 3)
+      assert_true(basis[0][0] == 1.0)
+      assert_true(basis[0][1] == 1.0)
+      assert_true(basis[0][2] == 0.0)
+      assert_true(basis[1][0] == 0.0)
+      assert_true(basis[1][1] == 0.0)
+      assert_true(basis[1][2] == 1.0)
+      // S·v ≈ 0 数学性质验证（双基向量）
+      for v in basis {
+        let mut sum = 0.0
+        for j in 0..<s1[0].length() {
+          sum = sum + s1[0][j] * v[j]
+        }
+        assert_true(sum.abs() < 1.0e-9)
+      }
+    }
+    None => assert_true(false)
+  }
+}
+
+///|
+test "cobra3 nullspace fast snp rank one matrix" {
+  // S=[[1,1],[1,1]]：rank 1 → 零空间基 [[-1,1]]
+  let s2 = [[1.0, 1.0], [1.0, 1.0]]
+  match @src.cobra_nullspace_fast_snp(s2) {
+    Some(basis) => {
+      assert_eq(basis.length(), 1)
+      assert_true(basis[0][0] == -1.0)
+      assert_true(basis[0][1] == 1.0)
+      // S·v ≈ 0 验证
+      for row in s2 {
+        let mut sum = 0.0
+        for j in 0..<row.length() {
+          sum = sum + row[j] * basis[0][j]
+        }
+        assert_true(sum.abs() < 1.0e-9)
+      }
+    }
+    None => assert_true(false)
+  }
+}
+
+///|
+test "cobra3 nullspace fast snp directions validation" {
+  // directions 合法（2 列四形态）
+  let s2 = [[1.0, 1.0], [1.0, 1.0]]
+  match @src.cobra_nullspace_fast_snp(s2, directions=[(0, 1), (-1, 1)]) {
+    Some(basis) => assert_eq(basis.length(), 1)
+    None => assert_true(false)
+  }
+  // 非法方向值（1 不是 0/-1）→ None
+  match @src.cobra_nullspace_fast_snp(s2, directions=[(1, 1), (0, 1)]) {
+    Some(_) => assert_true(false)
+    None => assert_true(true)
+  }
+  // directions 长度 ≠ S 列数 → None
+  match @src.cobra_nullspace_fast_snp(s2, directions=[(0, 1)]) {
+    Some(_) => assert_true(false)
+    None => assert_true(true)
+  }
+  // 空矩阵 → None
+  match @src.cobra_nullspace_fast_snp([]) {
+    Some(_) => assert_true(false)
+    None => assert_true(true)
+  }
+}
