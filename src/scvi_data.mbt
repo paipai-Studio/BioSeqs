@@ -614,3 +614,337 @@ pub fn scvi_data_organize_cite_seq_10x(
     raw: adata.raw,
   })
 }
+
+// ================================================================
+// organize_multiome_anndatas (official scvi.data.organize_multiome_anndatas)
+// ================================================================
+
+///|
+/// Shared features between two var_names arrays — the teaching-level
+/// mapping of the official `np.intersect1d(other.var_names,
+/// multi.var_names)` (sorted unique intersection).
+fn scvi_data_sorted_intersect(
+  a : Array[String],
+  b : Array[String],
+) -> Array[String] {
+  let in_a : Map[String, Bool] = Map([])
+  for v in a {
+    in_a[v] = true
+  }
+  let seen : Map[String, Bool] = Map([])
+  let out : Array[String] = []
+  for v in b {
+    match in_a.get(v) {
+      Some(_) =>
+        match seen.get(v) {
+          None => {
+            out.push(v)
+            seen[v] = true
+          }
+          Some(_) => ()
+        }
+      None => ()
+    }
+  }
+  // 官方 intersect1d 返回排序结果
+  out.sort_by(fn(x, y) { x.compare(y) })
+  out
+}
+
+///|
+/// Append a var-name → column-index map for one AnnData's var axis (first
+/// occurrence wins).
+fn scvi_data_var_col_of(var_names : Array[String]) -> Map[String, Int32] {
+  let col_of : Map[String, Int32] = Map([])
+  for j in 0..<var_names.length() {
+    let name = var_names[j]
+    match col_of.get(name) {
+      None => col_of[name] = j
+      Some(_) => ()
+    }
+  }
+  col_of
+}
+
+///|
+/// One single-modality input for `scvi_data_organize_multiome_anndatas`:
+/// verify the shared-feature intersection is non-empty (official raises
+/// ValueError when empty), then build the input's rows in the multiome var
+/// order (features the input lacks become 0.0 — the teaching-level mapping
+/// of the official join="outer" NaN fill) and append the modality labels
+/// and obs_names.  Returns false on empty intersection.
+fn scvi_data_multiome_append(
+  other : AnnData,
+  multi_var_names : Array[String],
+  rows : Array[Array[Double]],
+  modality_ann : Array[String],
+  obs_names : Array[String],
+  label : String,
+) -> Bool {
+  let shared = scvi_data_sorted_intersect(other.var_names, multi_var_names)
+  if shared.length() == 0 {
+    return false
+  }
+  let col_of = scvi_data_var_col_of(other.var_names)
+  let other_x = other.x_matrix()
+  for i in 0..<other_x.length() {
+    let row = Array(capacity=multi_var_names.length())
+    let xr = other_x[i]
+    for mv in multi_var_names {
+      match col_of.get(mv) {
+        Some(j) => if j < xr.length() { row.push(xr[j]) } else { row.push(0.0) }
+        None => row.push(0.0)
+      }
+    }
+    rows.push(row)
+  }
+  for _i in 0..<other_x.length() {
+    modality_ann.push(label)
+  }
+  for name in other.obs_names {
+    obs_names.push(name)
+  }
+  true
+}
+
+///|
+/// Append n all-zero rows of width w (outer-concatenation padding for
+/// cells that lack a given layers/obsm entry).
+fn scvi_data_append_zero_rows(
+  rows : Array[Array[Double]],
+  n : Int32,
+  w : Int32,
+) -> Unit {
+  for _i in 0..<n {
+    let row = Array(capacity=w)
+    for _j in 0..<w {
+      row.push(0.0)
+    }
+    rows.push(row)
+  }
+}
+
+///|
+/// Append the other AnnData's layer rows in the multiome var order
+/// (features the input lacks become 0.0) for the outer layer
+/// concatenation.
+fn scvi_data_append_layer_rows(
+  other : AnnData,
+  layer : Array[Array[Double]],
+  multi_var_names : Array[String],
+  rows : Array[Array[Double]],
+) -> Unit {
+  let col_of = scvi_data_var_col_of(other.var_names)
+  for i in 0..<layer.length() {
+    let row = Array(capacity=multi_var_names.length())
+    let xr = layer[i]
+    for mv in multi_var_names {
+      match col_of.get(mv) {
+        Some(j) => if j < xr.length() { row.push(xr[j]) } else { row.push(0.0) }
+        None => row.push(0.0)
+      }
+    }
+    rows.push(row)
+  }
+}
+
+///|
+/// Append the other AnnData's obs column values (missing entries as "" —
+/// the teaching-level mapping of anndata's join="outer" NaN fill).
+fn scvi_data_append_obs_col(
+  other : AnnData,
+  key : String,
+  vals : Array[String],
+) -> Unit {
+  let n = other.obs_names.length()
+  match other.obs.get(key) {
+    Some(col) =>
+      for i in 0..<n {
+        if i < col.length() {
+          vals.push(col[i])
+        } else {
+          vals.push("")
+        }
+      }
+    None =>
+      for _i in 0..<n {
+        vals.push("")
+      }
+  }
+}
+
+///|
+/// MoonBit mapping of the official `scvi.data.organize_multiome_anndatas`
+/// (src/scvi/data/_preprocessing.py): concatenate multiome and
+/// single-modality AnnData objects into one AnnData carrying a modality
+/// column in `.obs`.
+///
+/// Official semantics (line-by-line): for each provided single-modality
+/// object, `shared_features = np.intersect1d(other.var_names,
+/// multi.var_names)` (an empty intersection raises ValueError — mapped to
+/// None here); `other` is subset to the shared features and concatenated
+/// to the rows (join="outer", batch_key=modality_key); `.obs[modality_key]`
+/// collects "paired" (multiome), "expression" (RNA), "accessibility"
+/// (ATAC) labels; obs_names become "<name>_<modality>"; the feature axis is
+/// finally trimmed back to the multiome var order (features absent from the
+/// multiome object are discarded, per the official Notes) and `.var` is
+/// reset to the multiome var.
+///
+/// MoonBit teaching-level mapping: a new AnnData is returned; rows of
+/// single-modality cells carry 0.0 at multiome features they lack (the
+/// official anndata join="outer" fills NaN — teaching-level 0.0); layers
+/// are outer-concatenated for the multiome layer keys (missing keys fill
+/// 0.0 rows); obsm values of the multiome object are padded with zero rows
+/// to the total cell count; varm/varp/uns are carried over from the
+/// multiome object (the var axis ends up equal to the multiome var), and
+/// raw is dropped (anndata concatenate does not carry raw).
+pub fn scvi_data_organize_multiome_anndatas(
+  multi_anndata : AnnData,
+  rna_anndata~ : AnnData? = None,
+  atac_anndata~ : AnnData? = None,
+  modality_key~ : String = "modality",
+) -> AnnData? {
+  let modality_ann : Array[String] = []
+  let obs_names : Array[String] = []
+  for name in multi_anndata.obs_names {
+    modality_ann.push("paired")
+    obs_names.push(name)
+  }
+  let multi_x = multi_anndata.x_matrix()
+  let extra_rows : Array[Array[Double]] = []
+  match rna_anndata {
+    Some(rna) =>
+      if !scvi_data_multiome_append(
+          rna,
+          multi_anndata.var_names,
+          extra_rows,
+          modality_ann,
+          obs_names,
+          "expression",
+        ) {
+        return None
+      }
+    None => ()
+  }
+  match atac_anndata {
+    Some(atac) =>
+      if !scvi_data_multiome_append(
+          atac,
+          multi_anndata.var_names,
+          extra_rows,
+          modality_ann,
+          obs_names,
+          "accessibility",
+        ) {
+        return None
+      }
+    None => ()
+  }
+  // X: multiome rows first, then the single-modality rows.
+  let x_all : Array[Array[Double]] = []
+  for row in multi_x {
+    x_all.push(row)
+  }
+  for row in extra_rows {
+    x_all.push(row)
+  }
+  let total_cells = x_all.length()
+  // layers: outer-concatenate the multiome layer keys (missing keys fill
+  // 0.0 rows for the single-modality cells).
+  let new_layers : Map[String, Array[Array[Double]]] = Map([])
+  for kv in multi_anndata.layers {
+    let rows2 : Array[Array[Double]] = []
+    for row in kv.1 {
+      rows2.push(row)
+    }
+    match rna_anndata {
+      Some(rna) =>
+        match rna.layers.get(kv.0) {
+          Some(rna_layer) =>
+            scvi_data_append_layer_rows(
+              rna,
+              rna_layer,
+              multi_anndata.var_names,
+              rows2,
+            )
+          None =>
+            scvi_data_append_zero_rows(
+              rows2,
+              rna.x_matrix().length(),
+              multi_anndata.var_names.length(),
+            )
+        }
+      None => ()
+    }
+    match atac_anndata {
+      Some(atac) =>
+        match atac.layers.get(kv.0) {
+          Some(atac_layer) =>
+            scvi_data_append_layer_rows(
+              atac,
+              atac_layer,
+              multi_anndata.var_names,
+              rows2,
+            )
+          None =>
+            scvi_data_append_zero_rows(
+              rows2,
+              atac.x_matrix().length(),
+              multi_anndata.var_names.length(),
+            )
+        }
+      None => ()
+    }
+    new_layers[kv.0] = rows2
+  }
+  // obsm: multiome values padded with zero rows to the total cell count.
+  let new_obsm : Map[String, Array[Array[Double]]] = Map([])
+  for kv in multi_anndata.obsm {
+    let rows2 : Array[Array[Double]] = []
+    for row in kv.1 {
+      rows2.push(row)
+    }
+    let width = if kv.1.length() > 0 { kv.1[0].length() } else { 0 }
+    scvi_data_append_zero_rows(rows2, total_cells - rows2.length(), width)
+    new_obsm[kv.0] = rows2
+  }
+  // obs: each multiome column outer-concatenated with the single-modality
+  // values (missing ""), plus the modality column.
+  let new_obs : Map[String, Array[String]] = Map([])
+  for kv in multi_anndata.obs {
+    let vals : Array[String] = []
+    for v in kv.1 {
+      vals.push(v)
+    }
+    match rna_anndata {
+      Some(rna) => scvi_data_append_obs_col(rna, kv.0, vals)
+      None => ()
+    }
+    match atac_anndata {
+      Some(atac) => scvi_data_append_obs_col(atac, kv.0, vals)
+      None => ()
+    }
+    new_obs[kv.0] = vals
+  }
+  new_obs[modality_key] = modality_ann
+  // obs_names renamed to "<name>_<modality>".
+  let new_obs_names : Array[String] = []
+  for i in 0..<obs_names.length() {
+    new_obs_names.push(obs_names[i] + "_" + modality_ann[i])
+  }
+  Some(AnnData::{
+    x: x_all,
+    x_sparse: None,
+    obs: new_obs,
+    variables: multi_anndata.variables,
+    layers: new_layers,
+    obsm: new_obsm,
+    varm: multi_anndata.varm,
+    obsp: multi_anndata.obsp,
+    varp: multi_anndata.varp,
+    obs_names: new_obs_names,
+    var_names: multi_anndata.var_names,
+    uns: multi_anndata.uns,
+    raw: None,
+  })
+}

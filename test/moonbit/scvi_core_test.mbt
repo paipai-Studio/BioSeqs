@@ -691,3 +691,83 @@ test "scvi_data_organize_cite_seq_10x_validation_returns_none" {
     None => assert_true(true)
   }
 }
+
+// ---- organize_multiome_anndatas（official scvi.data.organize_multiome_anndatas）----
+
+///|
+test "scvi_data_organize_multiome_anndatas_full_anchor" {
+  let multi = @src.AnnData::new([[1.0, 2.0], [3.0, 4.0]], ["m1", "m2"], [
+    "GeneA", "GeneB",
+  ])
+  let rna = @src.AnnData::new([[10.0, 20.0, 30.0]], ["r1"], [
+    "GeneA", "GeneB", "GeneC",
+  ])
+  let atac = @src.AnnData::new([[7.0]], ["a1"], ["GeneA"])
+  match
+    @src.scvi_data_organize_multiome_anndatas(
+      multi,
+      rna_anndata=Some(rna),
+      atac_anndata=Some(atac),
+    ) {
+    Some(out) => {
+      // 4 cells × 2 vars（multi var 顺序；rna 的 GeneC 被丢弃）
+      assert_eq(out.n_obs(), 4)
+      assert_eq(out.n_vars(), 2)
+      // X：paired 原值 / rna shared 值 / atac 缺失 GeneB 填 0
+      assert_true(out.get_x(0, 0) == 1.0)
+      assert_true(out.get_x(1, 1) == 4.0)
+      assert_true(out.get_x(2, 0) == 10.0)
+      assert_true(out.get_x(2, 1) == 20.0)
+      assert_true(out.get_x(3, 0) == 7.0)
+      assert_true(out.get_x(3, 1) == 0.0)
+      // var 重置为 multi
+      assert_eq(out.var_names[0], "GeneA")
+      assert_eq(out.var_names[1], "GeneB")
+      // modality 列：paired/expression/accessibility
+      match out.obs.get("modality") {
+        Some(col) => {
+          assert_eq(col[0], "paired")
+          assert_eq(col[1], "paired")
+          assert_eq(col[2], "expression")
+          assert_eq(col[3], "accessibility")
+        }
+        None => assert_true(false)
+      }
+      // obs_names 重命名 "<name>_<modality>"
+      assert_eq(out.obs_names[0], "m1_paired")
+      assert_eq(out.obs_names[1], "m2_paired")
+      assert_eq(out.obs_names[2], "r1_expression")
+      assert_eq(out.obs_names[3], "a1_accessibility")
+    }
+    None => assert_true(false)
+  }
+}
+
+///|
+test "scvi_data_organize_multiome_anndatas_empty_intersection" {
+  let multi = @src.AnnData::new([[1.0]], ["m1"], ["GeneA"])
+  let rna = @src.AnnData::new([[5.0]], ["r1"], ["GeneX"])
+  // 空交集 → None（官方 ValueError "No shared features..."）
+  match
+    @src.scvi_data_organize_multiome_anndatas(multi, rna_anndata=Some(rna)) {
+    Some(_) => assert_true(false)
+    None => assert_true(true)
+  }
+}
+
+///|
+test "scvi_data_organize_multiome_anndatas_multi_only" {
+  let multi = @src.AnnData::new([[1.0, 2.0]], ["m1"], ["GeneA", "GeneB"])
+  // 双 None → 仅 multi cells（modality 全 paired，obs_names 仍重命名）
+  match @src.scvi_data_organize_multiome_anndatas(multi) {
+    Some(out) => {
+      assert_eq(out.n_obs(), 1)
+      match out.obs.get("modality") {
+        Some(col) => assert_eq(col[0], "paired")
+        None => assert_true(false)
+      }
+      assert_eq(out.obs_names[0], "m1_paired")
+    }
+    None => assert_true(false)
+  }
+}
