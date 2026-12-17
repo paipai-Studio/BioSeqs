@@ -474,3 +474,143 @@ pub fn scvi_data_reads_to_fragments(
     raw: adata.raw,
   })
 }
+
+// ================================================================
+// organize_cite_seq_10x (official scvi.data.organize_cite_seq_10x)
+// ================================================================
+
+///|
+/// MoonBit mapping of the official `scvi.data.organize_cite_seq_10x`
+/// (src/scvi/data/_preprocessing.py): organize an AnnData loaded from 10x
+/// (X mixing RNA and protein features) for scvi models — the Antibody
+/// Capture columns are moved into `.obsm[protein_obsm_key]` and the
+/// AnnData is subset to the remaining (Gene Expression) features.
+///
+/// Official semantics (line-by-line): `pro_array` is the X subset at the
+/// "Antibody Capture" columns (copied and densified), `pro_names` their
+/// var_names; the AnnData is subset in place to the non-protein features
+/// (`_inplace_subset_var`, which in anndata also trims layers/varm/varp
+/// along the var axis); and `.obsm["protein_expression"]` holds the
+/// protein matrix (obs × proteins).
+///
+/// MoonBit teaching-level mapping: a new AnnData is returned (the official
+/// mutates in place unless copy=True); the var-axis structures
+/// (layers/varm/varp) are trimmed to match anndata subset semantics; a
+/// sparse X is densified first (teaching-level; the official keeps the
+/// sparse backing, so the returned AnnData always has a dense X); returns
+/// None when the `feature_types_key` column is missing from `.var`, when
+/// its length mismatches var_names, or when no protein columns exist (the
+/// official would yield an unchanged subset with an empty obsm frame).
+pub fn scvi_data_organize_cite_seq_10x(
+  adata : AnnData,
+  feature_types_key~ : String = "feature_types",
+  protein_obsm_key~ : String = "protein_expression",
+) -> AnnData? {
+  // Official adata.var[feature_types] column.
+  let feature_types = match adata.variables.get(feature_types_key) {
+    Some(col) => col
+    None => return None
+  }
+  if feature_types.length() != adata.var_names.length() {
+    return None
+  }
+  // Split Antibody Capture / remaining column indices.
+  let pro_cols : Array[Int32] = []
+  let gene_cols : Array[Int32] = []
+  for j in 0..<feature_types.length() {
+    if feature_types[j] == "Antibody Capture" {
+      pro_cols.push(j)
+    } else {
+      gene_cols.push(j)
+    }
+  }
+  if pro_cols.length() == 0 {
+    return None
+  }
+  // Densify X (official .X.copy().toarray(); sparse input goes dense here).
+  let x = adata.x_matrix()
+  // Protein column subset (official pro_array).
+  let pro_array : Array[Array[Double]] = []
+  for row in x {
+    let pro_row = Array(capacity=pro_cols.length())
+    for j in pro_cols {
+      pro_row.push(row[j])
+    }
+    pro_array.push(pro_row)
+  }
+  // var_names trimmed to the gene subset (official _inplace_subset_var).
+  let new_var_names : Array[String] = []
+  for j in gene_cols {
+    new_var_names.push(adata.var_names[j])
+  }
+  // X trimmed to the gene columns.
+  let new_x : Array[Array[Double]] = []
+  for row in x {
+    let gene_row = Array(capacity=gene_cols.length())
+    for j in gene_cols {
+      gene_row.push(row[j])
+    }
+    new_x.push(gene_row)
+  }
+  // layers trimmed along the var axis (anndata subset semantics).
+  let new_layers : Map[String, Array[Array[Double]]] = Map([])
+  for kv in adata.layers {
+    let trimmed : Array[Array[Double]] = []
+    for row in kv.1 {
+      let row2 = Array(capacity=gene_cols.length())
+      for j in gene_cols {
+        row2.push(row[j])
+      }
+      trimmed.push(row2)
+    }
+    new_layers[kv.0] = trimmed
+  }
+  // varm trimmed along the var axis.
+  let new_varm : Map[String, Array[Array[Double]]] = Map([])
+  for kv in adata.varm {
+    let trimmed : Array[Array[Double]] = []
+    for row in kv.1 {
+      let row2 = Array(capacity=gene_cols.length())
+      for j in gene_cols {
+        row2.push(row[j])
+      }
+      trimmed.push(row2)
+    }
+    new_varm[kv.0] = trimmed
+  }
+  // varp trimmed along both var axes (var × var square matrices).
+  let new_varp : Map[String, Array[Array[Double]]] = Map([])
+  for kv in adata.varp {
+    let trimmed : Array[Array[Double]] = []
+    for i in gene_cols {
+      let row2 = Array(capacity=gene_cols.length())
+      let row = kv.1[i]
+      for j in gene_cols {
+        row2.push(row[j])
+      }
+      trimmed.push(row2)
+    }
+    new_varp[kv.0] = trimmed
+  }
+  // obsm: keep existing entries, add the protein matrix.
+  let new_obsm : Map[String, Array[Array[Double]]] = Map([])
+  for kv in adata.obsm {
+    new_obsm[kv.0] = kv.1
+  }
+  new_obsm[protein_obsm_key] = pro_array
+  Some(AnnData::{
+    x: new_x,
+    x_sparse: None,
+    obs: adata.obs,
+    variables: adata.variables,
+    layers: new_layers,
+    obsm: new_obsm,
+    varm: new_varm,
+    obsp: adata.obsp,
+    varp: new_varp,
+    obs_names: adata.obs_names,
+    var_names: new_var_names,
+    uns: adata.uns,
+    raw: adata.raw,
+  })
+}

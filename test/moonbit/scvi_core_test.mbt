@@ -592,3 +592,102 @@ test "scvi_trainer_config_to_kwargs" {
     None => assert_true(false)
   }
 }
+
+// ---- organize_cite_seq_10x（official scvi.data.organize_cite_seq_10x）-------
+
+///|
+test "scvi_data_organize_cite_seq_10x_full_anchor" {
+  // 混合 AnnData：3 vars（2 gene + 1 protein）× 2 cells
+  let ad = @src.AnnData::new(
+    [[1.0, 2.0, 10.0], [3.0, 4.0, 20.0]],
+    ["cell1", "cell2"],
+    ["CD3", "CD4", "CD20"],
+  )
+  ignore(ad.set_layer("counts", [[1.0, 1.0, 1.0], [2.0, 2.0, 2.0]]))
+  ignore(ad.set_varm("m", [[7.0, 8.0, 9.0], [10.0, 11.0, 12.0]]))
+  ignore(
+    ad.set_varp("corr", [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]),
+  )
+  ignore(
+    @src.AnnData::set_var(ad, "feature_types", [
+      "Gene Expression", "Gene Expression", "Antibody Capture",
+    ]),
+  )
+  match @src.scvi_data_organize_cite_seq_10x(ad) {
+    Some(out) => {
+      // 蛋白列 → obsm["protein_expression"]（CD20 列）
+      match out.obsm.get("protein_expression") {
+        Some(pro) => {
+          assert_eq(pro.length(), 2)
+          assert_eq(pro[0].length(), 1)
+          assert_true(pro[0][0] == 10.0)
+          assert_true(pro[1][0] == 20.0)
+        }
+        None => assert_true(false)
+      }
+      // var_names 裁剪为基因子集（CD20 剔除）
+      assert_eq(out.var_names.length(), 2)
+      assert_eq(out.var_names[0], "CD3")
+      assert_eq(out.var_names[1], "CD4")
+      // X 裁剪为基因列
+      assert_true(out.get_x(0, 0) == 1.0)
+      assert_true(out.get_x(1, 1) == 4.0)
+      // layers 裁列（anndata 子集语义）
+      match out.layers.get("counts") {
+        Some(l) => {
+          assert_eq(l[0].length(), 2)
+          assert_true(l[0][0] == 1.0)
+          assert_true(l[1][1] == 2.0)
+        }
+        None => assert_true(false)
+      }
+      // varm 裁列
+      match out.varm.get("m") {
+        Some(m) => {
+          assert_eq(m[0].length(), 2)
+          assert_true(m[0][0] == 7.0)
+          assert_true(m[1][1] == 11.0)
+        }
+        None => assert_true(false)
+      }
+      // varp 裁行列（3×3 → 2×2）
+      match out.varp.get("corr") {
+        Some(p) => {
+          assert_eq(p.length(), 2)
+          assert_eq(p[0].length(), 2)
+          assert_true(p[0][0] == 1.0)
+          assert_true(p[1][1] == 1.0)
+        }
+        None => assert_true(false)
+      }
+      // 纯函数：原 AnnData 未被修改（官方 in-place 的教学级差异）
+      assert_eq(ad.var_names.length(), 3)
+      match ad.obsm.get("protein_expression") {
+        Some(_) => assert_true(false)
+        None => assert_true(true)
+      }
+    }
+    None => assert_true(false)
+  }
+}
+
+///|
+test "scvi_data_organize_cite_seq_10x_validation_returns_none" {
+  // feature_types 列缺失 → None
+  let ad = @src.AnnData::new([[1.0]], ["c1"], ["g1"])
+  match @src.scvi_data_organize_cite_seq_10x(ad) {
+    Some(_) => assert_true(false)
+    None => assert_true(true)
+  }
+  // 无蛋白列（全 Gene Expression）→ None
+  let ad2 = @src.AnnData::new([[1.0, 2.0]], ["c1"], ["g1", "g2"])
+  ignore(
+    @src.AnnData::set_var(ad2, "feature_types", [
+      "Gene Expression", "Gene Expression",
+    ]),
+  )
+  match @src.scvi_data_organize_cite_seq_10x(ad2) {
+    Some(_) => assert_true(false)
+    None => assert_true(true)
+  }
+}
