@@ -719,3 +719,116 @@ pub fn ScviPyroPlanConfig::to_kwargs(
   }
   kwargs
 }
+
+// ================================================================
+// LowLevelPyroTrainingPlanConfig
+// (official scvi.train.LowLevelPyroTrainingPlanConfig)
+// ================================================================
+
+///|
+/// Low-level Pyro training plan configuration — the MoonBit mapping of the
+/// official `scvi.train.LowLevelPyroTrainingPlanConfig` dataclass (src/
+/// scvi/train/_config.py L256-275), packaging the settings for
+/// `LowLevelPyroTrainingPlan`.  Identical to `ScviPyroPlanConfig` except
+/// the official LowLevel variant has no `blocked` field.  MoonBit has no
+/// Pyro framework: the Pyro objects (`loss_fn`/`optim`) are represented as
+/// description tags ("" encodes the official None; a non-empty string is a
+/// repr-like label such as "Trace_ELBO" or "ClippedAdam"), and
+/// `optim_kwargs` (official dict) is a key-value pair list; an empty list
+/// or empty string encodes the official None.
+pub struct ScviLowLevelPyroPlanConfig {
+  /// Pyro inference loss description: "" (official None) or a repr label
+  /// such as "Trace_ELBO".
+  loss_fn : String
+  /// Pyro optimizer description: "" (official None) or a repr label such
+  /// as "ClippedAdam".
+  optim : String
+  /// Optimizer keyword arguments (official optim_kwargs dict | None;
+  /// empty list encodes None).
+  optim_kwargs : Array[(String, String)]
+  /// KL warm-up in steps; 0 encodes the official None.
+  n_steps_kl_warmup : Int32
+  /// KL warm-up in epochs; 0 encodes the official None (official default
+  /// 400).
+  n_epochs_kl_warmup : Int32
+  /// ELBO scale factor (official scale_elbo=1.0).
+  scale_elbo : Double
+}
+
+///|
+/// Official default configuration (every field at its official default).
+pub fn ScviLowLevelPyroPlanConfig::default() -> ScviLowLevelPyroPlanConfig {
+  {
+    loss_fn: "",
+    optim: "",
+    optim_kwargs: [],
+    n_steps_kl_warmup: 0,
+    n_epochs_kl_warmup: 400,
+    scale_elbo: 1.0,
+  }
+}
+
+///|
+/// Full constructor (all fields at caller-supplied values).  The official
+/// fields are Any | None without Literal restrictions, so this constructor
+/// performs no validation — None sentinels are "" for the object tags,
+/// empty list for optim_kwargs, and 0 for n_steps_kl_warmup.
+pub fn scvi_low_level_pyro_plan_config_new(
+  loss_fn~ : String = "",
+  optim~ : String = "",
+  optim_kwargs~ : Array[(String, String)] = [],
+  n_steps_kl_warmup~ : Int32 = 0,
+  n_epochs_kl_warmup~ : Int32 = 400,
+  scale_elbo~ : Double = 1.0,
+) -> ScviLowLevelPyroPlanConfig {
+  {
+    loss_fn,
+    optim,
+    optim_kwargs,
+    n_steps_kl_warmup,
+    n_epochs_kl_warmup,
+    scale_elbo,
+  }
+}
+
+///|
+/// `to_kwargs()` — the official method converting the config into plan
+/// keyword arguments (dropping None-valued fields so LowLevelPyroTraining
+/// Plan defaults apply).  MoonBit teaching-level mapping: a string-valued
+/// map (dicts stringified as "k=v" comma-joined entries); the
+/// None-sentinel keys (empty loss_fn/optim, empty optim_kwargs,
+/// n_steps_kl_warmup 0) are dropped; the default n_epochs_kl_warmup 400 is
+/// always included (official non-None).  No blocked key exists (the
+/// official LowLevel variant has no such field — the observable difference
+/// from `ScviPyroPlanConfig`).
+pub fn ScviLowLevelPyroPlanConfig::to_kwargs(
+  self : ScviLowLevelPyroPlanConfig,
+) -> Map[String, String] {
+  let kwargs : Map[String, String] = Map([])
+  if self.loss_fn != "" {
+    kwargs["loss_fn"] = self.loss_fn
+  }
+  if self.optim != "" {
+    kwargs["optim"] = self.optim
+  }
+  if self.optim_kwargs.length() > 0 {
+    let mut parts = ""
+    let mut first = true
+    for pair in self.optim_kwargs {
+      if !first {
+        parts = parts + ","
+      }
+      parts = parts + pair.0 + "=" + pair.1
+      first = false
+    }
+    kwargs["optim_kwargs"] = parts
+  }
+  if self.n_steps_kl_warmup > 0 {
+    kwargs["n_steps_kl_warmup"] = self.n_steps_kl_warmup.to_string()
+  }
+  if self.n_epochs_kl_warmup > 0 {
+    kwargs["n_epochs_kl_warmup"] = self.n_epochs_kl_warmup.to_string()
+  }
+  kwargs["scale_elbo"] = self.scale_elbo.to_string()
+  kwargs
+}

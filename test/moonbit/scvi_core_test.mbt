@@ -991,3 +991,90 @@ test "scvi_pyro_plan_config_to_kwargs_custom_fields" {
     None => assert_true(false)
   }
 }
+
+// ---- LowLevelPyroTrainingPlanConfig（official
+// scvi.train.LowLevelPyroTrainingPlanConfig）--------------------------------
+
+///|
+test "scvi_low_level_pyro_plan_config_defaults_official_anchors" {
+  let cfg = @src.ScviLowLevelPyroPlanConfig::default()
+  // 官方默认值逐字段锚点（6 字段——LowLevel 变体无 blocked）
+  assert_eq(cfg.loss_fn, "")
+  assert_eq(cfg.optim, "")
+  assert_eq(cfg.optim_kwargs.length(), 0)
+  assert_eq(cfg.n_steps_kl_warmup, 0)
+  assert_eq(cfg.n_epochs_kl_warmup, 400)
+  assert_true(cfg.scale_elbo == 1.0)
+}
+
+///|
+test "scvi_low_level_pyro_plan_config_to_kwargs_none_sentinels" {
+  // 默认 config 的 kwargs：None 哨兵键剔除，n_epochs_kl_warmup/scale_elbo 含
+  let kwargs = @src.ScviLowLevelPyroPlanConfig::default().to_kwargs()
+  match kwargs.get("n_epochs_kl_warmup") {
+    Some(v) => assert_eq(v, "400")
+    None => assert_true(false)
+  }
+  match kwargs.get("scale_elbo") {
+    // MoonBit Double::to_string 对整数值浮点输出 "1"（第 70 项探针坑）
+    Some(v) => assert_eq(v, "1")
+    None => assert_true(false)
+  }
+  // None 哨兵键被剔除（官方 to_kwargs 剔除 None）
+  match kwargs.get("loss_fn") {
+    Some(_) => assert_true(false)
+    None => assert_true(true)
+  }
+  match kwargs.get("optim") {
+    Some(_) => assert_true(false)
+    None => assert_true(true)
+  }
+  match kwargs.get("n_steps_kl_warmup") {
+    Some(_) => assert_true(false)
+    None => assert_true(true)
+  }
+  match kwargs.get("optim_kwargs") {
+    Some(_) => assert_true(false)
+    None => assert_true(true)
+  }
+}
+
+///|
+test "scvi_low_level_pyro_plan_config_to_kwargs_custom_fields" {
+  // 自定义 config：Pyro 对象标签 + dict 填充（经公开构造器——pub struct
+  // 跨包只读构造被拒，第 60 项坑）
+  let cfg = @src.scvi_low_level_pyro_plan_config_new(
+    loss_fn="Trace_ELBO",
+    optim="ClippedAdam",
+    optim_kwargs=[("lr", "0.01")],
+    n_steps_kl_warmup=100,
+  )
+  let kwargs = cfg.to_kwargs()
+  match kwargs.get("loss_fn") {
+    Some(v) => assert_eq(v, "Trace_ELBO")
+    None => assert_true(false)
+  }
+  match kwargs.get("optim") {
+    Some(v) => assert_eq(v, "ClippedAdam")
+    None => assert_true(false)
+  }
+  match kwargs.get("optim_kwargs") {
+    Some(v) => assert_eq(v, "lr=0.01")
+    None => assert_true(false)
+  }
+  match kwargs.get("n_steps_kl_warmup") {
+    Some(v) => assert_eq(v, "100")
+    None => assert_true(false)
+  }
+  // LowLevel 变体无 blocked 字段——kwargs 永不含 blocked（与 ScviPyroPlan
+  // Config 的可观测差异）
+  match kwargs.get("blocked") {
+    Some(_) => assert_true(false)
+    None => assert_true(true)
+  }
+  // n_epochs_kl_warmup 官方默认 400 非 None 始终含
+  match kwargs.get("n_epochs_kl_warmup") {
+    Some(v) => assert_eq(v, "400")
+    None => assert_true(false)
+  }
+}
