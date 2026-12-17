@@ -279,3 +279,96 @@ test "methylanvi_default_params_and_not_implemented" {
     None => assert_true(true)
   }
 }
+
+// ---- JointEmbeddingSCVI（official scvi.external.JointEmbeddingSCVI）--------
+
+///|
+test "scvi_joint_embedding_init_defaults_and_literal" {
+  // 官方默认 joint_embedding_weight=100/lambda_off_diag=0.01/
+  // min_library_size=10/reconstruction_weight=1/variance_weight=0/use=true
+  match @src.scvi_joint_embedding_init(5) {
+    Some(model) => {
+      assert_eq(model.config.joint_embedding_weight, 100.0)
+      assert_eq(model.config.lambda_off_diag, 0.01)
+      assert_eq(model.config.min_library_size, 10.0)
+      assert_eq(model.config.reconstruction_weight, 1.0)
+      assert_eq(model.config.variance_weight, 0.0)
+      assert_true(model.config.use_joint_embedding)
+      // gene_likelihood 存于共享 VAE 数学的 ScVIConfig（inner.config）
+      assert_eq(model.inner.config.gene_likelihood, "zinb")
+    }
+    None => assert_true(false)
+  }
+  // 官方 Literal['zinb', 'nb', 'poisson', 'normal']——非法值 None
+  match @src.scvi_joint_embedding_init(5, gene_likelihood="beta") {
+    Some(_) => assert_true(false)
+    None => assert_true(true)
+  }
+  // nb 合法
+  match @src.scvi_joint_embedding_init(5, gene_likelihood="nb") {
+    Some(_) => assert_true(true)
+    None => assert_true(false)
+  }
+}
+
+///|
+test "scvi_joint_embedding_thinning_ratio_anchors" {
+  // observed=100, min=10 → ratio 0.1（目标库大小= min 的确定性近似）
+  assert_true(
+    (@src.scvi_joint_embedding_thinning_ratio(100.0) - 0.1).abs() < 1.0e-12,
+  )
+  // observed <= min → 不 thinning（ratio 1.0）
+  assert_eq(@src.scvi_joint_embedding_thinning_ratio(5.0), 1.0)
+  assert_eq(@src.scvi_joint_embedding_thinning_ratio(10.0), 1.0)
+  // 非正库大小 → 1.0
+  assert_eq(@src.scvi_joint_embedding_thinning_ratio(0.0), 1.0)
+}
+
+///|
+test "scvi_joint_embedding_thin_counts_expectation" {
+  // 期望版 thinning：count * ratio
+  let out = @src.scvi_joint_embedding_thin_counts([10.0, 20.0, 0.0], 0.5)
+  assert_eq(out.length(), 3)
+  assert_true((out[0] - 5.0).abs() < 1.0e-12)
+  assert_true((out[1] - 10.0).abs() < 1.0e-12)
+  assert_true((out[2] - 0.0).abs() < 1.0e-12)
+}
+
+///|
+test "scvi_joint_embedding_cco_loss_anchors" {
+  // 完全一致嵌入：对角 MSE=0；off-diag |1*2+2*1|/2=2 → loss=0.01*2=0.02
+  let l1 = @src.scvi_joint_embedding_cco_loss([1.0, 2.0], [1.0, 2.0])
+  assert_true((l1 - 0.02).abs() < 1.0e-12)
+  // 交换嵌入：对角 MSE=((1)²+(1)²)/2=1；off-diag |1*1+0*0|/2=0.5 → 1.005
+  let l2 = @src.scvi_joint_embedding_cco_loss([1.0, 0.0], [0.0, 1.0])
+  assert_true((l2 - 1.005).abs() < 1.0e-12)
+  // 单维无 off-diag：对角 MSE=(1-2)²=1
+  let l3 = @src.scvi_joint_embedding_cco_loss([1.0], [2.0])
+  assert_true((l3 - 1.0).abs() < 1.0e-12)
+}
+
+///|
+test "scvi_joint_embedding_thinned_view_and_cco_pair" {
+  match @src.scvi_joint_embedding_init(3) {
+    Some(model) => {
+      // x 库大小 50 → ratio=0.2 → thinned=[2,4,4]
+      let x = [10.0, 20.0, 20.0]
+      let thinned = @src.scvi_joint_embedding_thinned_view(model, x)
+      assert_eq(thinned.length(), 3)
+      assert_true((thinned[0] - 2.0).abs() < 1.0e-12)
+      assert_true((thinned[1] - 4.0).abs() < 1.0e-12)
+      assert_true((thinned[2] - 4.0).abs() < 1.0e-12)
+      // cco_pair：两嵌入长度 = n_latent = 10
+      let (z_orig, z_thinned) = @src.scvi_joint_embedding_cco_pair(model, x)
+      assert_eq(z_orig.length(), 10)
+      assert_eq(z_thinned.length(), 10)
+      // latent 表示与 scvi_encode mu 一致（共享 VAE 数学）
+      let latent = @src.scvi_joint_embedding_get_latent_representation(model, x)
+      let (mu, _lv) = @src.scvi_encode(model.inner, x)
+      for i = 0; i < 10; i = i + 1 {
+        assert_true((latent[i] - mu[i]).abs() < 1.0e-12)
+      }
+    }
+    None => assert_true(false)
+  }
+}
