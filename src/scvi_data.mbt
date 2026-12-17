@@ -353,3 +353,58 @@ pub fn scvi_data_attach_protein(
     protein,
   )
 }
+
+// ================================================================
+// read_10x_atac (official scvi.data.read_10x_atac)
+// ================================================================
+
+///|
+/// MoonBit mapping of the official `scvi.data.read_10x_atac(base_path)`
+/// (src/scvi/data/_read.py L9-L38): read a 10x Genomics scATAC-seq output
+/// directory and return an AnnData whose X is the peaks × barcodes count
+/// matrix, var_names are the peaks, and obs_names are the barcodes.
+///
+/// MoonBit teaching-level mapping: there is no filesystem IO, so the three
+/// files of the 10x output directory are passed as in-memory strings —
+/// `mtx` is the Matrix Market text (peaks × barcodes counts, plain text),
+/// `barcodes` is the barcodes.tsv text (one barcode per line), and `peaks`
+/// is the peaks.bed text (at least chrom/start/end columns; var_names
+/// become "chrom:start-end" peak identifiers).  The Matrix Market parsing
+/// is delegated to the shared `scanpy_parse_mtx`.  Returns None when the
+/// three inputs have inconsistent shapes (barcode count in the mtx vs
+/// barcodes lines, or peak count in the mtx vs bed lines) — the official
+/// reader lets the underlying scanpy call surface these as exceptions.
+///
+/// Unlike `peakvi_read_10x_atac` (which binarizes accessibility for the
+/// PEAKVI model), this preserves the raw fragment counts.
+pub fn scvi_data_read_10x_atac(
+  mtx : String,
+  barcodes : String,
+  peaks : String,
+) -> AnnData? {
+  let (counts, n_peaks, n_cells) = scanpy_parse_mtx(mtx)
+  // barcodes.tsv：每行一个 barcode（去空行）
+  let obs_names : Array[String] = []
+  for line in barcodes.split("\n").to_array() {
+    let t = line.trim()
+    if t.length() > 0 {
+      obs_names.push(t.to_owned())
+    }
+  }
+  // peaks.bed：var_names = "chrom:start-end"（前 3 列）
+  let var_names : Array[String] = []
+  for line in peaks.split("\n").to_array() {
+    let t = line.trim()
+    if t.length() > 0 {
+      let cols = t.split("\t").to_array()
+      let first = if cols.length() > 0 { cols[0].to_owned() } else { "" }
+      let second = if cols.length() > 1 { cols[1].to_owned() } else { "" }
+      let third = if cols.length() > 2 { cols[2].to_owned() } else { "" }
+      var_names.push(first + ":" + second + "-" + third)
+    }
+  }
+  if obs_names.length() != n_cells || var_names.length() != n_peaks {
+    return None
+  }
+  Some(AnnData::new(counts, obs_names, var_names))
+}

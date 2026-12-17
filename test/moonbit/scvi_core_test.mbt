@@ -372,3 +372,48 @@ test "scvi_joint_embedding_thinned_view_and_cco_pair" {
     None => assert_true(false)
   }
 }
+
+// ---- read_10x_atac（official scvi.data.read_10x_atac）-----------------------
+
+///|
+test "scvi_data_read_10x_atac_full_anchor" {
+  // 2 peaks × 2 cells 的 Matrix Market + barcodes + peaks.bed
+  let mtx = "%%MatrixMarket matrix coordinate integer general\n2 2 3\n1 1 5\n2 1 2\n2 2 7"
+  let barcodes = "AAACATACAAACAC-1\nAAACATACAAAGAG-1"
+  let peaks = "chr1\t565107\t565550\tpeak1\nchr1\t569174\t569639\tpeak2"
+  match @src.scvi_data_read_10x_atac(mtx, barcodes, peaks) {
+    Some(ad) => {
+      assert_eq(ad.n_obs(), 2)
+      assert_eq(ad.n_vars(), 2)
+      // 计数保留（不二值化——与 peakvi_read_10x_atac 分野）
+      assert_true(ad.get_x(0, 0) == 5.0)
+      assert_true(ad.get_x(1, 1) == 7.0)
+      // var_names = "chrom:start-end" 组合格式
+      assert_eq(ad.var_names[0], "chr1:565107-565550")
+      assert_eq(ad.var_names[1], "chr1:569174-569639")
+      // obs_names = barcodes
+      assert_eq(ad.obs_names[0], "AAACATACAAACAC-1")
+      assert_eq(ad.obs_names[1], "AAACATACAAAGAG-1")
+    }
+    None => assert_true(false)
+  }
+}
+
+///|
+test "scvi_data_read_10x_atac_shape_mismatch_returns_none" {
+  // mtx 声明 2 cells 但 barcodes 只给 1 行 → None
+  let mtx = "%%MatrixMarket matrix coordinate integer general\n1 2 1\n1 1 3"
+  let barcodes = "AAACATACAAACAC-1"
+  let peaks = "chr1\t100\t200"
+  match @src.scvi_data_read_10x_atac(mtx, barcodes, peaks) {
+    Some(_) => assert_true(false)
+    None => assert_true(true)
+  }
+  // peaks 行数 ≠ mtx peak 数 → None
+  let mtx2 = "%%MatrixMarket matrix coordinate integer general\n2 2 2\n1 1 1\n2 2 4"
+  let peaks_short = "chr1\t100\t200"
+  match @src.scvi_data_read_10x_atac(mtx2, "b1\nb2", peaks_short) {
+    Some(_) => assert_true(false)
+    None => assert_true(true)
+  }
+}
