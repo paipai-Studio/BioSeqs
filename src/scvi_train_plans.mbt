@@ -591,3 +591,131 @@ pub fn ScviSemiSupervisedAdversarialPlanConfig::to_kwargs(
   kwargs["scale_adversarial_loss"] = self.scale_adversarial_loss
   kwargs
 }
+
+// ================================================================
+// PyroTrainingPlanConfig (official scvi.train.PyroTrainingPlanConfig)
+// ================================================================
+
+///|
+/// Pyro training plan configuration — the MoonBit mapping of the official
+/// `scvi.train.PyroTrainingPlanConfig` dataclass (src/scvi/train/
+/// _config.py L278-299), packaging the settings for `PyroTrainingPlan`.
+/// MoonBit has no Pyro framework: the Pyro objects (`loss_fn`/`optim`)
+/// are represented as description tags ("" encodes the official None; a
+/// non-empty string is a repr-like label such as "Trace_ELBO" or
+/// "ClippedAdam"), `optim_kwargs` (official dict) is a key-value pair
+/// list, and `blocked` (official list) is a string list; an empty list or
+/// empty string encodes the official None.
+pub struct ScviPyroPlanConfig {
+  /// Pyro inference loss description: "" (official None) or a repr label
+  /// such as "Trace_ELBO".
+  loss_fn : String
+  /// Pyro optimizer description: "" (official None) or a repr label such
+  /// as "ClippedAdam".
+  optim : String
+  /// Optimizer keyword arguments (official optim_kwargs dict | None;
+  /// empty list encodes None).
+  optim_kwargs : Array[(String, String)]
+  /// KL warm-up in steps; 0 encodes the official None.
+  n_steps_kl_warmup : Int32
+  /// KL warm-up in epochs; 0 encodes the official None (official default
+  /// 400).  When both warm-up values are provided the official
+  /// PyroTrainingPlan prioritizes the step-based schedule.
+  n_epochs_kl_warmup : Int32
+  /// ELBO scale factor (official scale_elbo=1.0).
+  scale_elbo : Double
+  /// Blocked module names (official blocked list | None; empty encodes
+  /// None).
+  blocked : Array[String]
+}
+
+///|
+/// Official default configuration (every field at its official default).
+pub fn ScviPyroPlanConfig::default() -> ScviPyroPlanConfig {
+  {
+    loss_fn: "",
+    optim: "",
+    optim_kwargs: [],
+    n_steps_kl_warmup: 0,
+    n_epochs_kl_warmup: 400,
+    scale_elbo: 1.0,
+    blocked: [],
+  }
+}
+
+///|
+/// Full constructor (all fields at caller-supplied values).  The official
+/// fields are Any | None without Literal restrictions, so this constructor
+/// performs no validation — None sentinels are "" for the object tags,
+/// empty list for optim_kwargs/blocked, and 0 for n_steps_kl_warmup.
+pub fn scvi_pyro_plan_config_new(
+  loss_fn~ : String = "",
+  optim~ : String = "",
+  optim_kwargs~ : Array[(String, String)] = [],
+  n_steps_kl_warmup~ : Int32 = 0,
+  n_epochs_kl_warmup~ : Int32 = 400,
+  scale_elbo~ : Double = 1.0,
+  blocked~ : Array[String] = [],
+) -> ScviPyroPlanConfig {
+  {
+    loss_fn,
+    optim,
+    optim_kwargs,
+    n_steps_kl_warmup,
+    n_epochs_kl_warmup,
+    scale_elbo,
+    blocked,
+  }
+}
+
+///|
+/// `to_kwargs()` — the official method converting the config into plan
+/// keyword arguments (dropping None-valued fields so PyroTrainingPlan
+/// defaults apply).  MoonBit teaching-level mapping: a string-valued map
+/// (lists/dicts stringified as comma-joined entries, dict entries as
+/// "k=v"); the None-sentinel keys (empty loss_fn/optim, empty
+/// optim_kwargs, n_steps_kl_warmup 0, empty blocked) are dropped; the
+/// default n_epochs_kl_warmup 400 is always included (official non-None).
+pub fn ScviPyroPlanConfig::to_kwargs(
+  self : ScviPyroPlanConfig,
+) -> Map[String, String] {
+  let kwargs : Map[String, String] = Map([])
+  if self.loss_fn != "" {
+    kwargs["loss_fn"] = self.loss_fn
+  }
+  if self.optim != "" {
+    kwargs["optim"] = self.optim
+  }
+  if self.optim_kwargs.length() > 0 {
+    let mut parts = ""
+    let mut first = true
+    for pair in self.optim_kwargs {
+      if !first {
+        parts = parts + ","
+      }
+      parts = parts + pair.0 + "=" + pair.1
+      first = false
+    }
+    kwargs["optim_kwargs"] = parts
+  }
+  if self.n_steps_kl_warmup > 0 {
+    kwargs["n_steps_kl_warmup"] = self.n_steps_kl_warmup.to_string()
+  }
+  if self.n_epochs_kl_warmup > 0 {
+    kwargs["n_epochs_kl_warmup"] = self.n_epochs_kl_warmup.to_string()
+  }
+  kwargs["scale_elbo"] = self.scale_elbo.to_string()
+  if self.blocked.length() > 0 {
+    let mut parts = ""
+    let mut first = true
+    for b in self.blocked {
+      if !first {
+        parts = parts + ","
+      }
+      parts = parts + b
+      first = false
+    }
+    kwargs["blocked"] = parts
+  }
+  kwargs
+}

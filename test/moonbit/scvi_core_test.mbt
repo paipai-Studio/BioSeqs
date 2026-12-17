@@ -899,3 +899,95 @@ test "scvi_ssadv_plan_config_to_kwargs" {
     None => assert_true(false)
   }
 }
+
+// ---- PyroTrainingPlanConfig（official scvi.train.PyroTrainingPlanConfig）----
+
+///|
+test "scvi_pyro_plan_config_defaults_official_anchors" {
+  let cfg = @src.ScviPyroPlanConfig::default()
+  // 官方默认值逐字段锚点
+  assert_eq(cfg.loss_fn, "")
+  assert_eq(cfg.optim, "")
+  assert_eq(cfg.optim_kwargs.length(), 0)
+  assert_eq(cfg.n_steps_kl_warmup, 0)
+  assert_eq(cfg.n_epochs_kl_warmup, 400)
+  assert_true(cfg.scale_elbo == 1.0)
+  assert_eq(cfg.blocked.length(), 0)
+}
+
+///|
+test "scvi_pyro_plan_config_to_kwargs_none_sentinels" {
+  // 默认 config 的 kwargs：None 哨兵键剔除，n_epochs_kl_warmup/scale_elbo 含
+  let kwargs = @src.ScviPyroPlanConfig::default().to_kwargs()
+  match kwargs.get("n_epochs_kl_warmup") {
+    Some(v) => assert_eq(v, "400")
+    None => assert_true(false)
+  }
+  match kwargs.get("scale_elbo") {
+    // MoonBit Double::to_string 对整数值浮点输出 "1"（Python str(1.0)="1.0"
+    // 的教学级差异——第 48 项浮点格式坑变体）
+    Some(v) => assert_eq(v, "1")
+    None => assert_true(false)
+  }
+  // None 哨兵键被剔除（官方 to_kwargs 剔除 None）
+  match kwargs.get("loss_fn") {
+    Some(_) => assert_true(false)
+    None => assert_true(true)
+  }
+  match kwargs.get("optim") {
+    Some(_) => assert_true(false)
+    None => assert_true(true)
+  }
+  match kwargs.get("n_steps_kl_warmup") {
+    Some(_) => assert_true(false)
+    None => assert_true(true)
+  }
+  match kwargs.get("optim_kwargs") {
+    Some(_) => assert_true(false)
+    None => assert_true(true)
+  }
+  match kwargs.get("blocked") {
+    Some(_) => assert_true(false)
+    None => assert_true(true)
+  }
+}
+
+///|
+test "scvi_pyro_plan_config_to_kwargs_custom_fields" {
+  // 自定义 config：Pyro 对象标签 + dict/list 填充（经公开构造器——
+  // pub struct 跨包只读构造被拒，第 60 项坑）
+  let cfg = @src.scvi_pyro_plan_config_new(
+    loss_fn="Trace_ELBO",
+    optim="ClippedAdam",
+    optim_kwargs=[("lr", "0.01")],
+    n_steps_kl_warmup=100,
+    blocked=["guide1", "guide2"],
+  )
+  let kwargs = cfg.to_kwargs()
+  match kwargs.get("loss_fn") {
+    Some(v) => assert_eq(v, "Trace_ELBO")
+    None => assert_true(false)
+  }
+  match kwargs.get("optim") {
+    Some(v) => assert_eq(v, "ClippedAdam")
+    None => assert_true(false)
+  }
+  match kwargs.get("optim_kwargs") {
+    Some(v) => assert_eq(v, "lr=0.01")
+    None => assert_true(false)
+  }
+  match kwargs.get("n_steps_kl_warmup") {
+    Some(v) => assert_eq(v, "100")
+    None => assert_true(false)
+  }
+  // blocked 列表逗号 join
+  match kwargs.get("blocked") {
+    Some(v) => assert_eq(v, "guide1,guide2")
+    None => assert_true(false)
+  }
+  // n_epochs_kl_warmup 官方默认 400 非 None 始终含
+  match kwargs.get("n_epochs_kl_warmup") {
+    Some(v) => assert_eq(v, "400")
+    None => assert_true(false)
+  }
+}
