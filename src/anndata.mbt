@@ -1103,3 +1103,134 @@ fn parse_int_string(s : String) -> Int32? {
   }
   Some(val)
 }
+
+// ================================================================
+// unwriteable (official anndata.AnnData.unwriteable)
+// ================================================================
+
+///|
+/// True when the double is non-finite (NaN or ±Infinity) — the teaching-level
+/// JSON encoding layer cannot represent these values, unlike the official
+/// HDF5/zarr stores.
+fn ann_unwriteable_scalar(v : Double) -> Bool {
+  v != v || v.abs() == 1.0 / 0.0
+}
+
+///|
+/// Scan a dense matrix for non-finite values.
+fn ann_unwriteable_matrix(matrix : Array[Array[Double]]) -> Bool {
+  for row in matrix {
+    for v in row {
+      if ann_unwriteable_scalar(v) {
+        return true
+      }
+    }
+  }
+  false
+}
+
+///|
+/// Recursively scan a JSON value for non-finite numbers (uns payloads).
+fn ann_unwriteable_json(value : JsonValue) -> Bool {
+  match value {
+    JsonNum(v) => ann_unwriteable_scalar(v)
+    JsonArr(items) => {
+      for item in items {
+        if ann_unwriteable_json(item) {
+          return true
+        }
+      }
+      false
+    }
+    JsonObj(map) => {
+      for kv in map {
+        if ann_unwriteable_json(kv.1) {
+          return true
+        }
+      }
+      false
+    }
+    _ => false
+  }
+}
+
+///|
+/// Whether the AnnData object can be written to disk for a given store type
+/// — MoonBit mapping of the official `AnnData.unwriteable(*, store_type=None,
+/// compat=WriteCompat.DEFAULT) -> bool` (returns True when the object
+/// *cannot* be written; the official docstring's "writeable" wording in the
+/// Returns section is misleading — the method body returns early with `True`
+/// for non-2D X/layers and accumulates for non-writeable element types).
+///
+/// Official checks: X or any layer exceeding 2D, or any element whose type
+/// falls outside `_REGISTRY.writeable_types(compat, store_type)`.  MoonBit
+/// teaching-level mapping:
+/// - `store_type` accepts "", "h5", "zarr" ("" maps the official None, which
+///   means "writeable to either"); unknown values return True
+/// - `compat` accepts the official WriteCompatStr values "0.13"/"0.14"
+///   (WriteCompat.DEFAULT = V0_13); unknown values return True
+/// - in-memory MoonBit AnnData has no backed elements and no >2D slots, so
+///   the registry check collapses to a finite-value scan: the teaching-level
+///   JSON encoding layer cannot represent NaN/±Infinity, so non-finite
+///   values anywhere in X / x_sparse / layers / obsm / varm / obsp / varp /
+///   uns / raw.X make the object unwriteable here (the official h5/zarr
+///   stores can write NaN/Inf fine)
+pub fn AnnData::unwriteable(
+  self : AnnData,
+  store_type~ : String = "",
+  compat~ : String = "0.13",
+) -> Bool {
+  if store_type != "" && store_type != "h5" && store_type != "zarr" {
+    return true
+  }
+  if compat != "0.13" && compat != "0.14" {
+    return true
+  }
+  if ann_unwriteable_matrix(self.x) {
+    return true
+  }
+  match self.x_sparse {
+    Some(sparse) =>
+      for entry in sparse.entries {
+        if ann_unwriteable_scalar(entry.value) {
+          return true
+        }
+      }
+    None => ()
+  }
+  for kv in self.layers {
+    if ann_unwriteable_matrix(kv.1) {
+      return true
+    }
+  }
+  for kv in self.obsm {
+    if ann_unwriteable_matrix(kv.1) {
+      return true
+    }
+  }
+  for kv in self.varm {
+    if ann_unwriteable_matrix(kv.1) {
+      return true
+    }
+  }
+  for kv in self.obsp {
+    if ann_unwriteable_matrix(kv.1) {
+      return true
+    }
+  }
+  for kv in self.varp {
+    if ann_unwriteable_matrix(kv.1) {
+      return true
+    }
+  }
+  for kv in self.uns {
+    if ann_unwriteable_json(kv.1) {
+      return true
+    }
+  }
+  match self.raw {
+    Some(r) => if ann_unwriteable_matrix(r.x) { return true }
+    None => ()
+  }
+  false
+}

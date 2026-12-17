@@ -833,3 +833,85 @@ test "anndata_sparse_dataset: unknown encoding and bad indptr return None" {
     None => assert_true(true)
   }
 }
+
+// ---- AnnData::unwriteable (official anndata.AnnData.unwriteable) ------------
+
+///|
+test "AnnData_unwriteable_clean_object_is_writeable" {
+  let ad = @src.AnnData::new([[1.0, 2.0], [3.0, 4.0]], ["c1", "c2"], [
+    "g1", "g2",
+  ])
+  // 默认参数（store_type 空串=官方 None，compat="0.13"=WriteCompat.DEFAULT）
+  assert_true(!ad.unwriteable())
+  assert_true(!ad.unwriteable(store_type="h5"))
+  assert_true(!ad.unwriteable(store_type="zarr", compat="0.14"))
+}
+
+///|
+test "AnnData_unwriteable_nonfinite_X_and_layers" {
+  // X 含 NaN → 不可写（教学级 Json 编码层无法表示）
+  let ad_nan = @src.AnnData::new([[1.0, 0.0 / 0.0]], ["c1"], ["g1", "g2"])
+  assert_true(ad_nan.unwriteable())
+  // X 含 +Infinity → 不可写
+  let ad_inf = @src.AnnData::new([[1.0 / 0.0]], ["c1"], ["g1"])
+  assert_true(ad_inf.unwriteable())
+  // layer 含 Inf → 不可写
+  let base = @src.AnnData::new([[1.0]], ["c1"], ["g1"])
+  ignore(base.set_layer("counts", [[0.0, 1.0 / 0.0]]))
+  assert_true(base.unwriteable())
+}
+
+///|
+test "AnnData_unwriteable_nonfinite_obsm_and_uns" {
+  let ad = @src.AnnData::new([[1.0]], ["c1"], ["g1"])
+  ignore(ad.set_obsm("pca", [[0.0, 0.0 / 0.0]]))
+  assert_true(ad.unwriteable())
+  // uns 中的 JsonNum NaN → 不可写（递归扫描）
+  let ad2 = @src.AnnData::new([[1.0]], ["c1"], ["g1"])
+  ignore(ad2.set_uns("stats", @src.JsonNum(0.0 / 0.0)))
+  assert_true(ad2.unwriteable())
+  // uns 中的有限 JsonNum → 可写
+  let ad3 = @src.AnnData::new([[1.0]], ["c1"], ["g1"])
+  ignore(ad3.set_uns("stats", @src.JsonNum(42.0)))
+  assert_true(!ad3.unwriteable())
+}
+
+///|
+test "AnnData_unwriteable_x_sparse_scan" {
+  // 稀疏 X 含非有限值 → 不可写（SparseArray 跨包只读 + mut 字段包内语义，
+  // 经公开构造器 from_matrix + new_sparse 构造）
+  let sparse_nan = Some(@src.SparseArray::from_matrix([[0.0, 0.0 / 0.0]])) catch {
+    _ => None
+  }
+  match sparse_nan {
+    Some(s) => {
+      let ad = @src.AnnData::new_sparse(s, ["c1"], ["g1", "g2"])
+      assert_true(ad.unwriteable())
+    }
+    None => assert_true(false)
+  }
+  // 稀疏 X 全有限 → 可写
+  let sparse_ok = Some(@src.SparseArray::from_matrix([[0.0, 3.5]])) catch {
+    _ => None
+  }
+  match sparse_ok {
+    Some(s) => {
+      let ad2 = @src.AnnData::new_sparse(s, ["c1"], ["g1", "g2"])
+      assert_true(!ad2.unwriteable())
+    }
+    None => assert_true(false)
+  }
+}
+
+///|
+test "AnnData_unwriteable_invalid_store_type_and_compat" {
+  let ad = @src.AnnData::new([[1.0]], ["c1"], ["g1"])
+  // 未知 store_type → True（官方 Literal["h5","zarr"]|None）
+  assert_true(ad.unwriteable(store_type="hdf5"))
+  assert_true(ad.unwriteable(store_type="s3"))
+  // 未知 compat → True（官方 WriteCompatStr 只有 "0.13"/"0.14"）
+  assert_true(ad.unwriteable(compat="legacy"))
+  assert_true(ad.unwriteable(compat="v0_13"))
+  // 合法参数组合 → 可写
+  assert_true(!ad.unwriteable(store_type="h5", compat="0.13"))
+}
