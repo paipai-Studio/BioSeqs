@@ -216,3 +216,66 @@ test "scvi_mlx_not_implemented_methods_map_to_none" {
     None => assert_true(false)
   }
 }
+
+// ---- METHYLANVI 参数面增量（official scvi.external.METHYLANVI）--------------
+
+///|
+test "methylanvi_predict_proba_softmax_anchor" {
+  // bias=[ln3, 0]、z 全零 → scores=[ln3, 0] → softmax 精确 [0.75, 0.25]
+  let base = @src.methylvi_init(3, @src.MethylViConfig::default())
+  let model = @src.methylanvi_init(base, 2)
+  model.label_bias[0] = @math.ln(3.0)
+  let proba = @src.methylanvi_predict_proba(model, [0.0, 0.0])
+  assert_eq(proba.length(), 2)
+  assert_true((proba[0] - 0.75).abs() < 1.0e-9)
+  assert_true((proba[1] - 0.25).abs() < 1.0e-9)
+  // hard predict 与 soft argmax 一致
+  assert_eq(@src.methylanvi_predict(model, [0.0, 0.0]), 0)
+}
+
+///|
+test "methylanvi_init_params_literal_validation" {
+  let base = @src.methylvi_init(3, @src.MethylViConfig::default())
+  // 官方 Literal['betabinomial', 'binomial']
+  match @src.methylanvi_init_params(base, 2, likelihood="binomial") {
+    Some(model) => {
+      assert_eq(model.likelihood, "binomial")
+      assert_eq(model.dispersion, "region")
+      assert_true(!model.linear_classifier)
+    }
+    None => assert_true(false)
+  }
+  match @src.methylanvi_init_params(base, 2, likelihood="poisson") {
+    Some(_) => assert_true(false)
+    None => assert_true(true)
+  }
+  // 官方 Literal['region', 'region-cell']
+  match @src.methylanvi_init_params(base, 2, dispersion="region-cell") {
+    Some(model) => assert_eq(model.dispersion, "region-cell")
+    None => assert_true(false)
+  }
+  match @src.methylanvi_init_params(base, 2, dispersion="global") {
+    Some(_) => assert_true(false)
+    None => assert_true(true)
+  }
+  // linear_classifier 标志
+  match @src.methylanvi_init_params(base, 2, linear_classifier=true) {
+    Some(model) => assert_true(model.linear_classifier)
+    None => assert_true(false)
+  }
+}
+
+///|
+test "methylanvi_default_params_and_not_implemented" {
+  let base = @src.methylvi_init(3, @src.MethylViConfig::default())
+  // methylanvi_init 默认参数 = 官方默认（betabinomial/region/false）
+  let model = @src.methylanvi_init(base, 2)
+  assert_eq(model.likelihood, "betabinomial")
+  assert_eq(model.dispersion, "region")
+  assert_true(!model.linear_classifier)
+  // 官方 get_normalized_expression Not implemented → None
+  match @src.methylanvi_get_normalized_expression(model) {
+    Some(_) => assert_true(false)
+    None => assert_true(true)
+  }
+}

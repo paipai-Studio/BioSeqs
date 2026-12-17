@@ -155,6 +155,12 @@ pub struct MethylanviModel {
   n_labels : Int32
   classifier : Array[Array[Double]]
   label_bias : Array[Double]
+  /// Official likelihood Literal: "betabinomial" (default) or "binomial".
+  likelihood : String
+  /// Official dispersion Literal: "region" (default) or "region-cell".
+  dispersion : String
+  /// Official linear_classifier flag (single linear layer classifier head).
+  linear_classifier : Bool
 }
 
 ///|
@@ -174,7 +180,15 @@ pub fn methylanvi_init(
   for _i in 0..<n_labels {
     bias.push(0.0)
   }
-  { base, n_labels, classifier: cls, label_bias: bias, }
+  {
+    base,
+    n_labels,
+    classifier: cls,
+    label_bias: bias,
+    likelihood: "betabinomial",
+    dispersion: "region",
+    linear_classifier: false,
+  }
 }
 
 ///|
@@ -199,4 +213,92 @@ pub fn methylanvi_predict(model : MethylanviModel, z : Array[Double]) -> Int32 {
 ///|
 pub fn methylanvi_get_latent(model : MethylanviModel) -> Array[Array[Double]] {
   model.base.latent
+}
+
+///|
+/// Official-parameter constructor — validates the METHYLANVI Literal
+/// restrictions and attaches the official parameters to the model.
+/// Returns None when `likelihood` is not "betabinomial"/"binomial" or
+/// `dispersion` is not "region"/"region-cell" (the official Literal
+/// restrictions; the illegal values map to None instead of raising).
+pub fn methylanvi_init_params(
+  base : MethylViModel,
+  n_labels : Int32,
+  likelihood~ : String = "betabinomial",
+  dispersion~ : String = "region",
+  linear_classifier~ : Bool = false,
+) -> MethylanviModel? {
+  if likelihood != "betabinomial" && likelihood != "binomial" {
+    return None
+  }
+  if dispersion != "region" && dispersion != "region-cell" {
+    return None
+  }
+  let cls = Array(capacity=n_labels)
+  for _i in 0..<n_labels {
+    let row = Array(capacity=base.config.n_latent)
+    for _j in 0..<base.config.n_latent {
+      row.push(0.01)
+    }
+    cls.push(row)
+  }
+  let bias = Array(capacity=n_labels)
+  for _i in 0..<n_labels {
+    bias.push(0.0)
+  }
+  Some({
+    base,
+    n_labels,
+    classifier: cls,
+    label_bias: bias,
+    likelihood,
+    dispersion,
+    linear_classifier,
+  })
+}
+
+///|
+/// Soft cell-label prediction (official `predict(soft=True)`: per-class
+/// probabilities) — numerically stable softmax over the classifier scores.
+/// The hard argmax path is `methylanvi_predict`.
+pub fn methylanvi_predict_proba(
+  model : MethylanviModel,
+  z : Array[Double],
+) -> Array[Double] {
+  let scores = Array(capacity=model.n_labels)
+  let mut max_score = -999999999999.0
+  for l in 0..<model.n_labels {
+    let mut score = model.label_bias[l]
+    for j in 0..<z.length() {
+      if j < model.classifier[l].length() {
+        score = score + z[j] * model.classifier[l][j]
+      }
+    }
+    scores.push(score)
+    if score > max_score {
+      max_score = score
+    }
+  }
+  let exps = Array(capacity=model.n_labels)
+  let mut total = 0.0
+  for l in 0..<model.n_labels {
+    let e = @math.exp(scores[l] - max_score)
+    exps.push(e)
+    total += e
+  }
+  let proba = Array(capacity=model.n_labels)
+  for l in 0..<model.n_labels {
+    proba.push(exps[l] / total)
+  }
+  proba
+}
+
+///|
+/// Official `get_normalized_expression` is "Not implemented for this model
+/// class" (raises NotImplementedError) — mapped to None here.
+pub fn methylanvi_get_normalized_expression(
+  model : MethylanviModel,
+) -> Array[Array[Double]]? {
+  let _ = model
+  None
 }
