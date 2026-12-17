@@ -485,3 +485,110 @@ test "scvi_data_reads_to_fragments_read_layer_and_missing" {
     None => assert_true(false)
   }
 }
+
+// ---- TrainerConfig（official scvi.train.TrainerConfig）----------------------
+
+///|
+test "scvi_trainer_config_defaults_official_anchors" {
+  let cfg = @src.TrainerConfig::default()
+  // 官方默认值逐字段锚点
+  assert_eq(cfg.max_epochs, 400)
+  assert_eq(cfg.early_stopping_patience, 45)
+  assert_eq(cfg.checkpointing_monitor, "validation_loss")
+  assert_eq(cfg.early_stopping_monitor, "elbo_validation")
+  assert_eq(cfg.early_stopping_mode, "min")
+  assert_true(cfg.benchmark)
+  assert_true(!cfg.enable_checkpointing)
+  assert_true(cfg.enable_progress_bar)
+  assert_eq(cfg.log_every_n_steps, 10)
+  // None 哨兵字段
+  assert_eq(cfg.accelerator, "")
+  assert_eq(cfg.check_val_every_n_epoch, 0)
+}
+
+///|
+test "scvi_trainer_config_literal_validation" {
+  // 官方 early_stopping_monitor 三值 Literal
+  match
+    @src.scvi_trainer_config_new(
+      early_stopping_monitor="reconstruction_loss_validation",
+    ) {
+    Some(cfg) =>
+      assert_eq(cfg.early_stopping_monitor, "reconstruction_loss_validation")
+    None => assert_true(false)
+  }
+  match
+    @src.scvi_trainer_config_new(early_stopping_monitor="kl_local_validation") {
+    Some(cfg) => assert_eq(cfg.early_stopping_monitor, "kl_local_validation")
+    None => assert_true(false)
+  }
+  match @src.scvi_trainer_config_new(early_stopping_monitor="loss") {
+    Some(_) => assert_true(false)
+    None => assert_true(true)
+  }
+  // 官方 early_stopping_mode 两值 Literal
+  match @src.scvi_trainer_config_new(early_stopping_mode="max") {
+    Some(cfg) => assert_eq(cfg.early_stopping_mode, "max")
+    None => assert_true(false)
+  }
+  match @src.scvi_trainer_config_new(early_stopping_mode="auto") {
+    Some(_) => assert_true(false)
+    None => assert_true(true)
+  }
+}
+
+///|
+test "scvi_trainer_config_to_kwargs" {
+  // 默认 config 的 kwargs：非哨兵字段全含，None 哨兵键剔除
+  let kwargs = @src.TrainerConfig::default().to_kwargs()
+  match kwargs.get("max_epochs") {
+    Some(v) => assert_eq(v, "400")
+    None => assert_true(false)
+  }
+  match kwargs.get("benchmark") {
+    Some(v) => assert_eq(v, "true")
+    None => assert_true(false)
+  }
+  match kwargs.get("early_stopping_patience") {
+    Some(v) => assert_eq(v, "45")
+    None => assert_true(false)
+  }
+  // None 哨兵键被剔除（官方 to_kwargs 剔除 None）
+  match kwargs.get("accelerator") {
+    Some(_) => assert_true(false)
+    None => assert_true(true)
+  }
+  match kwargs.get("check_val_every_n_epoch") {
+    Some(_) => assert_true(false)
+    None => assert_true(true)
+  }
+  // 自定义 config：early_stopping 开启 + patience/mode 覆盖
+  match
+    @src.scvi_trainer_config_new(
+      max_epochs=200,
+      early_stopping=true,
+      early_stopping_patience=20,
+      early_stopping_mode="max",
+    ) {
+    Some(cfg) => {
+      let kw = cfg.to_kwargs()
+      match kw.get("max_epochs") {
+        Some(v) => assert_eq(v, "200")
+        None => assert_true(false)
+      }
+      match kw.get("early_stopping") {
+        Some(v) => assert_eq(v, "true")
+        None => assert_true(false)
+      }
+      match kw.get("early_stopping_patience") {
+        Some(v) => assert_eq(v, "20")
+        None => assert_true(false)
+      }
+      match kw.get("early_stopping_mode") {
+        Some(v) => assert_eq(v, "max")
+        None => assert_true(false)
+      }
+    }
+    None => assert_true(false)
+  }
+}

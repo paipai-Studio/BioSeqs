@@ -504,3 +504,223 @@ pub fn _scvi_train2_dummy() -> Unit {
   let _ = StepLR
   let _ = ExponentialLR
 }
+
+// ================================================================
+// TrainerConfig (official scvi.train.TrainerConfig)
+// ================================================================
+
+///|
+/// Trainer configuration — the MoonBit mapping of the official
+/// `scvi.train.TrainerConfig` dataclass (src/scvi/train/_config.py L326-388),
+/// which packages the PyTorch Lightning `Trainer` settings.  Optional
+/// framework fields (accelerator/devices/default_root_dir/logger/
+/// log_save_dir) use "" as the None sentinel; check_val_every_n_epoch uses
+/// 0 as the None sentinel.  The official `extra_kwargs` dict is not modeled
+/// (teaching-level omission).
+pub struct TrainerConfig {
+  /// Accelerator tag: "" (official None), "cpu", "gpu", ...
+  accelerator : String
+  /// Devices tag: "" (official None), "auto", or a device count string.
+  devices : String
+  /// Sets the cudnn benchmark flag (official benchmark=True).
+  benchmark : Bool
+  /// Validation cadence; 0 encodes the official None.
+  check_val_every_n_epoch : Int32
+  /// Maximum training epochs (official max_epochs=400).
+  max_epochs : Int32
+  /// Default working directory (official default_root_dir=None → "").
+  default_root_dir : String
+  /// Enable checkpointing (official enable_checkpointing=False).
+  enable_checkpointing : Bool
+  /// Monitor metric for checkpointing (official 'validation_loss').
+  checkpointing_monitor : String
+  /// Sanity-check validation steps (official num_sanity_val_steps=0).
+  num_sanity_val_steps : Int32
+  /// Model summary (official enable_model_summary=False).
+  enable_model_summary : Bool
+  /// Early stopping switch (official early_stopping=False).
+  early_stopping : Bool
+  /// Early-stopping monitored metric — official Literal
+  /// 'elbo_validation' | 'reconstruction_loss_validation' |
+  /// 'kl_local_validation' (default 'elbo_validation').
+  early_stopping_monitor : String
+  /// Minimum improvement delta (official early_stopping_min_delta=0.0).
+  early_stopping_min_delta : Double
+  /// Early-stopping patience (official early_stopping_patience=45).
+  early_stopping_patience : Int32
+  /// Warm-up epochs before early stopping kicks in (official 0).
+  early_stopping_warmup_epochs : Int32
+  /// Early-stopping mode — official Literal 'min' | 'max' (default 'min').
+  early_stopping_mode : String
+  /// Progress bar (official enable_progress_bar=True).
+  enable_progress_bar : Bool
+  /// Progress bar refresh rate (official progress_bar_refresh_rate=1).
+  progress_bar_refresh_rate : Int32
+  /// Simple progress bar (official simple_progress_bar=True).
+  simple_progress_bar : Bool
+  /// Logger tag: "" (official None), "true" (official bool True), or a
+  /// logger name.
+  logger : String
+  /// Logging frequency (official log_every_n_steps=10).
+  log_every_n_steps : Int32
+  /// Learning-rate monitor (official learning_rate_monitor=False).
+  learning_rate_monitor : Bool
+  /// Log save directory (official log_save_dir=None → "").
+  log_save_dir : String
+}
+
+///|
+/// Official default TrainerConfig (every field at its official default).
+pub fn TrainerConfig::default() -> TrainerConfig {
+  {
+    accelerator: "",
+    devices: "",
+    benchmark: true,
+    check_val_every_n_epoch: 0,
+    max_epochs: 400,
+    default_root_dir: "",
+    enable_checkpointing: false,
+    checkpointing_monitor: "validation_loss",
+    num_sanity_val_steps: 0,
+    enable_model_summary: false,
+    early_stopping: false,
+    early_stopping_monitor: "elbo_validation",
+    early_stopping_min_delta: 0.0,
+    early_stopping_patience: 45,
+    early_stopping_warmup_epochs: 0,
+    early_stopping_mode: "min",
+    enable_progress_bar: true,
+    progress_bar_refresh_rate: 1,
+    simple_progress_bar: true,
+    logger: "",
+    log_every_n_steps: 10,
+    learning_rate_monitor: false,
+    log_save_dir: "",
+  }
+}
+
+///|
+/// Validated constructor with the official Literal restrictions — returns
+/// None when early_stopping_monitor is not one of the three official
+/// validation metrics ('elbo_validation'/'reconstruction_loss_validation'/
+/// 'kl_local_validation') or early_stopping_mode is not 'min'/'max'.
+/// Framework fields (accelerator/devices/logger/log_save_dir/
+/// benchmark/num_sanity_val_steps/progress_bar_refresh_rate/
+/// check_val_every_n_epoch/default_root_dir) keep their official defaults.
+pub fn scvi_trainer_config_new(
+  max_epochs~ : Int32 = 400,
+  enable_checkpointing~ : Bool = false,
+  checkpointing_monitor~ : String = "validation_loss",
+  enable_model_summary~ : Bool = false,
+  early_stopping~ : Bool = false,
+  early_stopping_monitor~ : String = "elbo_validation",
+  early_stopping_min_delta~ : Double = 0.0,
+  early_stopping_patience~ : Int32 = 45,
+  early_stopping_warmup_epochs~ : Int32 = 0,
+  early_stopping_mode~ : String = "min",
+  enable_progress_bar~ : Bool = true,
+  simple_progress_bar~ : Bool = true,
+  log_every_n_steps~ : Int32 = 10,
+  learning_rate_monitor~ : Bool = false,
+) -> TrainerConfig? {
+  if early_stopping_monitor != "elbo_validation" &&
+    early_stopping_monitor != "reconstruction_loss_validation" &&
+    early_stopping_monitor != "kl_local_validation" {
+    return None
+  }
+  if early_stopping_mode != "min" && early_stopping_mode != "max" {
+    return None
+  }
+  Some({
+    accelerator: "",
+    devices: "",
+    benchmark: true,
+    check_val_every_n_epoch: 0,
+    max_epochs,
+    default_root_dir: "",
+    enable_checkpointing,
+    checkpointing_monitor,
+    num_sanity_val_steps: 0,
+    enable_model_summary,
+    early_stopping,
+    early_stopping_monitor,
+    early_stopping_min_delta,
+    early_stopping_patience,
+    early_stopping_warmup_epochs,
+    early_stopping_mode,
+    enable_progress_bar,
+    progress_bar_refresh_rate: 1,
+    simple_progress_bar,
+    logger: "",
+    log_every_n_steps,
+    learning_rate_monitor,
+    log_save_dir: "",
+  })
+}
+
+///|
+/// `to_kwargs()` — the official method converting the config into Trainer
+/// keyword arguments (dropping None-valued fields so Lightning defaults
+/// apply).  MoonBit teaching-level mapping: a string-valued map (values
+/// stringified; booleans as "true"/"false"), with the None-sentinel keys
+/// ("" strings, check_val_every_n_epoch 0) dropped.  The official
+/// extra_kwargs expansion is not modeled.
+pub fn TrainerConfig::to_kwargs(self : TrainerConfig) -> Map[String, String] {
+  let kwargs : Map[String, String] = Map([])
+  if self.accelerator != "" {
+    kwargs["accelerator"] = self.accelerator
+  }
+  if self.devices != "" {
+    kwargs["devices"] = self.devices
+  }
+  kwargs["benchmark"] = if self.benchmark { "true" } else { "false" }
+  if self.check_val_every_n_epoch > 0 {
+    kwargs["check_val_every_n_epoch"] = self.check_val_every_n_epoch.to_string()
+  }
+  kwargs["max_epochs"] = self.max_epochs.to_string()
+  if self.default_root_dir != "" {
+    kwargs["default_root_dir"] = self.default_root_dir
+  }
+  kwargs["enable_checkpointing"] = if self.enable_checkpointing {
+    "true"
+  } else {
+    "false"
+  }
+  kwargs["checkpointing_monitor"] = self.checkpointing_monitor
+  kwargs["num_sanity_val_steps"] = self.num_sanity_val_steps.to_string()
+  kwargs["enable_model_summary"] = if self.enable_model_summary {
+    "true"
+  } else {
+    "false"
+  }
+  kwargs["early_stopping"] = if self.early_stopping { "true" } else { "false" }
+  kwargs["early_stopping_monitor"] = self.early_stopping_monitor
+  kwargs["early_stopping_min_delta"] = self.early_stopping_min_delta.to_string()
+  kwargs["early_stopping_patience"] = self.early_stopping_patience.to_string()
+  kwargs["early_stopping_warmup_epochs"] = self.early_stopping_warmup_epochs.to_string()
+  kwargs["early_stopping_mode"] = self.early_stopping_mode
+  kwargs["enable_progress_bar"] = if self.enable_progress_bar {
+    "true"
+  } else {
+    "false"
+  }
+  kwargs["progress_bar_refresh_rate"] = self.progress_bar_refresh_rate.to_string()
+  kwargs["simple_progress_bar"] = if self.simple_progress_bar {
+    "true"
+  } else {
+    "false"
+  }
+  if self.logger != "" {
+    kwargs["logger"] = self.logger
+  }
+  kwargs["log_every_n_steps"] = self.log_every_n_steps.to_string()
+  kwargs["learning_rate_monitor"] = if self.learning_rate_monitor {
+    "true"
+  } else {
+    "false"
+  }
+  if self.log_save_dir != "" {
+    kwargs["log_save_dir"] = self.log_save_dir
+  }
+  kwargs
+}
