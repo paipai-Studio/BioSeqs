@@ -1078,3 +1078,129 @@ test "scvi_low_level_pyro_plan_config_to_kwargs_custom_fields" {
     None => assert_true(false)
   }
 }
+
+// ---- add_dna_sequence（official scvi.data.add_dna_sequence）------------------
+
+///|
+test "scvi_data_add_dna_sequence_encode_and_slice_anchors" {
+  // 3 peaks × 2 cells；genome chr1="ACGTACGTACGT"（12bp）、chr2="TTTTAAAA"
+  // seq_len=4 教学级缩短（官方默认 1344）
+  let m = @src.AnnData::new([[1.0, 2.0], [3.0, 4.0]], ["c1", "c2"], [
+    "peak1", "peak2", "peak3",
+  ])
+  ignore(@src.AnnData::set_var(m, "chr", ["chr1", "chr1", "chr2"]))
+  ignore(@src.AnnData::set_var(m, "start", ["2", "0", "0"]))
+  ignore(@src.AnnData::set_var(m, "end", ["8", "4", "4"]))
+  let genome : Map[String, String] = Map([])
+  genome["chr1"] = "ACGTACGTACGT"
+  genome["chr2"] = "TTTTAAAA"
+  match @src.scvi_data_add_dna_sequence(m, genome~, seq_len=4) {
+    Some(out) => {
+      // varm["dna_code"]：3 peaks × seq_len 4 列
+      match out.varm.get("dna_code") {
+        Some(codes) => {
+          assert_eq(codes.length(), 3)
+          assert_eq(codes[0].length(), 4)
+          // peak1: 中心 (2+8)/2=5 → block [3,7) → chr1[3:7]="TACG" → [3,0,1,2]
+          assert_true(codes[0][0] == 3.0)
+          assert_true(codes[0][1] == 0.0)
+          assert_true(codes[0][2] == 1.0)
+          assert_true(codes[0][3] == 2.0)
+          // peak2: 中心 (0+4)/2=2 → block [0,4) → chr1[0:4]="ACGT" → [0,1,2,3]
+          assert_true(codes[1][0] == 0.0)
+          assert_true(codes[1][1] == 1.0)
+          assert_true(codes[1][2] == 2.0)
+          assert_true(codes[1][3] == 3.0)
+          // peak3: chr2[0:4]="TTTT" → [3,3,3,3]
+          assert_true(codes[2][0] == 3.0)
+          assert_true(codes[2][3] == 3.0)
+        }
+        None => assert_true(false)
+      }
+      // uns["dna_sequence"]：官方 varm 字符串数组教学级 uns 存储
+      match out.uns.get("dna_sequence") {
+        Some(@src.JsonArr(items)) => {
+          assert_eq(items.length(), 3)
+          match items[0] {
+            @src.JsonStr(s) => assert_eq(s, "TACG")
+            _ => assert_true(false)
+          }
+          match items[1] {
+            @src.JsonStr(s) => assert_eq(s, "ACGT")
+            _ => assert_true(false)
+          }
+          match items[2] {
+            @src.JsonStr(s) => assert_eq(s, "TTTT")
+            _ => assert_true(false)
+          }
+        }
+        _ => assert_true(false)
+      }
+      // X/var_names 不变
+      assert_true(out.get_x(0, 0) == 1.0)
+      assert_eq(out.var_names.length(), 3)
+      // 纯函数：原 AnnData 无 dna_code
+      match m.varm.get("dna_code") {
+        Some(_) => assert_true(false)
+        None => assert_true(true)
+      }
+    }
+    None => assert_true(false)
+  }
+}
+
+///|
+test "scvi_data_add_dna_sequence_unknown_base_maps_to_255" {
+  // N 碱基 → 官方 _DNA_UNKNOWN_CODE 255（官方随机 0-2 替换教学级未建模
+  // 诚实声明——确定性 255 保留）
+  let m = @src.AnnData::new([[0.0]], ["c1"], ["peak1"])
+  ignore(@src.AnnData::set_var(m, "chr", ["chrN"]))
+  ignore(@src.AnnData::set_var(m, "start", ["0"]))
+  ignore(@src.AnnData::set_var(m, "end", ["3"]))
+  let genome : Map[String, String] = Map([])
+  genome["chrN"] = "NAC"
+  match @src.scvi_data_add_dna_sequence(m, genome~, seq_len=3) {
+    Some(out) => {
+      match out.varm.get("dna_code") {
+        Some(codes) => {
+          assert_true(codes[0][0] == 255.0)
+          assert_true(codes[0][1] == 0.0)
+          assert_true(codes[0][2] == 1.0)
+        }
+        None => assert_true(false)
+      }
+      match out.uns.get("dna_sequence") {
+        Some(@src.JsonArr(items)) =>
+          match items[0] {
+            @src.JsonStr(s) => assert_eq(s, "NAC")
+            _ => assert_true(false)
+          }
+        _ => assert_true(false)
+      }
+    }
+    None => assert_true(false)
+  }
+}
+
+///|
+test "scvi_data_add_dna_sequence_missing_inputs_return_none" {
+  // chr 列缺失 → None
+  let m = @src.AnnData::new([[0.0]], ["c1"], ["peak1"])
+  let genome : Map[String, String] = Map([])
+  genome["chr1"] = "ACGT"
+  match @src.scvi_data_add_dna_sequence(m, genome~, seq_len=4) {
+    Some(_) => assert_true(false)
+    None => assert_true(true)
+  }
+  // genome 缺 chromosome → None（官方 genomepy KeyError）
+  let m2 = @src.AnnData::new([[0.0]], ["c1"], ["peak1"])
+  ignore(@src.AnnData::set_var(m2, "chr", ["chr1"]))
+  ignore(@src.AnnData::set_var(m2, "start", ["0"]))
+  ignore(@src.AnnData::set_var(m2, "end", ["4"]))
+  let genome_missing : Map[String, String] = Map([])
+  genome_missing["chr9"] = "ACGT"
+  match @src.scvi_data_add_dna_sequence(m2, genome=genome_missing, seq_len=4) {
+    Some(_) => assert_true(false)
+    None => assert_true(true)
+  }
+}

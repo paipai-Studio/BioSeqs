@@ -948,3 +948,177 @@ pub fn scvi_data_organize_multiome_anndatas(
     raw: None,
   })
 }
+
+// ================================================================
+// add_dna_sequence (official scvi.data.add_dna_sequence)
+// ================================================================
+
+///|
+/// Parse a decimal integer string (the teaching-level counterpart of the
+/// official int(str) casts on the var coordinate columns).  Returns None
+/// when the string is not a valid decimal integer.
+fn scvi_data_parse_int(s : String) -> Int32? {
+  let n = s.length()
+  if n == 0 {
+    return None
+  }
+  let mut value = 0
+  for i in 0..<n {
+    let c = s.unsafe_get(i).to_int()
+    if c >= 48 && c <= 57 {
+      value = value * 10 + (c - 48)
+    } else {
+      return None
+    }
+  }
+  Some(value)
+}
+
+///|
+/// DNA base integer encoding — the teaching-level mapping of the official
+/// `_DNA_CODE_LOOKUP` (src/scvi/data/_preprocessing.py): A→0, C→1, G→2,
+/// T→3; anything else (e.g. N) maps to the official `_DNA_UNKNOWN_CODE`
+/// (255).  The official implementation additionally replaces unknown
+/// positions with random values in [0, 3) ("scBasset does this") — that
+/// randomization is not modeled at teaching level (the deterministic 255
+/// is kept, honestly declared).
+fn scvi_data_dna_encode(base : Char) -> Int32 {
+  match base {
+    'A' => 0
+    'C' => 1
+    'G' => 2
+    'T' => 3
+    _ => 255
+  }
+}
+
+///|
+/// MoonBit mapping of the official `scvi.data.add_dna_sequence`
+/// (src/scvi/data/_preprocessing.py): read the peak regions from the var
+/// coordinate columns (chr/start/end), extract a `seq_len`-long DNA
+/// sequence around each peak midpoint from the reference genome, and add
+/// both the string sequences and their integer encodings to the AnnData.
+///
+/// Official semantics (line-by-line): the block midpoint is
+/// `block_mid = (start + end) // 2`, the extraction window is
+/// `[block_mid - seq_len // 2, block_starts + seq_len)` (numpy slice
+/// semantics — windows past the chromosome end are truncated), and the
+/// per-base codes come from `_DNA_CODE_LOOKUP` (A→0, C→1, G→2, T→3;
+/// anything else → `_DNA_UNKNOWN_CODE` 255, with unknown positions later
+/// replaced by random values in [0, 3) per the scBasset one-hot scheme —
+/// that randomization is not modeled here).  The results are stored in
+/// `.varm[sequence_varm_key]` (string sequences) and
+/// `.varm[code_varm_key]` (integer-encoded sequences).  The reference
+/// genome is fetched with genomepy (`genome_name`/`genome_dir`/
+/// `genome_provider`/`install_genome` parameters).
+///
+/// MoonBit teaching-level mapping: there is no genomepy HTTP download, so
+/// the reference genome is supplied by the caller as a
+/// chrom → sequence map (the official genome parameters are replaced by
+/// the `genome` map — honestly declared).  MoonBit `.varm` values are
+/// numeric matrices and cannot carry string sequences, so the sequences
+/// are stored in `.uns[sequence_varm_key]` as a JSON string array (the
+/// official stores them in `.varm` — honestly declared); the integer
+/// codes go to `.varm[code_varm_key]` as seq_len-wide rows.  Missing var
+/// columns, malformed coordinates, or chromosomes absent from the genome
+/// map return None (the official surfaces genomepy KeyErrors).
+pub fn scvi_data_add_dna_sequence(
+  adata : AnnData,
+  genome~ : Map[String, String],
+  seq_len~ : Int32 = 1344,
+  chr_var_key~ : String = "chr",
+  start_var_key~ : String = "start",
+  end_var_key~ : String = "end",
+  sequence_varm_key~ : String = "dna_sequence",
+  code_varm_key~ : String = "dna_code",
+) -> AnnData? {
+  // Official var coordinate columns (missing → None).
+  let chr_col = match adata.variables.get(chr_var_key) {
+    Some(c) => c
+    None => return None
+  }
+  let start_col = match adata.variables.get(start_var_key) {
+    Some(c) => c
+    None => return None
+  }
+  let end_col = match adata.variables.get(end_var_key) {
+    Some(c) => c
+    None => return None
+  }
+  let n_peaks = adata.var_names.length()
+  if chr_col.length() != n_peaks ||
+    start_col.length() != n_peaks ||
+    end_col.length() != n_peaks {
+    return None
+  }
+  // Per-peak sequence extraction and encoding.
+  let sequences : Array[String] = []
+  let codes : Array[Array[Double]] = []
+  for i in 0..<n_peaks {
+    let chrom = chr_col[i]
+    let start = match scvi_data_parse_int(start_col[i]) {
+      Some(v) => v
+      None => return None
+    }
+    let end = match scvi_data_parse_int(end_col[i]) {
+      Some(v) => v
+      None => return None
+    }
+    let chrom_seq = match genome.get(chrom) {
+      Some(s) => s
+      None => return None
+    }
+    // Official block window around the peak midpoint (numpy slice
+    // semantics: windows past the chromosome ends are truncated).
+    let block_mid = (start + end) / 2
+    let block_starts = block_mid - seq_len / 2
+    let block_ends = block_starts + seq_len
+    let lo = if block_starts < 0 { 0 } else { block_starts }
+    let hi = if block_ends > chrom_seq.length() {
+      chrom_seq.length()
+    } else {
+      block_ends
+    }
+    let mut seq_str = ""
+    let code_row : Array[Double] = Array(capacity=hi - lo)
+    for p = lo; p < hi; p = p + 1 {
+      let base = chrom_seq.unsafe_get(p).unsafe_to_char()
+      seq_str = seq_str + base.to_string()
+      code_row.push(scvi_data_dna_encode(base).to_double())
+    }
+    sequences.push(seq_str)
+    codes.push(code_row)
+  }
+  // varm gains the integer codes; uns gains the string sequences (the
+  // official stores both in varm — MoonBit varm values are numeric
+  // matrices, honestly declared).
+  let new_varm : Map[String, Array[Array[Double]]] = Map([])
+  for kv in adata.varm {
+    new_varm[kv.0] = kv.1
+  }
+  new_varm[code_varm_key] = codes
+  let code_items : Array[JsonValue] = []
+  for s in sequences {
+    code_items.push(JsonStr(s))
+  }
+  let new_uns : Map[String, JsonValue] = Map([])
+  for kv in adata.uns {
+    new_uns[kv.0] = kv.1
+  }
+  new_uns[sequence_varm_key] = JsonArr(code_items)
+  Some(AnnData::{
+    x: adata.x,
+    x_sparse: adata.x_sparse,
+    obs: adata.obs,
+    variables: adata.variables,
+    layers: adata.layers,
+    obsm: adata.obsm,
+    varm: new_varm,
+    obsp: adata.obsp,
+    varp: adata.varp,
+    obs_names: adata.obs_names,
+    var_names: adata.var_names,
+    uns: new_uns,
+    raw: adata.raw,
+  })
+}
