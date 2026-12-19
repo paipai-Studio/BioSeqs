@@ -885,7 +885,7 @@ MD 轨迹分析另提供与 MDAnalysis 的 Python 对拍基准：`test/python/md
 ```
 IvanAXu/BioSeqs/
 ├── moon.mod                          # 模块配置 (name="IvanAXu/BioSeqs", version=0.1.16)
-├── src/                              # 源代码（1421 个 .mbt 模块）
+├── src/                              # 源代码（1422 个 .mbt 模块）
 │   ├── seq.mbt                       # Bio.Seq 序列对象
 │   ├── seqio.mbt / fasta_io.mbt / ... # 序列 I/O（30+ 种格式）
 │   ├── alignment.mbt / align_*.mbt   # 比对算法 + 20+ 种比对格式严格 API
@@ -971,7 +971,7 @@ IvanAXu/BioSeqs/
 │   ├── hla_typing_demo/ / sv_caller_demo/ # 第十阶段 K 系列（HLA 分型：参考序列库→读取比对→GL String 闭环；SV 检测：CIGAR/SA tag→DEL/INS/DUP/INV/BND→深度置信度闭环）
 │   └── ... （更多 examples/*_demo/）
 ├── test/
-│   ├── moonbit/                      # MoonBit 单元测试（1029 个测试文件，19130 用例）
+│   ├── moonbit/                      # MoonBit 单元测试（1030 个测试文件，19138 用例）
 │   │   ├── bio_seq_test.mbt / seqio_wb_test.mbt / ...
 │   │   ├── alignment_test.mbt / pdb_test.mbt / phylo_test.mbt / ...
 │   │   ├── deseq2_test.mbt / rankprod_test.mbt / seurat_test.mbt / scran_test.mbt / ...
@@ -1008,7 +1008,7 @@ IvanAXu/BioSeqs/
 
 ```bash
 moon build                                              # ✅ 成功
-moon test                                               # ✅ 19130 个测试全部通过（test/moonbit 包）
+moon test                                               # ✅ 19138 个测试全部通过（test/moonbit 包）
 ```
 
 ---
@@ -1043,7 +1043,7 @@ moon test                                               # ✅ 19130 个测试全
 ```bash
 moon build                              # 构建项目（默认 wasm-gc）
 moon build --target native              # 指定后端构建
-moon test                               # 运行全部测试 (19130 个测试用例，test/moonbit 包)
+moon test                               # 运行全部测试 (19138 个测试用例，test/moonbit 包)
 moon test --target native               # 指定后端运行测试
 ```
 
@@ -1228,4 +1228,6 @@ BioSeqs 的 `sm_*` 统计层主要入口（statsmodels/pymc 语义教学级对�
 - 稳健协方差：`sm_ols_robust_cov`（官方 `OLSResults.cov_HC0/HC1/HC2/HC3` 逐字公式——White 1980 sandwich、HC1 的 n/(n−p) 校正、HC2/HC3 的 leverage h_ii 修正 + 官方 `cov_type='HAC'` Newey-West：Bartlett/uniform 核、Ω₀+Σw_l(Ω_l+Ω_l′) 对称化、use_correction 小样本校正 n/(n−k)；官方 get_robustcov_results 默认 HC1、robust 推断默认正态分布声明）
 - ARIMA：`sm_arima_fit`（官方 `ARIMA(order=(p,d,q))` teaching port：trend 默认规则 d=0 常数/d>0 无、"regression with ARIMA errors" 规范、CSS 条件最小二乘 + Nelder-Mead〔官方 innovations_mle 精确 MLE 教学级声明〕、AIC/BIC 用 CSS 伪似然声明）+`sm_arima_forecast`（差分尺度递归、未来残差期望 0、d 阶差分反演回原尺度）+`sm_arima_css_residuals`（条件残差递归助手）
 - 状态空间：`sm_local_level_filter`（官方 `LocalLevel` 语义：局部水平模型 Kalman 预测-校正、approximate_diffuse 初始化 p0=1e6 声明）+ RTS smoother + `sm_local_level_em`（Shumway-Stoffer 闭式 EM：观测/状态方差 M 步含 J 增益交叉协方差项）
-- GEE：`sm_gee_fit`（官方 `GEE` teaching port：Gaussian identity link、Independence/Exchangeable/AR1 工作相关〔官方 cov_struct 类对应〕、块对角广义 LS 迭代 β=(ΣX′R⁻¹X)⁻¹ΣX′R⁻¹y、Pearson scale、Liang-Zeger robust sandwich + naive 双协方差；α 由簇内残差相关估计并钳 [−0.95,0.95] 声明、GEE 无隐式截距列）
+- GEE：`sm_gee_fit`（官方 `GEE` teaching port：Gaussian identity link、Independence/Exchangeable/AR1/Unstructured/Stationary 五种工作相关〔官方 cov_struct 类对应；Unstructured 按簇内位置对、Stationary 按 lag 深度从标准化残差乘积跨簇平均估计，教学级声明〕、块对角广义 LS 迭代 β=(ΣX′R⁻¹X)⁻¹ΣX′R⁻¹y、Pearson scale、Liang-Zeger robust sandwich + naive 双协方差〔官方 `_covmat` 逐行对齐：meat 为簇级 score 外积 Σ(D′V⁻¹resid)(…)′〕、`cov_bc0=true` 的 Mancl-DeRouen 偏差缩减协方差〔官方 `_bc_covmat` 源码对齐：簇内 m×m 帽子矩阵 H=(V⁻¹D·cov_naive·D′)ᵀ、aresid=(I−H)⁻¹resid 先行再投影；单簇 sandwich 退化为 0 属官方行为〕；α 由簇内残差相关估计并钳 [−0.95,0.95] 声明、GEE 无隐式截距列）
+- GEE 族扩展：`sm_gee_fit_family`（Binomial logit / Poisson log / Gaussian identity 三族 × 五种工作相关；Gauss-Seidel 增量步 β += (ΣX′BR⁻¹BX)⁻¹ΣX′BR⁻¹r、B=diag(√V(μ))、r=(y−μ)/√V(μ)，官方 `params_niter=1` 语义；Binomial/Poisson 官方 scale=1 默认、Gaussian Pearson；independence IRLS 起步对齐官方 `first_dep_update` 指引；均值钳制保方差正声明）
+- QIC：`sm_gee_qic`（Pan 2001：Wedderburn 准似然数值梯形积分 QL=Σ∫(y−t)/V(t)dt〔官方默认 n_step=1000〕+ QIC=−2QL+2·trace(Ω⁻¹V̂ᴿ) + QICu=−2QL+2p；仅同数据跨模型 QIC 差值有意义声明）

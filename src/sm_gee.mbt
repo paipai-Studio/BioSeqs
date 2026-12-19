@@ -23,10 +23,16 @@
 
 ///|
 /// Working correlation structure kinds (official cov_struct classes).
+/// `Unstructured` estimates a free correlation per within-cluster
+/// position pair (teaching level: cross-cluster averaging of the
+/// standardized residual products); `Stationary` estimates one value
+/// per lag depth (official `cov_struct.Stationary` teaching port).
 pub(all) enum SmGeeWorking {
   Independence
   Exchangeable
   Ar1
+  Unstructured
+  Stationary
 }
 
 ///|
@@ -34,7 +40,9 @@ pub(all) enum SmGeeWorking {
 pub(all) struct SmGeeResult {
   /// regression coefficients (no implicit intercept column)
   beta : Array[Double]
-  /// working correlation parameter (0 for independence)
+  /// working correlation parameter (0 for independence; the scalar
+  /// estimate for Exchangeable/AR(1); the lag-1 estimate summary for
+  /// Unstructured/Stationary)
   alpha : Double
   /// Pearson scale estimate (official estimate_scale)
   scale : Double
@@ -42,6 +50,9 @@ pub(all) struct SmGeeResult {
   bse_naive : Array[Double]
   /// robust sandwich standard errors (Liang-Zeger default)
   bse_robust : Array[Double]
+  /// Mancl-DeRouen (2001) bias-reduced standard errors (official
+  /// cov_type='bias_reduced'); empty unless cov_bc0=true
+  bse_bc0 : Array[Double]
   /// iteration count
   n_iter : Int32
 }
@@ -71,16 +82,18 @@ fn sm_gee_clusters(groups : Array[Int32]) -> Array[Array[Int32]] {
 }
 
 ///|
-/// Assemble the unscaled GEE blocks for a given (beta, alpha):
+/// Assemble the unscaled GEE blocks for a given (beta, alpha lookup):
 /// A0 = Σ X_i' R_i^{-1} X_i, rhs = Σ X_i' R_i^{-1} y_i and the
 /// sandwich middle B0 = Σ (X_i' R_i^{-1} e_i)(X_i' R_i^{-1} e_i)'.
-/// Returns None when a working covariance is singular.
+/// `alpha_of(i, j)` returns the working correlation between cluster
+/// positions i and j (0 for Independence). Returns None when a working
+/// covariance is singular.
 fn sm_gee_assemble(
   x : Array[Array[Double]],
   y : Array[Double],
   clusters : Array[Array[Int32]],
   beta : Array[Double],
-  alpha : Double,
+  alpha_of : (Int32, Int32) -> Double,
   working : SmGeeWorking,
 ) -> (Array[Array[Double]], Array[Double], Array[Array[Double]])? {
   let p = x[0].length()
@@ -99,8 +112,7 @@ fn sm_gee_assemble(
         if i != j {
           match working {
             Independence => ()
-            Exchangeable => r[i][j] = alpha
-            Ar1 => r[i][j] = @math.pow(alpha, (i - j).abs().to_double())
+            _ => r[i][j] = alpha_of(i, j)
           }
         }
       }
@@ -111,19 +123,25 @@ fn sm_gee_assemble(
     }
     // transformed rows: Rinv x_c, Rinv y_c, Rinv e_c
     let wx = sq_mat(m, p, 0.0)
-    let wy = Array::make(m, 0.0)
-    let we = Array::make(m, 0.0)
+    // residuals per observation, then the transformed rows; the
+    // sandwich/score rows consume the residual of the *b-th*
+    // observation ((R^{-1} e)_i = Σ_b rinv[i][b]·e_b)
+    let ea = Array::make(m, 0.0)
     for i in 0..<m {
       let idx = cl[i]
       let mut e = 0.0
       for a in 0..<p {
         e += beta[a] * x[idx][a]
       }
-      e = y[idx] - e
+      ea[i] = y[idx] - e
+    }
+    let wy = Array::make(m, 0.0)
+    let we = Array::make(m, 0.0)
+    for i in 0..<m {
       for b in 0..<m {
         let jdx = cl[b]
         wy[i] += rinv[i][b] * y[jdx]
-        we[i] += rinv[i][b] * e
+        we[i] += rinv[i][b] * ea[b]
         for a in 0..<p {
           wx[i][a] += rinv[i][b] * x[jdx][a]
         }
@@ -167,6 +185,217 @@ fn sm_gee_assemble(
 }
 
 ///|
+/// Clamp the working correlation parameter into [−0.95, 0.95] to keep
+/// R invertible (teaching level, documented).
+fn sm_gee_clamp_alpha(v : Double) -> Double {
+  if v > 0.95 {
+    0.95
+  } else if v < -0.95 {
+    -0.95
+  } else {
+    v
+  }
+}
+
+///|
+/// Build the working correlation lookup from the estimated parameters.
+/// The closure captures immutable snapshots (MoonBit closures cannot
+/// capture mutable bindings).
+fn sm_gee_alpha_lookup(
+  working : SmGeeWorking,
+  alpha : Double,
+  alpha_pos : Array[Array[Double]],
+  alpha_lag : Array[Double],
+) -> (Int32, Int32) -> Double {
+  match working {
+    Independence => fn(_i, _j) { 0.0 }
+    Exchangeable => fn(_i, _j) { alpha }
+    Ar1 => fn(i, j) { @math.pow(alpha, (i - j).abs().to_double()) }
+    Unstructured =>
+      fn(i, j) {
+        if i < j {
+          alpha_pos[i][j - i - 1]
+        } else {
+          alpha_pos[j][i - j - 1]
+        }
+      }
+    Stationary => fn(i, j) { alpha_lag[(i - j).abs() - 1] }
+  }
+}
+
+///|
+/// Mancl-DeRouen (2001) bias-reduced covariance (official
+/// cov_type='bias_reduced', `_bc_covmat` source alignment): per cluster
+///   vinv_d = V^{-1} D (with V = diag(√V(μ)) R diag(√V(μ)), D = diag(V(μ))X)
+///   H = (vinv_d · cov_naive · D')^T the m x m cluster leverage with
+///       cov_naive = scale·A0^{-1} (the scale factors cancel)
+///   aresid = (I − H)^{-1} resid   (raw residuals)
+///   srt = D' V^{-1} aresid
+///   bcm += srt srt'
+/// and cov_bc = cov_naive · bcm · cov_naive = A0^{-1} Σ(srt srt') A0^{-1}
+/// after the scale cancellation. Singular leverages fall back to the
+/// identity (documented teaching fallback).
+fn sm_gee_bc0_bse(
+  x : Array[Array[Double]],
+  y : Array[Double],
+  clusters : Array[Array[Int32]],
+  beta : Array[Double],
+  alpha_of : (Int32, Int32) -> Double,
+  working : SmGeeWorking,
+  a0_inv : Array[Array[Double]],
+  family~ : SmGeeFamily = Gaussian,
+) -> Array[Double]? {
+  let p = x[0].length()
+  let bcm = sq_mat(p, p, 0.0)
+  for cl in clusters {
+    let m = cl.length()
+    // per-observation means, sdev and raw residuals; D = diag(V(μ))X
+    let dmat = sq_mat(m, p, 0.0)
+    let sdev = Array::make(m, 0.0)
+    let resid = Array::make(m, 0.0)
+    for i in 0..<m {
+      let idx = cl[i]
+      let mut eta = 0.0
+      for a in 0..<p {
+        eta += beta[a] * x[idx][a]
+      }
+      let mv = sm_gee_linkinv(family, eta)
+      let bv = @math.pow(sm_gee_varf(family, mv), 0.5)
+      sdev[i] = bv
+      resid[i] = y[idx] - mv
+      for a in 0..<p {
+        dmat[i][a] = bv * bv * x[idx][a]
+      }
+    }
+    let r = sq_mat(m, m, 0.0)
+    for i in 0..<m {
+      r[i][i] = 1.0
+    }
+    for i in 0..<m {
+      for j in 0..<m {
+        if i != j {
+          match working {
+            Independence => ()
+            _ => r[i][j] = alpha_of(i, j)
+          }
+        }
+      }
+    }
+    let rinv = match sm_mat_inv(r) {
+      Some(v) => v
+      None => return None
+    }
+    // vinv_d = V^{-1} dmat: (V^{-1} y)_k = (1/sdev_k) Σ_j Rinv[k][j] y_j/sdev_j
+    let vinv_d = sq_mat(m, p, 0.0)
+    for i in 0..<m {
+      for k in 0..<m {
+        let w = rinv[i][k] / sdev[k]
+        for a in 0..<p {
+          vinv_d[i][a] += w * dmat[k][a]
+        }
+      }
+      for a in 0..<p {
+        vinv_d[i][a] /= sdev[i]
+      }
+    }
+    // cluster leverage H = (vinv_d · A0^{-1} · D')^T (m x m)
+    let raw = sq_mat(m, p, 0.0)
+    for i in 0..<m {
+      for c in 0..<p {
+        let mut s = 0.0
+        for cc in 0..<p {
+          s += vinv_d[i][cc] * a0_inv[cc][c]
+        }
+        raw[i][c] = s
+      }
+    }
+    let hraw = sq_mat(m, m, 0.0)
+    for i in 0..<m {
+      for j in 0..<m {
+        let mut s = 0.0
+        for a in 0..<p {
+          s += raw[i][a] * dmat[j][a]
+        }
+        // official hmat = (raw @ dmat^T)^T
+        hraw[j][i] = s
+      }
+    }
+    let adj = sq_mat(m, m, 0.0)
+    for i in 0..<m {
+      for j in 0..<m {
+        adj[i][j] = (if i == j { 1.0 } else { 0.0 }) - hraw[i][j]
+      }
+    }
+    let adjinv = match sm_mat_inv(adj) {
+      Some(v) => v
+      None => {
+        let ident = sq_mat(m, m, 0.0)
+        for i in 0..<m {
+          ident[i][i] = 1.0
+        }
+        ident
+      }
+    }
+    let aresid = Array::make(m, 0.0)
+    for i in 0..<m {
+      let mut s = 0.0
+      for j in 0..<m {
+        s += adjinv[i][j] * resid[j]
+      }
+      aresid[i] = s
+    }
+    // srt = D' V^{-1} aresid
+    let vinv_ar = Array::make(m, 0.0)
+    for i in 0..<m {
+      let mut s = 0.0
+      for k in 0..<m {
+        s += rinv[i][k] * aresid[k] / sdev[k]
+      }
+      vinv_ar[i] = s / sdev[i]
+    }
+    let srt = Array::make(p, 0.0)
+    for a in 0..<p {
+      let mut s = 0.0
+      for k in 0..<m {
+        s += dmat[k][a] * vinv_ar[k]
+      }
+      srt[a] = s
+    }
+    for a in 0..<p {
+      for b in 0..<p {
+        bcm[a][b] += srt[a] * srt[b]
+      }
+    }
+  }
+  // cov_bc = A0^{-1} bcm A0^{-1}
+  let mid = sq_mat(p, p, 0.0)
+  for a in 0..<p {
+    for b in 0..<p {
+      let mut s = 0.0
+      for c in 0..<p {
+        s += a0_inv[a][c] * bcm[c][b]
+      }
+      mid[a][b] = s
+    }
+  }
+  let cov = sq_mat(p, p, 0.0)
+  for a in 0..<p {
+    for b in 0..<p {
+      let mut s = 0.0
+      for c in 0..<p {
+        s += mid[a][c] * a0_inv[c][b]
+      }
+      cov[a][b] = s
+    }
+  }
+  let bse = Array::make(p, 0.0)
+  for a in 0..<p {
+    bse[a] = @math.pow(if cov[a][a] > 0.0 { cov[a][a] } else { 0.0 }, 0.5)
+  }
+  Some(bse)
+}
+
+///|
 /// Gaussian identity-link GEE fit (official `GEE(y, X, groups).fit()`
 /// teaching port). `x` carries no implicit intercept (the official GEE
 /// expects the user to add one). Returns None for degenerate inputs.
@@ -177,6 +406,7 @@ pub fn sm_gee_fit(
   working~ : SmGeeWorking = Independence,
   max_iter~ : Int32 = 20,
   ctol~ : Double = 1.0e-8,
+  cov_bc0~ : Bool = false,
 ) -> SmGeeResult? {
   let n = y.length()
   if n == 0 || x.length() != n || groups.length() != n {
@@ -200,7 +430,15 @@ pub fn sm_gee_fit(
   // column is added here, so `sm_ols_fit` cannot be reused for the
   // start)
   let zero = Array::make(p, 0.0)
-  let init = match sm_gee_assemble(x, y, clusters, zero, 0.0, Independence) {
+  let init = match
+    sm_gee_assemble(
+      x,
+      y,
+      clusters,
+      zero,
+      sm_gee_alpha_lookup(Independence, 0.0, [], []),
+      Independence,
+    ) {
     Some(v) => v
     None => return None
   }
@@ -218,21 +456,26 @@ pub fn sm_gee_fit(
     beta.push(s)
   }
   let mut alpha = 0.0
+  // Unstructured position-pair / Stationary lag tables rebuilt each
+  // iteration from the residuals
+  let mut alpha_pos : Array[Array[Double]] = []
+  let mut alpha_lag : Array[Double] = []
   let mut n_iter = 0
   for _it in 0..<max_iter {
-    // residual scale for the working parameter update
+    // residuals and Pearson scale at the current beta
+    let e = Array::make(n, 0.0)
     let mut ssr = 0.0
     for i in 0..<n {
       let mut mu = 0.0
       for a in 0..<p {
         mu += beta[a] * x[i][a]
       }
-      let d = y[i] - mu
-      ssr += d * d
+      e[i] = y[i] - mu
+      ssr += e[i] * e[i]
     }
     let scale0 = ssr / (n - p).to_double()
-    // working correlation parameter from within-cluster residual
-    // correlations (teaching level)
+    // working correlation parameter estimates from within-cluster
+    // residual correlations (teaching level)
     let mut num = 0.0
     let mut den = 0.0
     match working {
@@ -242,13 +485,7 @@ pub fn sm_gee_fit(
           if cl.length() >= 2 {
             for a in 0..<cl.length() {
               for b in (a + 1)..<cl.length() {
-                let mut ma = 0.0
-                let mut mb = 0.0
-                for c in 0..<p {
-                  ma += beta[c] * x[cl[a]][c]
-                  mb += beta[c] * x[cl[b]][c]
-                }
-                num += (y[cl[a]] - ma) * (y[cl[b]] - mb)
+                num += e[cl[a]] * e[cl[b]]
                 den += 1.0
               }
             }
@@ -257,29 +494,83 @@ pub fn sm_gee_fit(
       Ar1 =>
         for cl in clusters {
           for t in 0..<(cl.length() - 1) {
-            let mut ma = 0.0
-            let mut mb = 0.0
-            for c in 0..<p {
-              ma += beta[c] * x[cl[t]][c]
-              mb += beta[c] * x[cl[t + 1]][c]
-            }
-            num += (y[cl[t]] - ma) * (y[cl[t + 1]] - mb)
+            num += e[cl[t]] * e[cl[t + 1]]
             den += 1.0
           }
         }
-    }
-    if den > 0.0 && scale0 > 0.0 {
-      alpha = num / (den * scale0)
-      if alpha > 0.95 {
-        alpha = 0.95
-      } else if alpha < -0.95 {
-        alpha = -0.95
+      Unstructured => {
+        // free correlation per within-cluster position pair, averaged
+        // over the clusters long enough to carry both positions
+        let mut m_max = 0
+        for cl in clusters {
+          if cl.length() > m_max {
+            m_max = cl.length()
+          }
+        }
+        let tab : Array[Array[Double]] = []
+        for a in 0..<m_max {
+          tab.push(Array::make(m_max - 1 - a, 0.0))
+        }
+        for a in 0..<m_max {
+          for b in (a + 1)..<m_max {
+            let mut num2 = 0.0
+            let mut den2 = 0.0
+            for cl in clusters {
+              if cl.length() > b {
+                num2 += e[cl[a]] * e[cl[b]]
+                den2 += 1.0
+              }
+            }
+            let v = if den2 > 0.0 && scale0 > 0.0 {
+              sm_gee_clamp_alpha(num2 / (den2 * scale0))
+            } else {
+              0.0
+            }
+            tab[a][b - a - 1] = v
+          }
+        }
+        alpha_pos = tab
+        alpha = if m_max >= 2 { alpha_pos[0][0] } else { 0.0 }
       }
-    } else {
-      alpha = 0.0
+      Stationary => {
+        // one correlation per lag depth, averaged over the pairs
+        let mut m_max = 0
+        for cl in clusters {
+          if cl.length() > m_max {
+            m_max = cl.length()
+          }
+        }
+        let lag = Array::make(if m_max > 1 { m_max - 1 } else { 1 }, 0.0)
+        for d in 1..<m_max {
+          let mut num2 = 0.0
+          let mut den2 = 0.0
+          for cl in clusters {
+            for t in 0..<(cl.length() - d) {
+              num2 += e[cl[t]] * e[cl[t + d]]
+              den2 += 1.0
+            }
+          }
+          lag[d - 1] = if den2 > 0.0 && scale0 > 0.0 {
+            sm_gee_clamp_alpha(num2 / (den2 * scale0))
+          } else {
+            0.0
+          }
+        }
+        alpha_lag = lag
+        alpha = if m_max >= 2 { alpha_lag[0] } else { 0.0 }
+      }
+    }
+    if working is Exchangeable || working is Ar1 {
+      if den > 0.0 && scale0 > 0.0 {
+        alpha = sm_gee_clamp_alpha(num / (den * scale0))
+      } else {
+        alpha = 0.0
+      }
     }
     // beta update: generalized least squares over the working blocks
-    let blocks = match sm_gee_assemble(x, y, clusters, beta, alpha, working) {
+    let alpha_of = sm_gee_alpha_lookup(working, alpha, alpha_pos, alpha_lag)
+    let blocks = match
+      sm_gee_assemble(x, y, clusters, beta, alpha_of, working) {
       Some(v) => v
       None => return None
     }
@@ -310,7 +601,8 @@ pub fn sm_gee_fit(
     }
   }
   // final covariance reporting at the converged (beta, alpha)
-  let blocks = match sm_gee_assemble(x, y, clusters, beta, alpha, working) {
+  let alpha_of = sm_gee_alpha_lookup(working, alpha, alpha_pos, alpha_lag)
+  let blocks = match sm_gee_assemble(x, y, clusters, beta, alpha_of, working) {
     Some(v) => v
     None => return None
   }
@@ -377,5 +669,14 @@ pub fn sm_gee_fit(
       0.5,
     )
   }
-  Some({ beta, alpha, scale, bse_naive, bse_robust, n_iter, })
+  // optional Mancl-DeRouen bias-reduced standard errors
+  let bse_bc0 = if cov_bc0 {
+    match sm_gee_bc0_bse(x, y, clusters, beta, alpha_of, working, a0_inv) {
+      Some(v) => v
+      None => return None
+    }
+  } else {
+    []
+  }
+  Some({ beta, alpha, scale, bse_naive, bse_robust, bse_bc0, n_iter, })
 }
