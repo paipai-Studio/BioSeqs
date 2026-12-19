@@ -885,7 +885,7 @@ MD 轨迹分析另提供与 MDAnalysis 的 Python 对拍基准：`test/python/md
 ```
 IvanAXu/BioSeqs/
 ├── moon.mod                          # 模块配置 (name="IvanAXu/BioSeqs", version=0.1.16)
-├── src/                              # 源代码（1382 个 .mbt 模块）
+├── src/                              # 源代码（1403 个 .mbt 模块）
 │   ├── seq.mbt                       # Bio.Seq 序列对象
 │   ├── seqio.mbt / fasta_io.mbt / ... # 序列 I/O（30+ 种格式）
 │   ├── alignment.mbt / align_*.mbt   # 比对算法 + 20+ 种比对格式严格 API
@@ -971,7 +971,7 @@ IvanAXu/BioSeqs/
 │   ├── hla_typing_demo/ / sv_caller_demo/ # 第十阶段 K 系列（HLA 分型：参考序列库→读取比对→GL String 闭环；SV 检测：CIGAR/SA tag→DEL/INS/DUP/INV/BND→深度置信度闭环）
 │   └── ... （更多 examples/*_demo/）
 ├── test/
-│   ├── moonbit/                      # MoonBit 单元测试（1019 个测试文件，19050 用例）
+│   ├── moonbit/                      # MoonBit 单元测试（1023 个测试文件，19092 用例）
 │   │   ├── bio_seq_test.mbt / seqio_wb_test.mbt / ...
 │   │   ├── alignment_test.mbt / pdb_test.mbt / phylo_test.mbt / ...
 │   │   ├── deseq2_test.mbt / rankprod_test.mbt / seurat_test.mbt / scran_test.mbt / ...
@@ -1008,7 +1008,7 @@ IvanAXu/BioSeqs/
 
 ```bash
 moon build                                              # ✅ 成功
-moon test                                               # ✅ 19050 个测试全部通过（test/moonbit 包）
+moon test                                               # ✅ 19092 个测试全部通过（test/moonbit 包）
 ```
 
 ---
@@ -1043,7 +1043,7 @@ moon test                                               # ✅ 19050 个测试全
 ```bash
 moon build                              # 构建项目（默认 wasm-gc）
 moon build --target native              # 指定后端构建
-moon test                               # 运行全部测试 (19050 个测试用例，test/moonbit 包)
+moon test                               # 运行全部测试 (19092 个测试用例，test/moonbit 包)
 moon test --target native               # 指定后端运行测试
 ```
 
@@ -1124,3 +1124,42 @@ BioSeqs 的 `bf_*` 区间层主要入口：
 - 兼容别名：`bf_to_bed`、`bf_to_ucsc_colorstring`、`bf_select_mask`/`bf_select_indices`/`bf_select_labels`、`bf_is_bedframe`/`bf_is_covering`/`bf_is_tiling`/`bf_is_chrom_dtype`、`bf_from_dict`/`bf_from_any`、`bf_overlap_intervals_outer`、`bf_parse_region`
 - 歧义提示：`bf_schema_candidates_for_width`、`bf_schema_width_ambiguous`
 - 性能门槛：`moon run cmd/bench --target native -- --gate`（Bioframe 阈值 FAIL 时非零退出，CI 已接入）
+
+## Squidpy 空间组学 API
+
+BioSeqs 的 `sq_*` 空间组学层主要入口（squidpy 1.8 官方语义教学级对齐）：
+
+- 空间邻域图：`sq_gr_spatial_neighbors`（`Knn(k)`/`Radius(r)`/`Delaunay` 三模式，`set_diag`/`with_distances`；Delaunay 为暴力空圆判定教学级）
+- 中心性：`sq_gr_degree_centrality`、`sq_gr_closeness_centrality`（Wasserman-Faust）、`sq_gr_betweenness_centrality`（Brandes）、`sq_gr_clustering_coefficient`、`sq_gr_centrality_scores`（per cluster 平均）
+- 邻域富集：`sq_gr_interaction_matrix`、`sq_gr_nhood_enrichment`（置换 z-score，LCG 确定性种子对齐官方 seed=42）
+- 共现：`sq_gr_co_occurrence`（`_find_min_max` 距离支撑 + `_occur_prob` 条件概率，除零/NaN 归 0；`SqCoInt(n)`/`SqCoVals([...])` 两种 interval）
+- Ripley：`sq_gr_ripley`（F/G/L 三模式，凸包面积 + PPP 拒绝采样 + `min(p, 1-p)` 折叠 p 值）
+- 空间自相关：`sq_gr_spatial_autocorr`（Moran's I / Geary's C，行归一化 `transformation`、Cliff & Ord 解析方差 `pval_norm`、置换 `pval_sim`/`pval_z_sim`/`var_sim`、`sq_gr_fdr_bh` 多重校正）
+- 图像：`sq_im_image`、`sq_im_calculate_image_features`（summary/histogram/texture 三族，GLCM Haralick 教学级）、`sq_im_segment`（阈值连通域分割，官方 Cellpose/StarDist 教学级近似声明）
+
+## Muon 多模态 API
+
+BioSeqs 的 `muon_*` 多模态层主要入口（muon main 官方源码对齐）：
+
+- 蛋白：`muon_dsb_normalize`（DSB：log+背景扣除+standardize+GMM 去噪（1-D 2 分量 EM 教学级）+isotype PCA 白化回归+分位截断）、`muon_clr`（seurat/stoeckius/standard 三 flavor，axis=0/1）
+- ATAC：`muon_atac_tfidf`（TF-IDF，log_tf/log_idf/log_tfidf 互斥校验，NaN→0）、`muon_atac_binarize`、`muon_atac_count_fragments`（10x fragments↔peak 重叠计数）、`muon_atac_fragment_lengths`、`muon_atac_nucleosome_signal`（mono/free 片段比）、`muon_atac_tss_enrichment`（±2000bp 中心/侧翼富集）
+- 多视图因子：`muon_mofa_fit`（MOFA 教学级确定性 EM：ARD 先验 + 每 view 噪声方差 + 方差解释率；官方 mofapy2 为 SVI，教学级声明）
+
+## cclib 量子化学解析 API
+
+BioSeqs 的 `cclib_*` 量子化学层主要入口（cclib master 官方语义对齐）：
+
+- 数据模型：`cclib_data_new`/`cclib_data_set_attributes`（natom 由 atomnos 派生）、`cclib_symbol`/`cclib_atomic_number`（Z 1..36）
+- 日志解析：`cclib_gaussian_parse`（SCF Done/Standard orientation/Mulliken/Frequencies/IR Inten/MO energies/Zero-point correction）、`cclib_orca_parse`（FINAL SINGLE POINT ENERGY/CARTESIAN COORDINATES/MULLIKEN POPULATIONS）、`cclib_psi4_parse`（:: Total energy/Geometry/Mulliken Charges；psi4 教学级近似声明）
+- 核性质：`cclib_nuclear_stoichiometry`（Hill 体系）、`cclib_nuclear_repulsion_energy`（Å→bohr，eV）、`cclib_nuclear_center_of_mass`、`cclib_nuclear_moment_of_inertia`、`cclib_nuclear_principal_moments`（Jacobi 特征分解，g_cm_2 单位换算）、`cclib_nuclear_rotational_constants`（GHz/cm^-1；最丰同位素质量表 Z 1..20，其余需传 atommasses）
+- 热化学与输出：`cclib_thermo_zero_point_energy`（cm^-1→hartree）、`cclib_thermo_total_energy_0k`、`cclib_write_xyz`（官方 writexyz 对齐）
+
+## PyEMMA/deeptime MSM API
+
+BioSeqs 的 `msm_*` 马尔可夫态模型层主要入口（deeptime/PyEMMA 语义教学级对齐）：
+
+- 特征分解：`msm_tica_fit`/`msm_tica_transform`（TICA：滞后协方差对 + 对称化广义特征问题，Jacobi 求解器教学级；特征值降序 + 时滞尺度）
+- 计数：`msm_count_matrix`（sliding window）、`msm_count_matrix_symmetrized`
+- 转移矩阵：`msm_transition_matrix_mle_reversible`（详平衡迭代缩放教学级）、`msm_stationary_distribution`（幂迭代）
+- 分析：`msm_relaxation_timescales`（对称化特征值 + t=-lag/ln λ）、`msm_mfpt`（(I-Q)B=1 线性求解）、`msm_forward_committor`
+- 粗粒化与检验：`msm_pcca`（教学级硬分配二分：主非平衡特征向量符号二分 + PCCA 粗粒化恒等式；官方 PCCA+ 软 membership 优化教学级声明）、`msm_ck_test`（T^k 预测 vs 经验 k-lag 计数，绝对偏差）

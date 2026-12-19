@@ -989,9 +989,9 @@ fn web_q_int(req : WebRequest, key : String, default : Int32) -> Int32 {
 
 ///|
 /// 存储一个 Structure, 返回分配的 ID.
-fn web_srv_store(self : BioApiServer, name : String, st : Structure) -> String {
-  let id = "s" + self.next_id.to_string()
-  self.next_id = self.next_id + 1
+fn web_srv_store(sv : BioApiServer, name : String, st : Structure) -> String {
+  let id = "s" + sv.next_id.to_string()
+  sv.next_id = sv.next_id + 1
   let arr = web_structure_to_atomarray(st)
   let n_atoms = arr.len()
   // 链列表
@@ -1015,7 +1015,7 @@ fn web_srv_store(self : BioApiServer, name : String, st : Structure) -> String {
     bsum = bsum + b
   }
   let mean_b = if n_atoms > 0 { bsum / n_atoms.to_double() } else { 0.0 }
-  self.structures.set(id, StoredStructure::{
+  sv.structures.set(id, StoredStructure::{
     id,
     name,
     arr,
@@ -1024,7 +1024,7 @@ fn web_srv_store(self : BioApiServer, name : String, st : Structure) -> String {
     mean_bfactor: mean_b,
     fasta: structure_to_fasta(st),
   })
-  self.order.push(id)
+  sv.order.push(id)
   id
 }
 
@@ -1044,13 +1044,13 @@ fn web_srv_summary(stored : StoredStructure) -> JsonValue {
 ///|
 /// 按路径通配段提取结构 (pattern = 完整路由模式, seg_index = 通配段下标).
 fn web_srv_get_structure(
-  self : BioApiServer,
+  sv : BioApiServer,
   req : WebRequest,
   pattern : String,
   seg_index : Int32,
 ) -> StoredStructure? {
   let id = web_captured(req, pattern, seg_index)
-  match self.structures.get(id) {
+  match sv.structures.get(id) {
     Some(stored) => Some(stored)
     None => None
   }
@@ -1058,24 +1058,21 @@ fn web_srv_get_structure(
 
 ///|
 /// GET /api/health.
-fn web_ep_health(self : BioApiServer, _req : WebRequest) -> WebResponse {
+fn web_ep_health(sv : BioApiServer, _req : WebRequest) -> WebResponse {
   let obj : Map[String, JsonValue] = Map([])
   obj.set("status", JsonStr("ok"))
-  obj.set("service", JsonStr(self.service_name))
-  obj.set("structures", JsonNum(self.order.length().to_double()))
-  obj.set("trajectories", JsonNum(self.traj_order.length().to_double()))
+  obj.set("service", JsonStr(sv.service_name))
+  obj.set("structures", JsonNum(sv.order.length().to_double()))
+  obj.set("trajectories", JsonNum(sv.traj_order.length().to_double()))
   web_json_ok(JsonObj(obj))
 }
 
 ///|
 /// GET /api/structures.
-fn web_ep_structures_list(
-  self : BioApiServer,
-  _req : WebRequest,
-) -> WebResponse {
+fn web_ep_structures_list(sv : BioApiServer, _req : WebRequest) -> WebResponse {
   let arr : Array[JsonValue] = []
-  for id in self.order {
-    match self.structures.get(id) {
+  for id in sv.order {
+    match sv.structures.get(id) {
       Some(stored) => arr.push(web_srv_summary(stored))
       None => ()
     }
@@ -1088,10 +1085,7 @@ fn web_ep_structures_list(
 
 ///|
 /// POST /api/structures?name= — body 为 PDB 文本.
-fn web_ep_structure_create(
-  self : BioApiServer,
-  req : WebRequest,
-) -> WebResponse {
+fn web_ep_structure_create(sv : BioApiServer, req : WebRequest) -> WebResponse {
   if req.body == "" {
     return web_json_err(400, "empty body: expected PDB text")
   }
@@ -1104,8 +1098,8 @@ fn web_ep_structure_create(
     Some(n) => n
     None => st.get_id()
   }
-  let id = web_srv_store(self, name, st)
-  match self.structures.get(id) {
+  let id = web_srv_store(sv, name, st)
+  match sv.structures.get(id) {
     Some(stored) => {
       let obj : Map[String, JsonValue] = Map([])
       obj.set("id", JsonStr(stored.id))
@@ -1121,8 +1115,8 @@ fn web_ep_structure_create(
 
 ///|
 /// GET /api/structures/{id}.
-fn web_ep_structure_get(self : BioApiServer, req : WebRequest) -> WebResponse {
-  match web_srv_get_structure(self, req, "/api/structures/{id}", 2) {
+fn web_ep_structure_get(sv : BioApiServer, req : WebRequest) -> WebResponse {
+  match web_srv_get_structure(sv, req, "/api/structures/{id}", 2) {
     Some(stored) => web_json_ok(web_srv_summary(stored))
     None => web_json_err(404, "structure not found")
   }
@@ -1130,23 +1124,20 @@ fn web_ep_structure_get(self : BioApiServer, req : WebRequest) -> WebResponse {
 
 ///|
 /// DELETE /api/structures/{id}.
-fn web_ep_structure_delete(
-  self : BioApiServer,
-  req : WebRequest,
-) -> WebResponse {
+fn web_ep_structure_delete(sv : BioApiServer, req : WebRequest) -> WebResponse {
   let id = web_captured(req, "/api/structures/{id}", 2)
-  if self.structures.get(id) is Some(_) {
-    let _ = self.structures.remove(id)
+  if sv.structures.get(id) is Some(_) {
+    let _ = sv.structures.remove(id)
     let mut idx = -1
     let mut i = 0
-    while i < self.order.length() {
-      if self.order[i] == id {
+    while i < sv.order.length() {
+      if sv.order[i] == id {
         idx = i
       }
       i = i + 1
     }
     if idx >= 0 {
-      let _ = self.order.remove(idx)
+      let _ = sv.order.remove(idx)
     }
     let obj : Map[String, JsonValue] = Map([])
     obj.set("deleted", JsonStr(id))
@@ -1158,8 +1149,8 @@ fn web_ep_structure_delete(
 
 ///|
 /// GET /api/structures/{id}/sequence — FASTA.
-fn web_ep_sequence(self : BioApiServer, req : WebRequest) -> WebResponse {
-  match web_srv_get_structure(self, req, "/api/structures/{id}/sequence", 2) {
+fn web_ep_sequence(sv : BioApiServer, req : WebRequest) -> WebResponse {
+  match web_srv_get_structure(sv, req, "/api/structures/{id}/sequence", 2) {
     Some(stored) =>
       WebResponse::{
         status: 200,
@@ -1190,7 +1181,7 @@ fn web_srv_ca(stored : StoredStructure) -> (Array[Vector3], Array[Int32]) {
 
 ///|
 /// POST /api/align/tm?ref=&mob= — 库内两结构 TM-align.
-fn web_ep_align_tm(self : BioApiServer, req : WebRequest) -> WebResponse {
+fn web_ep_align_tm(sv : BioApiServer, req : WebRequest) -> WebResponse {
   let ref_id = match web_q_str(req, "ref") {
     Some(v) => v
     None => return web_json_err(400, "missing query param: ref")
@@ -1199,11 +1190,11 @@ fn web_ep_align_tm(self : BioApiServer, req : WebRequest) -> WebResponse {
     Some(v) => v
     None => return web_json_err(400, "missing query param: mob")
   }
-  let ref_stored = match self.structures.get(ref_id) {
+  let ref_stored = match sv.structures.get(ref_id) {
     Some(s) => s
     None => return web_json_err(404, "ref structure not found: " + ref_id)
   }
-  let mob_stored = match self.structures.get(mob_id) {
+  let mob_stored = match sv.structures.get(mob_id) {
     Some(s) => s
     None => return web_json_err(404, "mob structure not found: " + mob_id)
   }
@@ -1222,7 +1213,7 @@ fn web_ep_align_tm(self : BioApiServer, req : WebRequest) -> WebResponse {
 
 ///|
 /// GET /api/align/matrix?ids=a,b,c — 批量对称 TM 矩阵.
-fn web_ep_align_matrix(self : BioApiServer, req : WebRequest) -> WebResponse {
+fn web_ep_align_matrix(sv : BioApiServer, req : WebRequest) -> WebResponse {
   let ids_raw = match web_q_str(req, "ids") {
     Some(v) => v
     None => return web_json_err(400, "missing query param: ids")
@@ -1251,7 +1242,7 @@ fn web_ep_align_matrix(self : BioApiServer, req : WebRequest) -> WebResponse {
   }
   let coords : Array[Array[QsPoint]] = Array(capacity=ids.length())
   for id in ids {
-    match self.structures.get(id) {
+    match sv.structures.get(id) {
       Some(stored) => {
         let (ca, _) = web_srv_ca(stored)
         coords.push(flx_to_qs(ca))
@@ -1280,13 +1271,13 @@ fn web_ep_align_matrix(self : BioApiServer, req : WebRequest) -> WebResponse {
 
 ///|
 /// GET /api/search?query=&k= — top-k TM 近邻检索.
-fn web_ep_search(self : BioApiServer, req : WebRequest) -> WebResponse {
+fn web_ep_search(sv : BioApiServer, req : WebRequest) -> WebResponse {
   let query_id = match web_q_str(req, "query") {
     Some(v) => v
     None => return web_json_err(400, "missing query param: query")
   }
   let k = web_q_int(req, "k", 5)
-  let query_stored = match self.structures.get(query_id) {
+  let query_stored = match sv.structures.get(query_id) {
     Some(s) => s
     None => return web_json_err(404, "query structure not found: " + query_id)
   }
@@ -1294,9 +1285,9 @@ fn web_ep_search(self : BioApiServer, req : WebRequest) -> WebResponse {
   // 库 = 上传顺序中除 query 外的结构
   let lib : Array[Array[QsPoint]] = []
   let lib_ids : Array[String] = []
-  for oid in self.order {
+  for oid in sv.order {
     if oid != query_id {
-      match self.structures.get(oid) {
+      match sv.structures.get(oid) {
         Some(stored) => {
           let (ca, _) = web_srv_ca(stored)
           lib.push(flx_to_qs(ca))
@@ -1331,14 +1322,14 @@ fn web_ep_search(self : BioApiServer, req : WebRequest) -> WebResponse {
 
 ///|
 /// GET /api/clusters?cutoff= — 折叠聚类.
-fn web_ep_clusters(self : BioApiServer, req : WebRequest) -> WebResponse {
+fn web_ep_clusters(sv : BioApiServer, req : WebRequest) -> WebResponse {
   let cutoff = web_q_dbl(req, "cutoff", 0.5)
-  if self.order.length() < 2 {
+  if sv.order.length() < 2 {
     return web_json_err(400, "need at least 2 structures")
   }
-  let coords : Array[Array[QsPoint]] = Array(capacity=self.order.length())
-  for oid in self.order {
-    match self.structures.get(oid) {
+  let coords : Array[Array[QsPoint]] = Array(capacity=sv.order.length())
+  for oid in sv.order {
+    match sv.structures.get(oid) {
       Some(stored) => {
         let (ca, _) = web_srv_ca(stored)
         coords.push(flx_to_qs(ca))
@@ -1352,8 +1343,8 @@ fn web_ep_clusters(self : BioApiServer, req : WebRequest) -> WebResponse {
   for c in cl.clusters {
     let members : Array[JsonValue] = []
     for m in c.members {
-      if m < self.order.length() {
-        members.push(JsonStr(self.order[m]))
+      if m < sv.order.length() {
+        members.push(JsonStr(sv.order[m]))
       }
     }
     let item : Map[String, JsonValue] = Map([])
@@ -1361,8 +1352,8 @@ fn web_ep_clusters(self : BioApiServer, req : WebRequest) -> WebResponse {
     item.set(
       "representative",
       JsonStr(
-        if c.representative < self.order.length() {
-          self.order[c.representative]
+        if c.representative < sv.order.length() {
+          sv.order[c.representative]
         } else {
           "?"
         },
@@ -1376,7 +1367,7 @@ fn web_ep_clusters(self : BioApiServer, req : WebRequest) -> WebResponse {
     labels.push(JsonNum(l.to_double()))
   }
   let ids_json : Array[JsonValue] = []
-  for oid in self.order {
+  for oid in sv.order {
     ids_json.push(JsonStr(oid))
   }
   let obj : Map[String, JsonValue] = Map([])
@@ -1388,8 +1379,8 @@ fn web_ep_clusters(self : BioApiServer, req : WebRequest) -> WebResponse {
 
 ///|
 /// GET /api/viz/{id}/ca.svg — CA 投影散点.
-fn web_ep_viz_ca(self : BioApiServer, req : WebRequest) -> WebResponse {
-  match web_srv_get_structure(self, req, "/api/viz/{id}/ca.svg", 2) {
+fn web_ep_viz_ca(sv : BioApiServer, req : WebRequest) -> WebResponse {
+  match web_srv_get_structure(sv, req, "/api/viz/{id}/ca.svg", 2) {
     Some(stored) => {
       let (ca, _) = web_srv_ca(stored)
       WebResponse::{
@@ -1404,7 +1395,7 @@ fn web_ep_viz_ca(self : BioApiServer, req : WebRequest) -> WebResponse {
 
 ///|
 /// GET /api/viz/align.svg?ref=&mob= — 对齐距离 profile.
-fn web_ep_viz_align(self : BioApiServer, req : WebRequest) -> WebResponse {
+fn web_ep_viz_align(sv : BioApiServer, req : WebRequest) -> WebResponse {
   let ref_id = match web_q_str(req, "ref") {
     Some(v) => v
     None => return web_json_err(400, "missing query param: ref")
@@ -1413,11 +1404,11 @@ fn web_ep_viz_align(self : BioApiServer, req : WebRequest) -> WebResponse {
     Some(v) => v
     None => return web_json_err(400, "missing query param: mob")
   }
-  let ref_stored = match self.structures.get(ref_id) {
+  let ref_stored = match sv.structures.get(ref_id) {
     Some(s) => s
     None => return web_json_err(404, "ref structure not found")
   }
-  let mob_stored = match self.structures.get(mob_id) {
+  let mob_stored = match sv.structures.get(mob_id) {
     Some(s) => s
     None => return web_json_err(404, "mob structure not found")
   }
@@ -1435,15 +1426,15 @@ fn web_ep_viz_align(self : BioApiServer, req : WebRequest) -> WebResponse {
 
 ///|
 /// GET /api/clusters.svg?cutoff= — 折叠聚类热图.
-fn web_ep_clusters_svg(self : BioApiServer, req : WebRequest) -> WebResponse {
+fn web_ep_clusters_svg(sv : BioApiServer, req : WebRequest) -> WebResponse {
   let cutoff = web_q_dbl(req, "cutoff", 0.5)
-  if self.order.length() < 2 {
+  if sv.order.length() < 2 {
     return web_json_err(400, "need at least 2 structures")
   }
-  let coords : Array[Array[QsPoint]] = Array(capacity=self.order.length())
+  let coords : Array[Array[QsPoint]] = Array(capacity=sv.order.length())
   let names : Array[String] = []
-  for oid in self.order {
-    match self.structures.get(oid) {
+  for oid in sv.order {
+    match sv.structures.get(oid) {
       Some(stored) => {
         let (ca, _) = web_srv_ca(stored)
         coords.push(flx_to_qs(ca))
@@ -1462,22 +1453,22 @@ fn web_ep_clusters_svg(self : BioApiServer, req : WebRequest) -> WebResponse {
 
 ///|
 /// GET /api/search.svg?query=&k= — 检索条形图.
-fn web_ep_search_svg(self : BioApiServer, req : WebRequest) -> WebResponse {
+fn web_ep_search_svg(sv : BioApiServer, req : WebRequest) -> WebResponse {
   let query_id = match web_q_str(req, "query") {
     Some(v) => v
     None => return web_json_err(400, "missing query param: query")
   }
   let k = web_q_int(req, "k", 5)
-  let query_stored = match self.structures.get(query_id) {
+  let query_stored = match sv.structures.get(query_id) {
     Some(s) => s
     None => return web_json_err(404, "query structure not found")
   }
   let (query_ca, _) = web_srv_ca(query_stored)
   let lib : Array[Array[QsPoint]] = []
   let lib_names : Array[String] = []
-  for oid in self.order {
+  for oid in sv.order {
     if oid != query_id {
-      match self.structures.get(oid) {
+      match sv.structures.get(oid) {
         Some(stored) => {
           let (ca, _) = web_srv_ca(stored)
           lib.push(flx_to_qs(ca))
@@ -1516,7 +1507,7 @@ fn web_ep_search_svg(self : BioApiServer, req : WebRequest) -> WebResponse {
 
 ///|
 /// POST /api/trajectories?name= — body 为多帧 PDB 文本 (帧间 ">>>>" 分隔).
-fn web_ep_traj_create(self : BioApiServer, req : WebRequest) -> WebResponse {
+fn web_ep_traj_create(sv : BioApiServer, req : WebRequest) -> WebResponse {
   if req.body == "" {
     return web_json_err(400, "empty body: expected multi-frame PDB text")
   }
@@ -1575,11 +1566,11 @@ fn web_ep_traj_create(self : BioApiServer, req : WebRequest) -> WebResponse {
     }
     ca_frames.push(ca)
   }
-  let id = "t" + self.next_traj_id.to_string()
-  self.next_traj_id = self.next_traj_id + 1
-  self.trajectories.set(id, ca_frames)
-  self.traj_res_ids.set(id, res_ids)
-  self.traj_order.push(id)
+  let id = "t" + sv.next_traj_id.to_string()
+  sv.next_traj_id = sv.next_traj_id + 1
+  sv.trajectories.set(id, ca_frames)
+  sv.traj_res_ids.set(id, res_ids)
+  sv.traj_order.push(id)
   let name = match web_q_str(req, "name") {
     Some(n) => n
     None => id
@@ -1612,10 +1603,10 @@ fn web_srv_ca_of_arr(arr : AtomArray) -> (Array[Vector3], Array[Int32]) {
 
 ///|
 /// GET /api/trajectories.
-fn web_ep_traj_list(self : BioApiServer, _req : WebRequest) -> WebResponse {
+fn web_ep_traj_list(sv : BioApiServer, _req : WebRequest) -> WebResponse {
   let out : Array[JsonValue] = []
-  for id in self.traj_order {
-    match self.trajectories.get(id) {
+  for id in sv.traj_order {
+    match sv.trajectories.get(id) {
       Some(frames) => {
         let item : Map[String, JsonValue] = Map([])
         item.set("id", JsonStr(id))
@@ -1633,12 +1624,12 @@ fn web_ep_traj_list(self : BioApiServer, _req : WebRequest) -> WebResponse {
 
 ///|
 /// GET /api/trajectories/{id}/rmsf.svg.
-fn web_ep_traj_rmsf(self : BioApiServer, req : WebRequest) -> WebResponse {
+fn web_ep_traj_rmsf(sv : BioApiServer, req : WebRequest) -> WebResponse {
   let id = web_captured(req, "/api/trajectories/{id}/rmsf.svg", 2)
-  match self.trajectories.get(id) {
+  match sv.trajectories.get(id) {
     Some(frames) => {
       let r = flx_rmsf_aligned(frames)
-      let res_ids = match self.traj_res_ids.get(id) {
+      let res_ids = match sv.traj_res_ids.get(id) {
         Some(v) => v
         None => Array(capacity=0)
       }
@@ -1655,9 +1646,9 @@ fn web_ep_traj_rmsf(self : BioApiServer, req : WebRequest) -> WebResponse {
 
 ///|
 /// GET /api/trajectories/{id}/pca.json.
-fn web_ep_traj_pca(self : BioApiServer, req : WebRequest) -> WebResponse {
+fn web_ep_traj_pca(sv : BioApiServer, req : WebRequest) -> WebResponse {
   let id = web_captured(req, "/api/trajectories/{id}/pca.json", 2)
-  match self.trajectories.get(id) {
+  match sv.trajectories.get(id) {
     Some(frames) => {
       let pca = flx_pca(frames, n_modes=2)
       if pca.projections.length() == 0 {
@@ -1699,7 +1690,7 @@ fn web_ep_traj_pca(self : BioApiServer, req : WebRequest) -> WebResponse {
 
 ///|
 /// GET /api/trajectories/{id}/fel.svg?bins=.
-fn web_ep_traj_fel(self : BioApiServer, req : WebRequest) -> WebResponse {
+fn web_ep_traj_fel(sv : BioApiServer, req : WebRequest) -> WebResponse {
   let id = web_captured(req, "/api/trajectories/{id}/fel.svg", 2)
   // bins clamp: 用户可控参数不得直达网格分配 (越界/内存放大)
   let mut bins = web_q_int(req, "bins", 16)
@@ -1709,7 +1700,7 @@ fn web_ep_traj_fel(self : BioApiServer, req : WebRequest) -> WebResponse {
   if bins > 128 {
     bins = 128
   }
-  match self.trajectories.get(id) {
+  match sv.trajectories.get(id) {
     Some(frames) => {
       // PCA 退化 (恒等轨迹/无 CA) → cv 为空 → FEL empty grid, 提前 400
       let pca = flx_pca(frames, n_modes=2)

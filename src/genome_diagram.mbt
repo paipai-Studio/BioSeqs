@@ -1106,20 +1106,19 @@ fn gd_gc_stat_curve(
 /// 环形布局 SVG: DiagramStyle.circular() 为 true 时由 to_svg 分派到此.
 /// 轨道自外向内排列 (feature 弧段 stroke 环), 最外为刻度环, 曲线轨道以
 /// 极坐标折线绘制 (值归一化到带内).
-fn gd_circular_svg(self : Diagram, width : Int32, height : Int32) -> String {
+fn gd_circular_svg(sv : Diagram, width : Int32, height : Int32) -> String {
   let sb = StringBuilder()
   let cx = width.to_double() / 2.0
   let cy = height.to_double() / 2.0
   let r_max = width.to_double().min(height.to_double()) / 2.0 - 42.0
-  let len = self.length().to_double()
+  let len = sv.length().to_double()
   if len <= 0.0 {
     sb.write_string("</svg>\n")
     return sb.to_string()
   }
   // 角度: start 位于 12 点方向, 顺时针
   let angle = fn(pos : Double) -> Double {
-    -1.5707963267948966 +
-    6.283185307179586 * (pos - self.start.to_double()) / len
+    -1.5707963267948966 + 6.283185307179586 * (pos - sv.start.to_double()) / len
   }
   let px = fn(angle : Double, radius : Double) -> Double {
     cx + radius * @math.cos(angle)
@@ -1141,7 +1140,7 @@ fn gd_circular_svg(self : Diagram, width : Int32, height : Int32) -> String {
   let ticks = 8
   let mut t = 0
   while t < ticks {
-    let pos = self.start.to_double() + len * t.to_double() / ticks.to_double()
+    let pos = sv.start.to_double() + len * t.to_double() / ticks.to_double()
     let a = angle(pos)
     let x1 = px(a, ring_r)
     let y1 = py(a, ring_r)
@@ -1168,13 +1167,13 @@ fn gd_circular_svg(self : Diagram, width : Int32, height : Int32) -> String {
     t = t + 1
   }
   // 轨道带自外向内
-  let band = (r_max - 22.0) / self.tracks.length().to_double().max(1.0)
+  let band = (r_max - 22.0) / sv.tracks.length().to_double().max(1.0)
   let mut ti = 0
-  for track in self.tracks {
+  for track in sv.tracks {
     let r_mid = r_max - 14.0 - (ti.to_double() + 0.5) * band
     let half = band * 0.38
     // 轨道名: 顶部带起点角度处
-    let a_name = angle(self.start.to_double() + len / 2.0)
+    let a_name = angle(sv.start.to_double() + len / 2.0)
     sb.write_string(
       "<text x=\"" +
       px(a_name, r_mid - half - 4.0).to_string() +
@@ -1274,7 +1273,7 @@ fn gd_circular_svg(self : Diagram, width : Int32, height : Int32) -> String {
     "\" y=\"" +
     cy.to_string() +
     "\" font-size=\"12\" fill=\"#333\" text-anchor=\"middle\">" +
-    self.name +
+    sv.name +
     "</text>\n",
   )
   sb.to_string()

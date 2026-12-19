@@ -82,10 +82,10 @@ fn pysam3_vh_delete(
 ///|
 /// Rebuild a VariantHeader with a new meta array (fixed header preserved).
 fn pysam3_vh_with_meta(
-  self : VariantHeader,
+  sv : VariantHeader,
   meta : Array[VcfMetaHeader],
 ) -> VariantHeader {
-  VariantHeader::{ meta_headers: meta, fixed_header: self.fixed_header, }
+  VariantHeader::{ meta_headers: meta, fixed_header: sv.fixed_header, }
 }
 
 ///|

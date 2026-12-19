@@ -384,25 +384,25 @@ pub fn EsmSaturationMatrix::summarize(
 
 ///|
 /// 全矩阵变体的升序扁平列表 (位点升序, 同位点按 aa_order; 确定性).
-pub fn esm_all_variants(self : EsmSaturationMatrix) -> Array[EsmVariantScore] {
+pub fn esm_all_variants(sv : EsmSaturationMatrix) -> Array[EsmVariantScore] {
   let out : Array[EsmVariantScore] = []
-  for i = 0; i < self.positions.length(); i = i + 1 {
-    let idx = self.positions[i] - 1
-    let wt_aa = if idx >= 0 && idx < self.wt_seq.length() {
-      self.wt_seq.unsafe_get(idx).unsafe_to_char().to_string()
+  for i = 0; i < sv.positions.length(); i = i + 1 {
+    let idx = sv.positions[i] - 1
+    let wt_aa = if idx >= 0 && idx < sv.wt_seq.length() {
+      sv.wt_seq.unsafe_get(idx).unsafe_to_char().to_string()
     } else {
       "?"
     }
-    for j = 0; j < self.aa_order.length(); j = j + 1 {
-      let mut_aa = self.aa_order[j]
+    for j = 0; j < sv.aa_order.length(); j = j + 1 {
+      let mut_aa = sv.aa_order[j]
       if mut_aa == wt_aa {
         continue
       }
       out.push(EsmVariantScore::{
-        pos: self.positions[i],
+        pos: sv.positions[i],
         wt_aa,
         mut_aa,
-        score: self.scores[i][j],
+        score: sv.scores[i][j],
       })
     }
   }
