@@ -885,7 +885,7 @@ MD 轨迹分析另提供与 MDAnalysis 的 Python 对拍基准：`test/python/md
 ```
 IvanAXu/BioSeqs/
 ├── moon.mod                          # 模块配置 (name="IvanAXu/BioSeqs", version=0.1.16)
-├── src/                              # 源代码（1403 个 .mbt 模块）
+├── src/                              # 源代码（1410 个 .mbt 模块）
 │   ├── seq.mbt                       # Bio.Seq 序列对象
 │   ├── seqio.mbt / fasta_io.mbt / ... # 序列 I/O（30+ 种格式）
 │   ├── alignment.mbt / align_*.mbt   # 比对算法 + 20+ 种比对格式严格 API
@@ -971,7 +971,7 @@ IvanAXu/BioSeqs/
 │   ├── hla_typing_demo/ / sv_caller_demo/ # 第十阶段 K 系列（HLA 分型：参考序列库→读取比对→GL String 闭环；SV 检测：CIGAR/SA tag→DEL/INS/DUP/INV/BND→深度置信度闭环）
 │   └── ... （更多 examples/*_demo/）
 ├── test/
-│   ├── moonbit/                      # MoonBit 单元测试（1023 个测试文件，19092 用例）
+│   ├── moonbit/                      # MoonBit 单元测试（1026 个测试文件，19109 用例）
 │   │   ├── bio_seq_test.mbt / seqio_wb_test.mbt / ...
 │   │   ├── alignment_test.mbt / pdb_test.mbt / phylo_test.mbt / ...
 │   │   ├── deseq2_test.mbt / rankprod_test.mbt / seurat_test.mbt / scran_test.mbt / ...
@@ -1008,7 +1008,7 @@ IvanAXu/BioSeqs/
 
 ```bash
 moon build                                              # ✅ 成功
-moon test                                               # ✅ 19092 个测试全部通过（test/moonbit 包）
+moon test                                               # ✅ 19109 个测试全部通过（test/moonbit 包）
 ```
 
 ---
@@ -1043,7 +1043,7 @@ moon test                                               # ✅ 19092 个测试全
 ```bash
 moon build                              # 构建项目（默认 wasm-gc）
 moon build --target native              # 指定后端构建
-moon test                               # 运行全部测试 (19092 个测试用例，test/moonbit 包)
+moon test                               # 运行全部测试 (19109 个测试用例，test/moonbit 包)
 moon test --target native               # 指定后端运行测试
 ```
 
@@ -1163,3 +1163,48 @@ BioSeqs 的 `msm_*` 马尔可夫态模型层主要入口（deeptime/PyEMMA 语�
 - 转移矩阵：`msm_transition_matrix_mle_reversible`（详平衡迭代缩放教学级）、`msm_stationary_distribution`（幂迭代）
 - 分析：`msm_relaxation_timescales`（对称化特征值 + t=-lag/ln λ）、`msm_mfpt`（(I-Q)B=1 线性求解）、`msm_forward_committor`
 - 粗粒化与检验：`msm_pcca`（教学级硬分配二分：主非平衡特征向量符号二分 + PCCA 粗粒化恒等式；官方 PCCA+ 软 membership 优化教学级声明）、`msm_ck_test`（T^k 预测 vs 经验 k-lag 计数，绝对偏差）
+
+## NetworkX 图算法族 API
+
+BioSeqs 的 `nx_*` 图算法层主要入口（NetworkX 3.7 官方语义对齐，邻接表/矩阵教学级输入）：
+
+- 链接分析：`nx_pagerank`（alpha=0.85 默认、dangling 按 personalization 分配、L1 收敛判据 n·tol、不收敛返回 None）、`nx_hits`（authority/hub 幂迭代 L2 归一）
+- 社区：`nx_label_propagation`（异步多数传播，tie 用确定性 LCG 打破对齐官方随机语义）、`nx_modularity`（Newman Q，含非边度惩罚项）
+- 流与匹配：`nx_max_flow`（Edmonds-Karp BFS 增广，返回 (值, 残差)）、`nx_min_cut_source_set`（残差 BFS 恢复官方 minimum_cut 源侧集合）、`nx_bipartite_max_matching`（Kuhn 增广路径，与官方 Hopcroft-Karp 同最优值）
+- 结构：`nx_topological_sort`（Kahn，环返回 None）、`nx_has_cycle`、`nx_is_bipartite`（BFS 二染色）
+
+## ViennaRNA RNAfold API
+
+BioSeqs 的 `rnafold_*` RNA 结构层主要入口（ViennaRNA 结构文法教学级对齐，Nussinov 计分模型）：
+
+- `rnafold_nussinov_mfe`（GC=3/AU=2/GU=1、环长 ≥5、无假结 DP 最大分数；官方 Turner 最近邻能量模型教学级声明）
+- `rnafold_nussinov_structure`（DP 回溯单条最优结构点对）
+- `rnafold_pair_probs`（独立对 Boltzmann 近似配对概率；官方 RNAplfold McCaskill 配分函数教学级声明）
+
+## primer3 最近邻 Tm API
+
+BioSeqs 的 `primer3_nn_tm`（SantaLucia 1998 统一 NN 参数表 ΔH/ΔS + 起始/对称项 + 经典盐修正 `16.6 log10[Na+]`；官方 oligotm 的 Mg/dNTP/dMSO 修正教学级声明）。基础引物能力见 `primer3.mbt`（Wallace/salt Tm、hairpin/dimer、design_primers、amplicon）。
+
+## phytools 性状演化 API
+
+BioSeqs 的 `phytools_*` 性状演化层主要入口（教学级对齐）：
+
+- 模拟：`phytools_sim_bm`（fastBM：子值=父值+N(0, σ²bl)）、`phytools_sim_ou`（OU 均值回归 θ + exp(−αbl) 衰减方差）
+- 重建：`phytools_ancestral_ml`（加权邻居均值迭代，官方 fastAnc ML Felsenstein pruning 教学级声明）
+- PGLS：`phytools_pgls`（GLS β=(X'V⁻¹X)⁻¹X'V⁻¹y，V 为 MRCA 共享深度；官方 phylolm 的 λ 变换教学级声明）
+
+## deepTools computeMatrix API
+
+BioSeqs 的 `deeptools_*` 信号矩阵层主要入口（deepTools 3.x 语义教学级对齐）：
+
+- `deeptools_compute_matrix`（scale-regions：region body 重缩放 body_bins + 固定 flank_bins 上下游，逐 bin 均值聚合）
+- `deeptools_profile`（per-bin mean/median 聚合，官方 plotProfile 数据层）
+- `deeptools_row_order`（按行均值降序的 heatmap 排序）
+
+## scVelo 动力学 API
+
+BioSeqs 的 `scvelo_*` RNA 速度动力学层主要入口（scVelo 语义教学级对齐；基础 velocity/graph/pseudotime 见 `scanpy_velocity.mbt`）：
+
+- `scvelo_steady_state_gamma`（官方两端分位最小二乘稳态拟合：按 spliced 排序上下 q_quantile 段各拟合 u=γs−r，残差小者胜）
+- `scvelo_latent_time`（流势迭代时间排序；官方 dynamical latent time 教学级声明）
+- `scvelo_terminal_states`（低速度汇端状态）
