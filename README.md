@@ -885,7 +885,7 @@ MD 轨迹分析另提供与 MDAnalysis 的 Python 对拍基准：`test/python/md
 ```
 IvanAXu/BioSeqs/
 ├── moon.mod                          # 模块配置 (name="IvanAXu/BioSeqs", version=0.1.16)
-├── src/                              # 源代码（1410 个 .mbt 模块）
+├── src/                              # 源代码（1417 个 .mbt 模块）
 │   ├── seq.mbt                       # Bio.Seq 序列对象
 │   ├── seqio.mbt / fasta_io.mbt / ... # 序列 I/O（30+ 种格式）
 │   ├── alignment.mbt / align_*.mbt   # 比对算法 + 20+ 种比对格式严格 API
@@ -971,7 +971,7 @@ IvanAXu/BioSeqs/
 │   ├── hla_typing_demo/ / sv_caller_demo/ # 第十阶段 K 系列（HLA 分型：参考序列库→读取比对→GL String 闭环；SV 检测：CIGAR/SA tag→DEL/INS/DUP/INV/BND→深度置信度闭环）
 │   └── ... （更多 examples/*_demo/）
 ├── test/
-│   ├── moonbit/                      # MoonBit 单元测试（1026 个测试文件，19109 用例）
+│   ├── moonbit/                      # MoonBit 单元测试（1028 个测试文件，19121 用例）
 │   │   ├── bio_seq_test.mbt / seqio_wb_test.mbt / ...
 │   │   ├── alignment_test.mbt / pdb_test.mbt / phylo_test.mbt / ...
 │   │   ├── deseq2_test.mbt / rankprod_test.mbt / seurat_test.mbt / scran_test.mbt / ...
@@ -1008,7 +1008,7 @@ IvanAXu/BioSeqs/
 
 ```bash
 moon build                                              # ✅ 成功
-moon test                                               # ✅ 19109 个测试全部通过（test/moonbit 包）
+moon test                                               # ✅ 19121 个测试全部通过（test/moonbit 包）
 ```
 
 ---
@@ -1043,7 +1043,7 @@ moon test                                               # ✅ 19109 个测试全
 ```bash
 moon build                              # 构建项目（默认 wasm-gc）
 moon build --target native              # 指定后端构建
-moon test                               # 运行全部测试 (19109 个测试用例，test/moonbit 包)
+moon test                               # 运行全部测试 (19121 个测试用例，test/moonbit 包)
 moon test --target native               # 指定后端运行测试
 ```
 
@@ -1208,3 +1208,20 @@ BioSeqs 的 `scvelo_*` RNA 速度动力学层主要入口（scVelo 语义教学�
 - `scvelo_steady_state_gamma`（官方两端分位最小二乘稳态拟合：按 spliced 排序上下 q_quantile 段各拟合 u=γs−r，残差小者胜）
 - `scvelo_latent_time`（流势迭代时间排序；官方 dynamical latent time 教学级声明）
 - `scvelo_terminal_states`（低速度汇端状态）
+
+## ASE 分子模拟 API
+
+BioSeqs 的 `ase_*` 分子模拟层主要入口（ASE 3.x 语义教学级对齐，`grad` 注入式能量面）：
+
+- Atoms 数据层：`ase_atoms_new`（symbols/positions/cell/pbc，质量由 Z 1–20 教学表派生）、`ase_atoms_get_center_of_mass`（质权均值）、`ase_atoms_min_distance`、`ase_atoms_get_total_mass`
+- 计算器：`ase_lennard_jones`（E=4ε[(σ/r)¹²−(σ/r)⁶]，截断 rc 官方默认 3σ 教学级声明）、`ase_morse`（D_e=5/alpha=1.36/r0=1.27 官方默认）
+- 优化器：`ase_bfgs`（rank-2 逆 Hessian 更新 + 官方 maxstep=0.2 逐分量步长上限 + 曲率崩塌重置）、`ase_fire`（Bitzek 2006 官方默认 dt=0.1/maxstep=0.2/vmax=0.1/Nmin=5/finc=1.1/fexp=0.99/astart=0.1/fa=0.99；力向速度累积 + |v| 整体速率 cap + power 连续为正 Nmin 步后投影力方向；官方真 MD 时间单位教学级声明）
+- NEB：`ase_neb_image_force`（弹簧力 k=0.1 沿简单差分切线 + 势力垂直分量投影）、`ase_neb_relax`（climbing image 倍乘切向力，Henkelman & Jonsson 2000；官方按真实能量排序鞍点教学级声明）
+
+## statsmodels 统计与 Bayesian MCMC API
+
+BioSeqs 的 `sm_*` 统计层主要入口（statsmodels/pymc 语义教学级对齐）：
+
+- OLS：`sm_ols_fit`（官方 `sm.OLS().fit()` 数据层：隐式 add_constant 前置、β=(X'X)⁻¹X'y、bse=√(s²·diag((X'X)⁻¹))、t 值、双侧 p/R²/adj R²/F 统计量；p 值与 conf_int 临界值用正态近似，官方精确 Student-t 教学级声明）、`sm_ols_conf_int`
+- 时间序列：`sm_acf`（默认除以总方差的官方 `adjusted=False` 语义）、`sm_pacf`（Yule-Walker Durbin-Levinson 递归）、`sm_ljung_box`（Q=n(n+2)Σr²ₖ/(n−k)，Wilson-Hilferty χ² 近似教学级声明）、`sm_adfuller`（regression='c' OLS t 统计量 + MacKinnon 5%/1%/10% 临界值线性映射 p 值教学级声明）、`sm_autoreg_fit`（AutoReg 条件最小二乘）
+- MCMC：`sm_metropolis_hastings`（对称随机游走 + log 空间接受，确定性 LCG+Box-Muller 替代 numpy RNG 教学级声明）、`sm_gibbs_bivariate_normal`（双变量标准正态共轭条件分布）、`sm_chain_mean`/`sm_chain_var`（收敛检查助手）
