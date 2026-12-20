@@ -432,8 +432,9 @@ fn sm_gee_orth_basis(
 /// through the official block formula with A = ncov1⁻¹ and
 /// B = cmat/scale². Supported working structures are Independence,
 /// Exchangeable and Ar1 (scalar association state); the chi-square
-/// p-value uses the project's Wilson-Hilferty approximation
-/// (teaching level). Returns (statistic, df, p_value).
+/// p-value is the exact upper tail `1 − chi2.cdf(stat, q)` through
+/// the regularized upper incomplete gamma (series / Lentz continued
+/// fraction). Returns (statistic, df, p_value).
 pub fn sm_gee_score_test(
   y : Array[Double],
   x : Array[Array[Double]],
@@ -772,6 +773,8 @@ pub fn sm_gee_score_test(
   if stat < 0.0 {
     stat = 0.0
   }
-  let pv = chi_square_p_value(stat, q)
+  // official score_pvalue = 1 − chi2.cdf(stat, q): the exact upper
+  // tail through the regularized upper incomplete gamma
+  let pv = tradeseq_adv_chi_square_q(q, stat)
   Some((stat, q, pv))
 }

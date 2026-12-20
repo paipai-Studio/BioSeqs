@@ -971,7 +971,7 @@ IvanAXu/BioSeqs/
 │   ├── hla_typing_demo/ / sv_caller_demo/ # 第十阶段 K 系列（HLA 分型：参考序列库→读取比对→GL String 闭环；SV 检测：CIGAR/SA tag→DEL/INS/DUP/INV/BND→深度置信度闭环）
 │   └── ... （更多 examples/*_demo/）
 ├── test/
-│   ├── moonbit/                      # MoonBit 单元测试（1030 个测试文件，19150 用例）
+│   ├── moonbit/                      # MoonBit 单元测试（1030 个测试文件，19151 用例）
 │   │   ├── bio_seq_test.mbt / seqio_wb_test.mbt / ...
 │   │   ├── alignment_test.mbt / pdb_test.mbt / phylo_test.mbt / ...
 │   │   ├── deseq2_test.mbt / rankprod_test.mbt / seurat_test.mbt / scran_test.mbt / ...
@@ -1008,7 +1008,7 @@ IvanAXu/BioSeqs/
 
 ```bash
 moon build                                              # ✅ 成功
-moon test                                               # ✅ 19150 个测试全部通过（test/moonbit 包）
+moon test                                               # ✅ 19151 个测试全部通过（test/moonbit 包）
 ```
 
 ---
@@ -1043,7 +1043,7 @@ moon test                                               # ✅ 19150 个测试全
 ```bash
 moon build                              # 构建项目（默认 wasm-gc）
 moon build --target native              # 指定后端构建
-moon test                               # 运行全部测试 (19150 个测试用例，test/moonbit 包)
+moon test                               # 运行全部测试 (19151 个测试用例，test/moonbit 包)
 moon test --target native               # 指定后端运行测试
 ```
 
@@ -1232,5 +1232,5 @@ BioSeqs 的 `sm_*` 统计层主要入口（statsmodels/pymc 语义教学级对�
 - GEE：`sm_gee_fit`（官方 `GEE` teaching port：Gaussian identity link、Independence/Exchangeable/AR1/Unstructured/Stationary/Nested 六种工作相关〔官方 cov_struct 类对应；Unstructured 按簇内位置对、Stationary 按 lag 深度从标准化残差乘积跨簇平均估计，教学级声明；AR1 官方 `_update_nogrid` 语义——全部簇内残差对按 time 距离 d 加权非线性最小二乘 min Σw(r_j1−a^d·r_j2)²、w∝1/var、var=(1−a^{2d})/(1−a²) 依赖当前 α，官方 bracket 收缩 + 黄金分割对齐官方 Brent、time 数组默认簇内位置〕、Nested 方差分量〔官方 `cov_struct.Nested`：簇内标准化残差积对 0/1 共享层级 design 的最小二乘、截断非负、active 列正规方程对齐官方截断 SVD、工作相关 c[ilabel]/scale、weights 官方未实现声明〕、块对角广义 LS 迭代 β=(ΣX′R⁻¹X)⁻¹ΣX′R⁻¹y、官方 offset/exposure（eta += offset+log(exposure)）/weights（case weights 进 solve 右端、外层 dmat 不带 w 官方约定；官方各结构 update 的 weights 支持现状原样复刻：Exchangeable/Unstructured 乘对积权重〔上游 numpy 广播有 bug、教学版按意图对称 w_a·w_b〕、Stationary 上游完全无 weights 处理保持未加权、AR1/Nested/GOR 官方 NotImplementedWarning 未加权）参数、加权 Pearson scale Σf·r²·N/(Σf·(N−p))、Liang-Zeger robust sandwich + naive 双协方差〔官方 `_covmat` 逐行对齐：meat 为簇级 score 外积 Σ(D′V⁻¹resid)(…)′〕、`cov_bc0=true` 的 Mancl-DeRouen 偏差缩减协方差〔官方 `_bc_covmat` 源码对齐：簇内 m×m 帽子矩阵 H=(V⁻¹D·cov_naive·D′)ᵀ、aresid=(I−H)⁻¹resid 先行再投影；单簇 sandwich 退化为 0 属官方行为〕；α 由簇内残差相关估计、无钳制（官方 update 从不钳 dep_params），工作协方差求解对齐官方 `covariance_matrix_solve`：Cholesky 尝试 → `cov_nearest` clipped PSD 投影（threshold 1e-2 起翻倍 20 次、Jacobi 特征值 clip）→ 对角兜底、GEE 无隐式截距列）
 - GEE 族扩展：`sm_gee_fit_family`（Binomial logit / Poisson log / Gaussian identity 三族 × 六种工作相关；Gauss-Seidel 增量步 β += (ΣX′BR⁻¹BX)⁻¹ΣX′BR⁻¹r、B=diag(√V(μ))、r=(y−μ)/√V(μ)，官方 `params_niter=1` 语义；Binomial/Poisson 官方 scale=1 默认、Gaussian 加权 Pearson；independence IRLS 起步对齐官方 `first_dep_update` 指引；offset/exposure/weights/time/dep_data 全参数面；均值钳制保方差正声明）
 - 全局优势比：`working=GlobalOddsRatio`（官方 `cov_struct.GlobalOddsRatio` 二值指示教学嫁接：2×2 表逆方差加权 log OR 池化 + 乘法更新 dep *= crude_or/expected_or、`get_eyy` 联合概率闭式 E[YY']−μμ′ 作完整工作协方差、仅 Binomial 族；官方裸 log 无平滑——零格观测表经 ln(0)/var=inf/0·inf=NaN 官方传播链使 crude OR 为 NaN、isfinite 重置将 dep_params 恒保持 1（完美关联数据的官方行为）、无 [0.01,100] 钳制——比值爆发由 solve 侧 PSD 投影恢复、get_eyy 裸闭式 or==1.0 精确分支）
-- Score 检验：`sm_gee_score_test`（官方 `ParameterConstraint` + `_handle_constraint` 教学级：约束 Lβ=R 行空间 Gram-Schmidt 正交基替代官方截断 SVD〔满行秩要求〕、param0 最小范数解、缩减空间 X·comp 拟合 + offset 增量 X·param0、全变换空间 score/ncov1/cmat 分块 score_cov = B22 − A12′A11⁻¹B12 − B12′A11⁻¹A12 + A12′(A11⁻¹B11)(A11⁻¹A12)、χ² p 值 Wilson-Hilferty 近似声明、支持 Independence/Exchangeable/Ar1）
+- Score 检验：`sm_gee_score_test`（官方 `ParameterConstraint` + `_handle_constraint` 教学级：约束 Lβ=R 行空间 Gram-Schmidt 正交基替代官方截断 SVD〔满行秩要求〕、param0 最小范数解、缩减空间 X·comp 拟合 + offset 增量 X·param0、全变换空间 score/ncov1/cmat 分块 score_cov = B22 − A12′A11⁻¹B12 − B12′A11⁻¹A12 + A12′(A11⁻¹B11)(A11⁻¹A12)、χ² p 值为精确上尾 1−chi2.cdf（正则化上不完全 gamma：级数 + Lentz 连分数收敛 1e-12，复用 tradeseq_adv_chi_square_q；Wilson-Hilferty 近似已清除——df=2 时 sf=exp(−stat/2) 指数恒等式机器精度成立）、支持 Independence/Exchangeable/Ar1）
 - QIC：`sm_gee_qic`（Pan 2001：Wedderburn 准似然数值梯形积分 QL=Σ∫(y−t)/V(t)dt〔官方默认 n_step=1000〕+ QIC=−2QL+2·trace(Ω⁻¹V̂ᴿ) + QICu=−2QL+2p；仅同数据跨模型 QIC 差值有意义声明）

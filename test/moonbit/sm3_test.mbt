@@ -513,8 +513,9 @@ test "sm_gee_score_test_hand" {
   // (the mean), the unconstrained-space score at (3, 0) is (0, 3),
   // scale = 6/4, ncov1 = [[6,9],[9,15]], cmat/scale² = [[0,0],[0,4/3]]
   // and every cross term vanishes, so score_cov = 4/3 and the
-  // statistic is (3/1.5)²·(4/3)⁻¹ = 3 with df = 1
-  // (Wilson-Hilferty p ≈ 0.0793 against the exact 0.0833).
+  // statistic is (3/1.5)²·(4/3)⁻¹ = 3 with df = 1, whose exact upper
+  // tail is erfc(√1.5) = 0.08326451666355036 (the official
+  // 1 − chi2.cdf(3, 1); the Wilson-Hilferty approximation gave 0.0793)
   // Constraining beta0 = 0 instead leaves zero residuals, so the
   // score vanishes and the statistic is exactly 0 with p = 1
   let y : Array[Double] = [2.0, 4.0, 2.0, 4.0, 2.0, 4.0]
@@ -531,7 +532,7 @@ test "sm_gee_score_test_hand" {
     Some((stat, df, pv)) => {
       assert_true((stat - 3.0).abs() < 1.0e-8)
       assert_true(df == 1)
-      assert_true((pv - 0.07933).abs() < 1.0e-4)
+      assert_true((pv - 0.08326451666355036).abs() < 1.0e-9)
     }
     None => assert_true(false)
   }
@@ -753,6 +754,46 @@ test "sm_gee_gor_unsmoothed_crude_one" {
       assert_true(r.alpha == 1.0)
       assert_true(r.mu[0] == 0.5)
       assert_true(r.bse_robust[0] > 0.0)
+    }
+    None => assert_true(false)
+  }
+}
+
+///|
+test "sm_gee_score_test_df2_exponential" {
+  // q=2 constraint (beta0 = beta1 = 0) on the 3-column design with
+  // x1 = (3,1,2) not affine in {1, x2 = (0,1,2)} so the full-space
+  // information stays regular: the reduced fit is y ~ x2 with
+  // beta_r = x2'y/x2'x2 = 13.3/10 = 1.33 exactly, the weighted Pearson
+  // scale is 4.367, and the block-algebra statistic (verified against
+  // an independent recomputation of the official formula) is
+  // 2.323966644247861 with df = 2; the chi-square upper tail at df = 2
+  // is the exponential identity sf = exp(-stat/2), so the p-value must
+  // satisfy it to machine precision — the exact-CDF path through the
+  // regularized incomplete gamma honors the identity while the old
+  // Wilson-Hilferty approximation would not
+  let y : Array[Double] = [2.5, 1.2, 2.8, 2.6, 1.1, 2.7]
+  let x : Array[Array[Double]] = [
+    [1.0, 3.0, 0.0],
+    [1.0, 1.0, 1.0],
+    [1.0, 2.0, 2.0],
+    [1.0, 3.0, 0.0],
+    [1.0, 1.0, 1.0],
+    [1.0, 2.0, 2.0],
+  ]
+  match
+    @src.sm_gee_score_test(
+      y,
+      x,
+      [1, 1, 2, 2, 3, 3],
+      lhs=[[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+      rhs=[0.0, 0.0],
+    ) {
+    Some((stat, df, pv)) => {
+      assert_true((stat - 2.323966644247861).abs() < 1.0e-9)
+      assert_true(df == 2)
+      assert_true((pv - 0.3128650529565).abs() < 1.0e-9)
+      assert_true((pv - @math.exp(-0.5 * stat)).abs() < 1.0e-9)
     }
     None => assert_true(false)
   }
