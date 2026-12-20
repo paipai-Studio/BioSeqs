@@ -95,12 +95,13 @@ test "rdkit_mol_hash_counts_official" {
 ///|
 test "rdkit_mol_hash_formula_variants" {
   // the multi-component formula merges the parts (official
-  // "Molecular formula with fragments" case)
+  // "Molecular formula with fragments" case): the dot separates the
+  // acetate from the quaternary ammonium, and the implicit-hydrogen
+  // derivation (valence minus real bond-order sum, charge-corrected)
+  // matches the official 15 H — acetate CH3COO- (3 H) plus
+  // N+(CH3)4 (12 H, the bracket N has degree 4 so it derives none)
   let om = @src.parse_smiles("CC(=O)[O-].C[N+](C)(C)C")
-  // the teaching implicit-hydrogen derivation assigns one H to the
-  // quaternary ammonium nitrogen (valence 4 minus 3 explicit bonds),
-  // so the count is 9 vs the official 15 — documented approximation
-  assert_true(@src.rdkit_mol_hash(om, func="MolFormula") == "C6H9NO2")
+  assert_true(@src.rdkit_mol_hash(om, func="MolFormula") == "C6H15NO2")
   // the non-standard valence case (#4222) keeps the organic Hill
   // order C, H, Cl when carbons are present
   let m2 = @src.parse_smiles("C[Cl]C")

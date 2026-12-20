@@ -3,9 +3,8 @@
 /// （甘氨酸 [NH3+]CC(=O)[O-] 配对中和 → N/O 均 0；乙酸根 CC(=O)[O-] 酸化
 /// → O 0；季铵 [N+](C)(C)(C)C 4 邻居保留；硝基 CN(=O)=O → [N+](=O)[O-]
 /// N=+1/O=−1/键级 {2,1}；tiebreak CN(26.04) vs FCl(54.45) → 选 FCl。
-/// parse_smiles 为简化解析器：点号分段与方括号电荷不支持（探针实证
-/// "CCO.Cl" → 4 原子单分子、[O-] charge 0）——电荷场景测试统一用
-/// rdkit_mol_from_atoms 显式构造器）
+/// parse_smiles 已支持方括号电荷与点号分段（bracket 原子整体消费、dot
+/// 断开片段）——电荷场景测试仍统一用 rdkit_mol_from_atoms 显式构造器）
 
 ///|
 test "test_rdkit_mol_fragments" {

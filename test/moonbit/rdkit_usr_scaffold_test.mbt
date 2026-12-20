@@ -317,8 +317,9 @@ test "usrcat_layout_and_score" {
 /// Official MurckoScaffold doctests: Cc1ccccc1 -> c1ccccc1 and the
 /// MakeScaffoldGeneric examples the teaching canonical reproduces
 /// byte-for-byte (benzene and pyridine both become C1CCCCC1). Molecules
-/// whose rings close on bracket atoms ([NH2+], [nH]) hit a known
-/// teaching-parser limitation and are excluded here.
+/// whose rings close on bracket atoms ([NH2+], [nH]) are covered by
+/// the dedicated bracket-parser test (the teaching parser now consumes
+/// bracket atoms whole).
 test "murcko_scaffold_smiles_and_generic_official" {
   match @src.murcko_scaffold_smiles("Cc1ccccc1") {
     Some(s) => assert_eq(s, "c1ccccc1")

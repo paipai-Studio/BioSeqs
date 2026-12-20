@@ -129,12 +129,13 @@ fn moh_std_valence(z : Int32, charge : Int32) -> Int32 {
 }
 
 ///|
-/// Sum of the bond orders around an atom.
+/// Sum of the bond orders around an atom (the adjacency tuples carry
+/// the bond order directly).
 fn moh_sum_orders(mol : Molecule, atom : Int32) -> Int32 {
   let mut s = 0
   for nb in mol_adjacency(mol)[atom] {
-    let (_nbr, bidx) = nb
-    s += mol.bonds[bidx].order
+    let (_nbr, border) = nb
+    s += border
   }
   s
 }

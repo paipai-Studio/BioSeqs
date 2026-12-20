@@ -339,8 +339,8 @@ fn p2d_features(mol : Molecule) -> Array[Array[Int32]] {
   // helpers derived from the bond orders
   fn has_double_to(i : Int32, targets : Array[Int32]) -> Bool {
     for nb in adj[i] {
-      let (nbr, bidx) = nb
-      if mol.bonds[bidx].order == 2 {
+      let (nbr, border) = nb
+      if border == 2 {
         let zn = moh_symbol_to_z(mol.atoms[nbr].symbol)
         for t in targets {
           if zn == t {
