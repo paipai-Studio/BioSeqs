@@ -663,3 +663,67 @@ test "sm_gee_alpha_unclamped_official" {
     None => assert_true(false)
   }
 }
+
+///|
+test "sm_gee_stationary_weights_official" {
+  // the official Stationary.update_grid/update_nogrid carry no weights
+  // handling at all: the lag correlation estimate stays unweighted
+  // even under case weights, while the mean structure and the Pearson
+  // scale keep them. The anchor recomputes the official unweighted
+  // lag-1 formula from the reported means and scale,
+  //   alpha_1 = Σ_c Σ_t r_std[c,t]·r_std[c,t+1] / (pairs · scale)
+  // with r_std = y − mu (Gaussian identity: V = 1) and 6 lag-1 pairs
+  // over three clusters of three, and matches the reported alpha; a
+  // weighted estimate would break the identity because the weighted
+  // pairs (1·2, 2·3, ... weights 1,3,2) are not what the formula sums
+  let y : Array[Double] = [1.0, 2.5, 3.5, 2.0, 3.4, 4.6, 3.0, 4.2, 5.4]
+  let x : Array[Array[Double]] = [
+    [1.0, 1.0],
+    [1.0, 2.0],
+    [1.0, 3.0],
+    [1.0, 1.0],
+    [1.0, 2.0],
+    [1.0, 3.0],
+    [1.0, 1.0],
+    [1.0, 2.0],
+    [1.0, 3.0],
+  ]
+  match
+    @src.sm_gee_fit_family(
+      y,
+      x,
+      [1, 1, 1, 2, 2, 2, 3, 3, 3],
+      family=Gaussian,
+      working=Stationary,
+      weights=Some([1.0, 3.0, 2.0, 2.0, 1.0, 3.0, 3.0, 2.0, 1.0]),
+    ) {
+    Some(r) => {
+      let rstd = Array::make(9, 0.0)
+      for i in 0..<9 {
+        rstd[i] = y[i] - r.mu[i]
+      }
+      let mut num = 0.0
+      for c in 0..<3 {
+        for t in 0..<2 {
+          num += rstd[3 * c + t] * rstd[3 * c + t + 1]
+        }
+      }
+      let alpha1 = num / (6.0 * r.scale)
+      assert_true((alpha1 - r.alpha).abs() < 1.0e-4)
+      // the weighted Pearson scale itself differs from the unweighted
+      // one, confirming the weights still act on the mean/scale side
+      let mut wsum = 0.0
+      let mut ssq = 0.0
+      for i in 0..<9 {
+        wsum += [1.0, 3.0, 2.0, 2.0, 1.0, 3.0, 3.0, 2.0, 1.0][i]
+        ssq += [1.0, 3.0, 2.0, 2.0, 1.0, 3.0, 3.0, 2.0, 1.0][i] *
+          rstd[i] *
+          rstd[i]
+      }
+      let scale_check = ssq * 9.0 / (wsum * 7.0)
+      assert_true((r.scale - scale_check).abs() < 1.0e-8)
+      assert_true(r.bse_robust[1].is_finite())
+    }
+    None => assert_true(false)
+  }
+}

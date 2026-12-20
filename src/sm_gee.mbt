@@ -517,7 +517,15 @@ fn sm_gee_bc0_bse(
 /// expects the user to add one). Optional arguments follow the
 /// official model arguments: `offset` enters the linear predictor,
 /// `exposure` adds log(exposure), `weights` are case weights (the
-/// official solve convention keeps the outer dmat unweighted), `time`
+/// official solve convention keeps the outer dmat unweighted). The
+/// official weights support across the association updates is
+/// heterogeneous and reproduced here as-is: Exchangeable and
+/// Unstructured weight the pair products (upstream the numpy broadcast
+/// is broken, the teaching port applies the intended symmetric
+/// w_a·w_b weighting), Stationary has no weights handling at all
+/// upstream so its estimate stays unweighted, and Ar1/Nested emit the
+/// official NotImplementedWarning and use the unweighted estimate.
+/// `time`
 /// is the observation-level AR(1) time index (official `Autoregressive`
 /// default is the within-cluster position) and `dep_data` carries the
 /// nesting labels for working=Nested (official `dep_data`).
@@ -739,7 +747,10 @@ pub fn sm_gee_fit(
         alpha = if m_max >= 2 { alpha_pos[0][0] } else { 0.0 }
       }
       Stationary => {
-        // one correlation per lag depth, averaged over the pairs
+        // one correlation per lag depth, averaged over the pairs; the
+        // official update_grid/update_nogrid carry no weights handling
+        // at all, so the estimate stays unweighted even under case
+        // weights (the mean structure and scale still use them)
         let mut m_max = 0
         for cl in clusters {
           if cl.length() > m_max {
@@ -752,9 +763,8 @@ pub fn sm_gee_fit(
           let mut den2 = 0.0
           for cl in clusters {
             for t in 0..<(cl.length() - d) {
-              let wp = w[cl[t]] * w[cl[t + d]]
-              num2 += wp * e[cl[t]] * e[cl[t + d]]
-              den2 += wp
+              num2 += e[cl[t]] * e[cl[t + d]]
+              den2 += 1.0
             }
           }
           lag[d - 1] = if den2 > 0.0 && scale0 > 0.0 {
