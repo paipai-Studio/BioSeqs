@@ -149,89 +149,18 @@ pub fn rdkit_pbf(conf : RdkitConformer) -> Double {
 }
 
 ///|
-/// USR (Ultrafast Shape Recognition) moments: 4 reference points
-/// (centroid, farthest from centroid, farthest from that, farthest from
-/// the midpoint pair), each described by (mean, variance, skewness) of
-/// the distance distribution -> 12 dimensions.
+/// USR (Ultrafast Shape Recognition) descriptor, official semantics
+/// (USRDescriptor.cpp): reference points centroid / closest-to-centroid /
+/// farthest-from-centroid / farthest-from-farthest with the
+/// (mean, std, cube-root-of-skewness) moments of each distance
+/// distribution — see `rdkit_usr_descriptors_official` in
+/// rdkit_usr.mbt. Fewer than 3 atoms yield the all-zero descriptor
+/// (the official function raises a ValueError).
 pub fn rdkit_usr_descriptors(conf : RdkitConformer) -> Array[Double] {
-  let n = conf.coords.length()
-  let out : Array[Double] = Array::make(12, 0.0)
-  if n == 0 {
-    return out
+  match rdkit_usr_descriptors_official(conf) {
+    Some(d) => d
+    None => Array::make(12, 0.0)
   }
-  // centroid
-  let mut cx = 0.0
-  let mut cy = 0.0
-  let mut cz = 0.0
-  for i = 0; i < n; i = i + 1 {
-    let (x, y, z) = conf.coords[i]
-    cx = cx + x
-    cy = cy + y
-    cz = cz + z
-  }
-  cx = cx / n.to_double()
-  cy = cy / n.to_double()
-  cz = cz / n.to_double()
-  let centroid = (cx, cy, cz)
-  let ctd = usr_farthest(conf, centroid)
-  let cst = usr_farthest(conf, ctd)
-  let midx = (ctd.0 + cst.0) / 2.0
-  let midy = (ctd.1 + cst.1) / 2.0
-  let midz = (ctd.2 + cst.2) / 2.0
-  let fct = usr_farthest(conf, (midx, midy, midz))
-  let refs = [centroid, ctd, cst, fct]
-  for r = 0; r < 4; r = r + 1 {
-    // distance distribution to reference point r
-    let dists : Array[Double] = Array(capacity=0)
-    let (rx, ry, rz) = refs[r]
-    for i = 0; i < n; i = i + 1 {
-      let (x, y, z) = conf.coords[i]
-      let dx = x - rx
-      let dy = y - ry
-      let dz = z - rz
-      dists.push(rdkit_sqrt(dx * dx + dy * dy + dz * dz))
-    }
-    let mut mean = 0.0
-    for d in dists {
-      mean = mean + d
-    }
-    mean = mean / n.to_double()
-    let mut m2 = 0.0
-    let mut m3 = 0.0
-    for d in dists {
-      let dd = d - mean
-      m2 = m2 + dd * dd
-      m3 = m3 + dd * dd * dd
-    }
-    m2 = m2 / n.to_double()
-    m3 = m3 / n.to_double()
-    out[r * 3] = mean
-    out[r * 3 + 1] = m2
-    out[r * 3 + 2] = m3
-  }
-  out
-}
-
-///|
-fn usr_farthest(
-  conf : RdkitConformer,
-  point : (Double, Double, Double),
-) -> (Double, Double, Double) {
-  let n = conf.coords.length()
-  let mut best = 0
-  let mut best_d = -1.0
-  for i = 0; i < n; i = i + 1 {
-    let (x, y, z) = conf.coords[i]
-    let dx = x - point.0
-    let dy = y - point.1
-    let dz = z - point.2
-    let d = dx * dx + dy * dy + dz * dz
-    if d > best_d {
-      best_d = d
-      best = i
-    }
-  }
-  conf.coords[best]
 }
 
 ///|

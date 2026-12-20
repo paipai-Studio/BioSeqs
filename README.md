@@ -692,6 +692,9 @@ BioSeqs 的 `rdkit_*` 化学信息学层（RDKit master 官方语义对齐）：
 - **MolHash 分子哈希** | `rdkit.Chem.MolHash` | `rdkit_molhash.mbt` 的 `rdkit_mol_hash`：官方 17 种 HashFunction 实现 14 种——CanonicalSmiles/MolFormula（Hill 体系）/AtomBondCounts/NetCharge/DegreeVector/SmallWorldIndexBR·BRL/ArthorSubstructureOrder/AnonymousGraph/ElementGraph/MurckoScaffold/ExtendedMurcko/Mesomer/RedoxPair/HetAtomTautomer·Protomer；锚值取自官方 catch_tests.cpp（om=C1CCCC(O)C1c1ccnc(OC)c1 → "15,16"/"B16R2L9"/"0,4,9,2"/"000f001001000c000300005f000000"/"C12H17NO2"）。教学级近似：季铵 N 的 MolFormula 推导 1 个 H（官方 15 个）、Canonical 类复用教学级 Morgan 排序（非官方 canonical ranking）、v2 tautomer 与 Regioisomer 未实现
 - **Gobbi 2D 药效团指纹** | `rdkit.Chem.Pharm2D` | `rdkit_pharm2d.mbt` 的 `rdkit_gobbi_pharm2d`：官方 Gobbi_Pharm2D.py 默认 signature——8 特征族（AG/AR/BG/HA/HD/LH/RR/X）、距离 bins [(2,3),(3,4),(4,5),(5,6),(6,7),(7,8),(8,100)]、2/3 点组合；bit 布局对齐 SigFactory（start 表 + CountUpTo 组合偏移 × nScaffolds + bin 索引，Python 仲裁 nScaff3=331、乙醇 sigSize=39972、bits=[161,189]）；`rdkit_pharm2d_order_triangle` 移植官方 Utils.py 的 OrderTriangle（含官方 doctest）与 GetPossibleScaffolds 三角不等式剪枝。教学级近似：HA 氢键受体的原子智能化为教学规则
 - **MolFragmentToSmiles 子结构 SMILES** | `rdkit.Chem.MolFragmentToSmiles` | `rdkit_canonical.mbt` 的 `rdkit_mol_fragment_to_smiles`：子图诱导规范输出（两端都在子集内的键保留）、越界索引返回 None、空选择返回空串。教学级声明：canonical 排序用项目自有 Morgan 序（氧优先）而非官方 canonical ranking
+- **USR/USRCAT 形状描述符** | `rdkit.Chem.rdMolDescriptors`（USRDescriptor.cpp） | `rdkit_usr.mbt` + `rdkit_3d_align.mbt`：官方 USR 12 维（Ballester & Richards 2007——参考点链 centroid → closest-to-centroid → farthest-from-centroid → farthest-from-farthest，每分布 (mean, std, cbrt-skewness) 三矩；本实现此前参考点序列与矩定义均有偏差，本轮按官方源码重写 `rdkit_usr_descriptors`）+ `rdkit_usrcat_descriptors`（官方 USRCAT 60 维 = 12×(4 SMARTS 组+1)：全原子 + hydrophobic/aromatic/acceptor/donor，药效团段复用全分子参考点；返回 atomIds 分组）+ `rdkit_usr_score`（官方 calcUSRScore：1/(1+Σ w_k·mean|Δ|) 曼哈顿差）。测试锚：3 原子直线几何 12 维经独立 Python 逐位仲裁。教学级声明：药效团分组用符号/邻域规则近似官方 SMARTS、原子数 <3 返回 None（官方 raise）
+- **rdScaffoldNetwork 骨架网络** | `rdkit.Chem.Scaffolds.rdScaffoldNetwork` | `rdkit_scaffold_network.mbt` 的 `rdkit_create_scaffold_network`/`rdkit_update_scaffold_network`：官方 ScaffoldNetwork.cpp 算法精确复刻——flatten→MurckoDecompose 剪枝（环原子 ∪ 环间最短路径 ∪ 双键相连终端原子，羰基 O 存活）→ Initialize/Generic/GenericBond 边 → 键切断 BFS（内置规则 = 环原子-任意非 dummy 非环单键、[:1] 环原子端为第一产物；异原子切断规则**替换**而非叠加内置规则）→ Fragment/RemoveAttachment 边；counts 逐次遇到 +1、molCounts 按分子触点 +1；官方 testScaffoldNetwork.py 全部数值锚逐位命中（12/13、7/7、9/8→12/13 增量、19/23、5/4、11/10、5/7）。教学级声明：切断规则用异原子元素表替代 reaction SMARTS、generic 芳 dummy 用专用符号区分 Generic/GenericBond、节点串为教学 canonical（同构同串保证去重）
+- **Murcko 扩展与 Bemis-Murcko 分解** | `rdkit.Chem.Scaffolds.MurckoScaffold` | `mol_scaffold.mbt` 追加：`murcko_scaffold_smiles`（官方 MurckoScaffoldSmiles 形态，Cc1ccccc1→c1ccccc1 官方 doctest 命中）、`murcko_make_scaffold_generic`（官方 MakeScaffoldGeneric——全原子改 C/键改单/去芳性电荷手性，苯与吡啶均 →C1CCCCC1 官方 doctest 命中）、`bemis_murcko_smiles`（Bemis & Murcko 1996 论文语义 framework + sidechain 分解）。教学级声明：官方 master 已移除 GetBemisMurckoSmiles（连带 ReplaceSidechains），按论文语义实现；教学 SMILES 解析器对环闭合于 bracket 原子（[NH2+]/[nH]）的分子暂不支持，相关官方 doctest 案例未纳入
 
 ---
 
@@ -896,7 +899,7 @@ BioSeqs 的 `rdkit_*` 化学信息学层（RDKit master 官方语义对齐）：
 ```
 IvanAXu/BioSeqs/
 ├── moon.mod                          # 模块配置 (name="IvanAXu/BioSeqs", version=0.1.16)
-├── src/                              # 源代码（1428 个 .mbt 模块）
+├── src/                              # 源代码（1430 个 .mbt 模块）
 │   ├── seq.mbt                       # Bio.Seq 序列对象
 │   ├── seqio.mbt / fasta_io.mbt / ... # 序列 I/O（30+ 种格式）
 │   ├── alignment.mbt / align_*.mbt   # 比对算法 + 20+ 种比对格式严格 API
@@ -982,7 +985,7 @@ IvanAXu/BioSeqs/
 │   ├── hla_typing_demo/ / sv_caller_demo/ # 第十阶段 K 系列（HLA 分型：参考序列库→读取比对→GL String 闭环；SV 检测：CIGAR/SA tag→DEL/INS/DUP/INV/BND→深度置信度闭环）
 │   └── ... （更多 examples/*_demo/）
 ├── test/
-│   ├── moonbit/                      # MoonBit 单元测试（1031 个测试文件，19168 用例）
+│   ├── moonbit/                      # MoonBit 单元测试（1032 个测试文件，19178 用例）
 │   │   ├── bio_seq_test.mbt / seqio_wb_test.mbt / ...
 │   │   ├── alignment_test.mbt / pdb_test.mbt / phylo_test.mbt / ...
 │   │   ├── deseq2_test.mbt / rankprod_test.mbt / seurat_test.mbt / scran_test.mbt / ...
@@ -1019,7 +1022,7 @@ IvanAXu/BioSeqs/
 
 ```bash
 moon build                                              # ✅ 成功
-moon test                                               # ✅ 19168 个测试全部通过（test/moonbit 包）
+moon test                                               # ✅ 19178 个测试全部通过（test/moonbit 包）
 ```
 
 ---
@@ -1054,7 +1057,7 @@ moon test                                               # ✅ 19168 个测试全
 ```bash
 moon build                              # 构建项目（默认 wasm-gc）
 moon build --target native              # 指定后端构建
-moon test                               # 运行全部测试 (19168 个测试用例，test/moonbit 包)
+moon test                               # 运行全部测试 (19178 个测试用例，test/moonbit 包)
 moon test --target native               # 指定后端运行测试
 ```
 

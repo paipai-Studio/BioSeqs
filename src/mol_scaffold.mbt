@@ -110,3 +110,98 @@ pub fn murcko_is_pure_scaffold(mol : Molecule) -> Bool {
   let result = murcko_scaffold(mol)
   result.side_chain_atoms.length() == 0
 }
+
+///|
+/// Official `MurckoScaffold.GetScaffoldForMol` + `MurckoScaffoldSmiles`
+/// convenience: the canonical SMILES of the Murcko scaffold, or None for
+/// an empty scaffold.
+pub fn murcko_scaffold_smiles(smiles : String) -> String? {
+  let mol = parse_smiles(smiles)
+  let fw = murcko_scaffold_mol(mol)
+  if fw.num_atoms() == 0 {
+    return Option::None
+  }
+  Some(rdkit_canonical_smiles(fw))
+}
+
+///|
+/// Official `MurckoScaffold.MakeScaffoldGeneric` (doctest-verified
+/// semantics): every non-H atom becomes carbon, every bond becomes
+/// single, aromaticity / charges / isotopes / chirality are cleared;
+/// explicit hydrogens are removed. The teaching parser stores bracket
+/// hydrogens implicitly, so the charge/H cleanup is a no-op beyond the
+/// symbol and bond replacement.
+pub fn murcko_make_scaffold_generic(mol : Molecule) -> Molecule {
+  let n = mol.num_atoms()
+  let keep = Array::make(n, true)
+  for i = 0; i < n; i = i + 1 {
+    if mol.atoms[i].symbol == "H" {
+      keep[i] = false
+    }
+  }
+  let map = Array::make(n, -1)
+  let atoms : Array[MolAtom] = Array(capacity=0)
+  let mut c = 0
+  for i = 0; i < n; i = i + 1 {
+    if keep[i] {
+      map[i] = c
+      c = c + 1
+      atoms.push(MolAtom::{ symbol: "C", charge: 0, aromatic: false, })
+    }
+  }
+  let bonds : Array[MolBond] = Array(capacity=0)
+  for b in mol.bonds {
+    if map[b.from] >= 0 && map[b.to] >= 0 {
+      bonds.push(MolBond::{ from: map[b.from], to: map[b.to], order: 1, })
+    }
+  }
+  Molecule::{ atoms, bonds, }
+}
+
+///|
+/// Bemis-Murcko decomposition (Bemis & Murcko, J. Med. Chem. 1996, 39,
+/// 2887): the framework (Murcko scaffold) SMILES and the sidechain
+/// SMILES (the atoms not belonging to the framework, as a dummy-free
+/// fragment set). Note: the historical RDKit API
+/// `GetBemisMurckoSmiles` was removed from the master branch together
+/// with ReplaceSidechains; the teaching port follows the paper
+/// semantics — the sidechain rendering is the remaining fragment set
+/// after deleting the framework atoms, which differs from the old
+/// ReplaceSidechains dummy-replacement rendering.
+pub fn bemis_murcko_smiles(mol : Molecule) -> (String?, String?) {
+  let result = murcko_scaffold(mol)
+  let fw = murcko_scaffold_mol(mol)
+  let fw_smiles = if fw.num_atoms() == 0 {
+    Option::None
+  } else {
+    Some(rdkit_canonical_smiles(fw))
+  }
+  let n = mol.num_atoms()
+  let in_scaffold = Array::make(n, false)
+  for a in result.scaffold_atoms {
+    in_scaffold[a] = true
+  }
+  let map = Array::make(n, -1)
+  let atoms : Array[MolAtom] = Array(capacity=0)
+  let mut c = 0
+  for i = 0; i < n; i = i + 1 {
+    if !in_scaffold[i] {
+      map[i] = c
+      c = c + 1
+      atoms.push(mol.atoms[i])
+    }
+  }
+  let bonds : Array[MolBond] = Array(capacity=0)
+  for b in mol.bonds {
+    if map[b.from] >= 0 && map[b.to] >= 0 {
+      bonds.push(MolBond::{ from: map[b.from], to: map[b.to], order: b.order, })
+    }
+  }
+  let sc = Molecule::{ atoms, bonds, }
+  let sc_smiles = if sc.num_atoms() == 0 {
+    Option::None
+  } else {
+    Some(rdkit_canonical_smiles(sc))
+  }
+  (fw_smiles, sc_smiles)
+}
