@@ -372,7 +372,10 @@ test "sm_gee_ar1_time_default_equivalence" {
       time=Some([0.0, 2.0, 4.0, 6.0, 0.0, 2.0, 4.0, 6.0]),
     ) {
     Some(r) => {
-      assert_true(r.alpha >= 0.0 && r.alpha <= 0.95)
+      // the official nogrid bracket keeps the dependence parameter in
+      // [0, 1 - 1e-6); the teaching clamp is gone, so the raw estimate
+      // may exceed the old 0.95 cap on strongly correlated data
+      assert_true(r.alpha >= 0.0 && r.alpha < 1.0)
       assert_true(r.beta[1].is_finite())
       assert_true(r.bse_robust[1] > 0.0)
     }
@@ -570,4 +573,93 @@ test "sm_gee_score_test_hand" {
     )
     is None,
   )
+}
+
+///|
+test "sm_gee_alpha_unclamped_official" {
+  // the association parameters are estimated unclamped (the official
+  // updates never clamp dep_params; a singular or non-positive-definite
+  // working covariance is recovered by the solve-side projection, the
+  // official covariance_matrix_solve semantics), so the raw estimates
+  // may exceed the former teaching cap of 0.95.
+  // AR(1) on the strongly correlated panel: the raw estimate is
+  // 0.9915152824763411 (bracket-bounded below 1) and the robust bse
+  // shifts to 0.011786661858642404 from the clamped-era values
+  match
+    @src.sm_gee_fit(
+      [1.0, 2.4, 3.1, 5.0, 2.0, 3.2, 4.3, 6.1],
+      [
+        [1.0, 1.0],
+        [1.0, 2.0],
+        [1.0, 3.0],
+        [1.0, 4.0],
+        [1.0, 1.0],
+        [1.0, 2.0],
+        [1.0, 3.0],
+        [1.0, 4.0],
+      ],
+      [1, 1, 1, 1, 2, 2, 2, 2],
+      working=Ar1,
+    ) {
+    Some(r) => {
+      assert_true((r.alpha - 0.9915152824763411).abs() < 1.0e-9)
+      assert_true(r.alpha < 1.0)
+      assert_true((r.bse_robust[1] - 0.011786661858642404).abs() < 1.0e-9)
+    }
+    None => assert_true(false)
+  }
+  // negative exchangeable correlation y = 2x - 3 with an alternating
+  // within-cluster perturbation: the OLS start beta = (-3, 2) leaves
+  // residuals (+0.2, -0.2, -0.2, +0.2), so alpha = -0.08/(2*0.08) =
+  // -0.5 and the robust bse is sqrt(0.08); the hand-computed beta
+  // stays exactly (−3, 2)
+  match
+    @src.sm_gee_fit(
+      [-0.8, 0.8, -1.2, 1.2],
+      [[1.0, 1.0], [1.0, 2.0], [1.0, 1.0], [1.0, 2.0]],
+      [1, 1, 2, 2],
+      working=Exchangeable,
+    ) {
+    Some(r) => {
+      assert_true((r.alpha - -0.5).abs() < 1.0e-9)
+      assert_true((r.beta[1] - 2.0).abs() < 1.0e-9)
+      assert_true((r.bse_robust[1] - 0.2828427124746199).abs() < 1.0e-9)
+    }
+    None => assert_true(false)
+  }
+  // positive exchangeable correlation: OLS beta = (3, 0.2), residuals
+  // (-2, -2, 2, 2), alpha = 8/(2*8) = 0.5
+  match
+    @src.sm_gee_fit(
+      [1.0, 1.2, 5.0, 5.2],
+      [[1.0, 0.0], [1.0, 1.0], [1.0, 0.0], [1.0, 1.0]],
+      [1, 1, 2, 2],
+      working=Exchangeable,
+    ) {
+    Some(r) => {
+      assert_true((r.alpha - 0.5).abs() < 1.0e-9)
+      assert_true((r.beta[1] - 0.2).abs() < 1.0e-9)
+    }
+    None => assert_true(false)
+  }
+  // unstructured with a strong positional pattern on two clusters of
+  // three: the free correlation estimates reach the non-positive-
+  // definite region and the solve-side projection keeps the fit alive
+  // with finite standard errors
+  match
+    @src.sm_gee_fit_family(
+      [2.0, 2.0, 0.0, 4.0, 4.0, 2.0],
+      [[1.0], [1.0], [1.0], [1.0], [1.0], [1.0]],
+      [1, 1, 1, 2, 2, 2],
+      family=Gaussian,
+      working=Unstructured,
+      max_iter=30,
+    ) {
+    Some(r) => {
+      assert_true((r.alpha - 0.8042521494252178).abs() < 1.0e-9)
+      assert_true((r.bse_robust[0] - 0.7071067811865476).abs() < 1.0e-9)
+      assert_true(r.bse_robust[0].is_finite())
+    }
+    None => assert_true(false)
+  }
 }

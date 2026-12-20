@@ -155,7 +155,7 @@ fn sm_gee_ar1_alpha_nogrid(
     rgt = rgt + (1.0 - rgt) / 2.0
   }
   let a_hat = sm_gee_golden_min(fitfunc, 0.0, rgt, 1.0e-9)
-  sm_gee_clamp_alpha(a_hat)
+  a_hat
 }
 
 ///|

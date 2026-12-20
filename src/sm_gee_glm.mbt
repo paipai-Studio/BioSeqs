@@ -167,7 +167,7 @@ fn sm_gee_glm_assemble(
           vmat[i][j] = ey - mu[i] * mu[j]
         }
       }
-      let vinv = match sm_mat_inv(vmat) {
+      let vinv = match sm_gee_psd_inv(vmat) {
         Some(v) => v
         None => return None
       }
@@ -224,7 +224,7 @@ fn sm_gee_glm_assemble(
         }
       }
     }
-    let rinv = match sm_mat_inv(r) {
+    let rinv = match sm_gee_psd_inv(r) {
       Some(v) => v
       None => return None
     }
@@ -533,7 +533,7 @@ pub fn sm_gee_fit_family(
               }
             }
             tab[a][b - a - 1] = if den2 > 0.0 {
-              sm_gee_clamp_alpha(num2 / (den2 * scale_cur))
+              num2 / (den2 * scale_cur)
             } else {
               0.0
             }
@@ -560,11 +560,7 @@ pub fn sm_gee_fit_family(
               den2 += wp
             }
           }
-          lag[d - 1] = if den2 > 0.0 {
-            sm_gee_clamp_alpha(num2 / (den2 * scale_cur))
-          } else {
-            0.0
-          }
+          lag[d - 1] = if den2 > 0.0 { num2 / (den2 * scale_cur) } else { 0.0 }
         }
         alpha_lag = lag
         alpha = if m_max >= 2 { alpha_lag[0] } else { 0.0 }
@@ -581,7 +577,7 @@ pub fn sm_gee_fit_family(
           None => return None
         }
         alpha = if nest_scale > 0.0 && vcomp.length() > 0 {
-          sm_gee_clamp_alpha(vcomp[0] / nest_scale)
+          vcomp[0] / nest_scale
         } else {
           0.0
         }
@@ -625,7 +621,7 @@ pub fn sm_gee_fit_family(
     }
     if working is Exchangeable {
       if den > 0.0 && scale_cur > 0.0 {
-        alpha = sm_gee_clamp_alpha(num / (den * scale_cur))
+        alpha = num / (den * scale_cur)
       } else {
         alpha = 0.0
       }

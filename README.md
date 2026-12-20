@@ -971,7 +971,7 @@ IvanAXu/BioSeqs/
 │   ├── hla_typing_demo/ / sv_caller_demo/ # 第十阶段 K 系列（HLA 分型：参考序列库→读取比对→GL String 闭环；SV 检测：CIGAR/SA tag→DEL/INS/DUP/INV/BND→深度置信度闭环）
 │   └── ... （更多 examples/*_demo/）
 ├── test/
-│   ├── moonbit/                      # MoonBit 单元测试（1030 个测试文件，19147 用例）
+│   ├── moonbit/                      # MoonBit 单元测试（1030 个测试文件，19148 用例）
 │   │   ├── bio_seq_test.mbt / seqio_wb_test.mbt / ...
 │   │   ├── alignment_test.mbt / pdb_test.mbt / phylo_test.mbt / ...
 │   │   ├── deseq2_test.mbt / rankprod_test.mbt / seurat_test.mbt / scran_test.mbt / ...
@@ -1008,7 +1008,7 @@ IvanAXu/BioSeqs/
 
 ```bash
 moon build                                              # ✅ 成功
-moon test                                               # ✅ 19147 个测试全部通过（test/moonbit 包）
+moon test                                               # ✅ 19148 个测试全部通过（test/moonbit 包）
 ```
 
 ---
@@ -1043,7 +1043,7 @@ moon test                                               # ✅ 19147 个测试全
 ```bash
 moon build                              # 构建项目（默认 wasm-gc）
 moon build --target native              # 指定后端构建
-moon test                               # 运行全部测试 (19147 个测试用例，test/moonbit 包)
+moon test                               # 运行全部测试 (19148 个测试用例，test/moonbit 包)
 moon test --target native               # 指定后端运行测试
 ```
 
@@ -1229,7 +1229,7 @@ BioSeqs 的 `sm_*` 统计层主要入口（statsmodels/pymc 语义教学级对�
 - ARIMA：`sm_arima_fit`（官方 `ARIMA(order=(p,d,q))` teaching port：trend 默认规则 d=0 常数/d>0 无、"regression with ARIMA errors" 规范、CSS 条件最小二乘 + Nelder-Mead〔官方 start_params 初始化器语义〕、AIC/BIC 用 CSS 伪似然声明）+`sm_arima_forecast`（差分尺度递归、未来残差期望 0、d 阶差分反演回原尺度）+`sm_arima_css_residuals`（条件残差递归助手）
 - ARIMA 精确似然：`sm_arima_fit_exact` + `sm_arima_kalman_loglik`（官方 `ARIMA.fit(method='statespace')` 对齐：Harvey(1989) 状态空间表示 r=max(p,q+1)、T=companion 第一列 φ、R=[1,θ…]、平稳初始化 Lyapunov 迭代 P0=T P0 T′+σ²RR′（发散拒绝=官方 enforce_stationarity 效果、可逆性不 enforce 声明）、σ² 不集中进优化（官方 concentrate_scale=False）、近似 diffuse burn=k_diff=差分尺度似然恒等、CSS 解作 start_params、Nelder-Mead 替代官方 L-BFGS-B 声明、resid=单步 innovations、精确 llf/AIC/BIC）
 - 状态空间：`sm_local_level_filter`（官方 `LocalLevel` 语义：局部水平模型 Kalman 预测-校正、approximate_diffuse 初始化 p0=1e6 声明）+ RTS smoother + `sm_local_level_em`（Shumway-Stoffer 闭式 EM：观测/状态方差 M 步含 J 增益交叉协方差项）
-- GEE：`sm_gee_fit`（官方 `GEE` teaching port：Gaussian identity link、Independence/Exchangeable/AR1/Unstructured/Stationary/Nested 六种工作相关〔官方 cov_struct 类对应；Unstructured 按簇内位置对、Stationary 按 lag 深度从标准化残差乘积跨簇平均估计，教学级声明；AR1 官方 `_update_nogrid` 语义——全部簇内残差对按 time 距离 d 加权非线性最小二乘 min Σw(r_j1−a^d·r_j2)²、w∝1/var、var=(1−a^{2d})/(1−a²) 依赖当前 α，官方 bracket 收缩 + 黄金分割对齐官方 Brent、time 数组默认簇内位置〕、Nested 方差分量〔官方 `cov_struct.Nested`：簇内标准化残差积对 0/1 共享层级 design 的最小二乘、截断非负、active 列正规方程对齐官方截断 SVD、工作相关 c[ilabel]/scale、weights 官方未实现声明〕、块对角广义 LS 迭代 β=(ΣX′R⁻¹X)⁻¹ΣX′R⁻¹y、官方 offset/exposure（eta += offset+log(exposure)）/weights（case weights 进 solve 右端、外层 dmat 不带 w 官方约定）参数、加权 Pearson scale Σf·r²·N/(Σf·(N−p))、Liang-Zeger robust sandwich + naive 双协方差〔官方 `_covmat` 逐行对齐：meat 为簇级 score 外积 Σ(D′V⁻¹resid)(…)′〕、`cov_bc0=true` 的 Mancl-DeRouen 偏差缩减协方差〔官方 `_bc_covmat` 源码对齐：簇内 m×m 帽子矩阵 H=(V⁻¹D·cov_naive·D′)ᵀ、aresid=(I−H)⁻¹resid 先行再投影；单簇 sandwich 退化为 0 属官方行为〕；α 由簇内残差相关估计并钳 [−0.95,0.95] 声明、GEE 无隐式截距列）
+- GEE：`sm_gee_fit`（官方 `GEE` teaching port：Gaussian identity link、Independence/Exchangeable/AR1/Unstructured/Stationary/Nested 六种工作相关〔官方 cov_struct 类对应；Unstructured 按簇内位置对、Stationary 按 lag 深度从标准化残差乘积跨簇平均估计，教学级声明；AR1 官方 `_update_nogrid` 语义——全部簇内残差对按 time 距离 d 加权非线性最小二乘 min Σw(r_j1−a^d·r_j2)²、w∝1/var、var=(1−a^{2d})/(1−a²) 依赖当前 α，官方 bracket 收缩 + 黄金分割对齐官方 Brent、time 数组默认簇内位置〕、Nested 方差分量〔官方 `cov_struct.Nested`：簇内标准化残差积对 0/1 共享层级 design 的最小二乘、截断非负、active 列正规方程对齐官方截断 SVD、工作相关 c[ilabel]/scale、weights 官方未实现声明〕、块对角广义 LS 迭代 β=(ΣX′R⁻¹X)⁻¹ΣX′R⁻¹y、官方 offset/exposure（eta += offset+log(exposure)）/weights（case weights 进 solve 右端、外层 dmat 不带 w 官方约定）参数、加权 Pearson scale Σf·r²·N/(Σf·(N−p))、Liang-Zeger robust sandwich + naive 双协方差〔官方 `_covmat` 逐行对齐：meat 为簇级 score 外积 Σ(D′V⁻¹resid)(…)′〕、`cov_bc0=true` 的 Mancl-DeRouen 偏差缩减协方差〔官方 `_bc_covmat` 源码对齐：簇内 m×m 帽子矩阵 H=(V⁻¹D·cov_naive·D′)ᵀ、aresid=(I−H)⁻¹resid 先行再投影；单簇 sandwich 退化为 0 属官方行为〕；α 由簇内残差相关估计、无钳制（官方 update 从不钳 dep_params），工作协方差求解对齐官方 `covariance_matrix_solve`：Cholesky 尝试 → `cov_nearest` clipped PSD 投影（threshold 1e-2 起翻倍 20 次、Jacobi 特征值 clip）→ 对角兜底、GEE 无隐式截距列）
 - GEE 族扩展：`sm_gee_fit_family`（Binomial logit / Poisson log / Gaussian identity 三族 × 六种工作相关；Gauss-Seidel 增量步 β += (ΣX′BR⁻¹BX)⁻¹ΣX′BR⁻¹r、B=diag(√V(μ))、r=(y−μ)/√V(μ)，官方 `params_niter=1` 语义；Binomial/Poisson 官方 scale=1 默认、Gaussian 加权 Pearson；independence IRLS 起步对齐官方 `first_dep_update` 指引；offset/exposure/weights/time/dep_data 全参数面；均值钳制保方差正声明）
 - 全局优势比：`working=GlobalOddsRatio`（官方 `cov_struct.GlobalOddsRatio` 二值指示教学嫁接：2×2 表逆方差加权 log OR 池化 + 乘法更新 dep *= crude_or/expected_or、`get_eyy` 联合概率闭式 E[YY']−μμ′ 作完整工作协方差、仅 Binomial 族、+0.5 Haldane-Anscombe 平滑与 [0.01,100] 钳制教学级声明）
 - Score 检验：`sm_gee_score_test`（官方 `ParameterConstraint` + `_handle_constraint` 教学级：约束 Lβ=R 行空间 Gram-Schmidt 正交基替代官方截断 SVD〔满行秩要求〕、param0 最小范数解、缩减空间 X·comp 拟合 + offset 增量 X·param0、全变换空间 score/ncov1/cmat 分块 score_cov = B22 − A12′A11⁻¹B12 − B12′A11⁻¹A12 + A12′(A11⁻¹B11)(A11⁻¹A12)、χ² p 值 Wilson-Hilferty 近似声明、支持 Independence/Exchangeable/Ar1）

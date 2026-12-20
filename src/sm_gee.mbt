@@ -6,7 +6,8 @@
 /// Official semantics (statsmodels 0.15 doc-level alignment): the
 /// defaults are `family=Gaussian` and `cov_struct=Independence`; the
 /// working correlation structures used here are Independence,
-/// Exchangeable and Autoregressive (official `sm.cov_struct.*`). The
+/// Exchangeable, Autoregressive, Unstructured, Stationary, Nested and
+/// GlobalOddsRatio (official `sm.cov_struct.*`). The
 /// Gaussian identity-link GEE is the iteratively reweighted generalized
 /// least squares over the cluster-blocked working covariance
 /// V_i = σ² R_i(α):
@@ -15,11 +16,14 @@
 /// `estimate_scale` for the Gaussian family). The default covariance
 /// reporting is the Liang-Zeger (1986) robust sandwich (agreeing with
 /// R's gee); the naive model-based covariance is only correct when the
-/// working structure is correct (documented). The exchangeable/AR(1)
-/// working parameters are estimated from the within-cluster residual
-/// correlations (teaching level against the official
-/// `cov_struct.update_state_params`); α is clamped to [−0.95, 0.95]
-/// to keep R_i invertible (documented).
+/// working structure is correct (documented). The working parameters
+/// are estimated from the within-cluster residual correlations
+/// (teaching level against the official `cov_struct.update`) and are
+/// never clamped; when the assembled R_i is singular or not positive
+/// definite the solve recovers through the official
+/// `covariance_matrix_solve` semantics — a Cholesky attempt, then the
+/// `cov_nearest` clipped projection with the threshold doubling from
+/// 1e-2 over 20 attempts, then the diagonal fallback (`sm_gee_psd_inv`).
 
 ///|
 /// Working correlation structure kinds (official cov_struct classes).
@@ -133,7 +137,7 @@ fn sm_gee_assemble(
         }
       }
     }
-    let rinv = match sm_mat_inv(r) {
+    let rinv = match sm_gee_psd_inv(r) {
       Some(v) => v
       None => return None
     }
@@ -202,16 +206,76 @@ fn sm_gee_assemble(
 }
 
 ///|
-/// Clamp the working correlation parameter into [−0.95, 0.95] to keep
-/// R invertible (teaching level, documented).
-fn sm_gee_clamp_alpha(v : Double) -> Double {
-  if v > 0.95 {
-    0.95
-  } else if v < -0.95 {
-    -0.95
-  } else {
-    v
+/// Cholesky positivity check of a symmetric matrix (the official
+/// covariance_matrix_solve attempts `cho_factor` and reacts to
+/// LinAlgError): a non-positive or non-finite pivot means the working
+/// covariance is singular or not positive definite and needs the
+/// cov_nearest projection.
+fn sm_gee_cho_ok(vmat : Array[Array[Double]]) -> Bool {
+  let n = vmat.length()
+  let l = sq_mat(n, n, 0.0)
+  for i in 0..<n {
+    for j in 0..<=i {
+      let mut acc = vmat[i][j]
+      for k in 0..<j {
+        acc -= l[i][k] * l[j][k]
+      }
+      if i == j {
+        if acc <= 1.0e-12 || !acc.is_finite() {
+          return false
+        }
+        l[i][i] = acc.sqrt()
+      } else {
+        if l[j][j] == 0.0 {
+          return false
+        }
+        l[i][j] = acc / l[j][j]
+      }
+    }
   }
+  true
+}
+
+///|
+/// Working covariance solve (official `CovStruct.covariance_matrix_solve`
+/// teaching port): the matrix is factored as-is first; when that fails
+/// because the matrix is singular or not positive definite, it is
+/// projected to the nearest such matrix by clipping the eigenvalues at
+/// a threshold that starts at 1e-2 and doubles over 20 attempts
+/// (official `cov_nearest(method='clipped')`), and the last resort is
+/// the diagonal matrix (official fallback). Returns the inverse or
+/// None for degenerate inputs. This replaces the earlier teaching-level
+/// clamping of the association parameter — the official updates leave
+/// the dependence parameter unclamped and let the solve recover.
+fn sm_gee_psd_inv(vmat : Array[Array[Double]]) -> Array[Array[Double]]? {
+  let n = vmat.length()
+  if sm_gee_cho_ok(vmat) {
+    return sm_mat_inv(vmat)
+  }
+  let mut threshold = 1.0e-2
+  for _try in 0..<20 {
+    let (eig, vec) = rop_jacobi_eigen(vmat)
+    let fixed = sq_mat(n, n, 0.0)
+    for i in 0..<n {
+      for j in 0..<n {
+        let mut acc = 0.0
+        for k in 0..<n {
+          let lk = if eig[k] < threshold { threshold } else { eig[k] }
+          acc += vec[i][k] * lk * vec[j][k]
+        }
+        fixed[i][j] = acc
+      }
+    }
+    if sm_gee_cho_ok(fixed) {
+      return sm_mat_inv(fixed)
+    }
+    threshold *= 2.0
+  }
+  let diag = sq_mat(n, n, 0.0)
+  for i in 0..<n {
+    diag[i][i] = vmat[i][i]
+  }
+  sm_mat_inv(diag)
 }
 
 ///|
@@ -329,7 +393,7 @@ fn sm_gee_bc0_bse(
         }
       }
     }
-    let rinv = match sm_mat_inv(r) {
+    let rinv = match sm_gee_psd_inv(r) {
       Some(v) => v
       None => return None
     }
@@ -664,7 +728,7 @@ pub fn sm_gee_fit(
               }
             }
             let v = if den2 > 0.0 && scale0 > 0.0 {
-              sm_gee_clamp_alpha(num2 / (den2 * scale0))
+              num2 / (den2 * scale0)
             } else {
               0.0
             }
@@ -694,7 +758,7 @@ pub fn sm_gee_fit(
             }
           }
           lag[d - 1] = if den2 > 0.0 && scale0 > 0.0 {
-            sm_gee_clamp_alpha(num2 / (den2 * scale0))
+            num2 / (den2 * scale0)
           } else {
             0.0
           }
@@ -713,7 +777,7 @@ pub fn sm_gee_fit(
           None => return None
         }
         alpha = if nest_scale > 0.0 && vcomp.length() > 0 {
-          sm_gee_clamp_alpha(vcomp[0] / nest_scale)
+          vcomp[0] / nest_scale
         } else {
           0.0
         }
@@ -722,7 +786,7 @@ pub fn sm_gee_fit(
     }
     if working is Exchangeable {
       if den > 0.0 && scale0 > 0.0 {
-        alpha = sm_gee_clamp_alpha(num / (den * scale0))
+        alpha = num / (den * scale0)
       } else {
         alpha = 0.0
       }
