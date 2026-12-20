@@ -30,6 +30,10 @@ pub(all) struct SmArimaFit {
   sigma2 : Double
   /// conditional residual sum of squares
   ssr : Double
+  /// exact Kalman log-likelihood for the state-space fit
+  /// (`sm_arima_fit_exact`); the CSS pseudo-likelihood value for the
+  /// CSS fit
+  llf : Double
   /// CSS pseudo-likelihood AIC (teaching level)
   aic : Double
   /// CSS pseudo-likelihood BIC (teaching level)
@@ -368,6 +372,7 @@ pub fn sm_arima_fit(
     intercept: c,
     sigma2,
     ssr,
+    llf,
     aic,
     bic,
     resid: e,

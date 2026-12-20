@@ -346,3 +346,108 @@ test "sm_gee_exchangeable_iterates" {
     None => assert_true(false)
   }
 }
+
+///|
+test "sm_arima_kalman_loglik_hand" {
+  // exact Harvey state-space log-likelihood, hand-computed with the
+  // stationary initialization P0 = sigma2/(1 - phi^2) for AR(1) and
+  // the Lyapunov solution P0 = [[1.25, 0.5], [0.5, 0.25]] for MA(1):
+  // AR(1) y=[1,2], phi=0.5: P0 = 4/3, F = (4/3, 1), v = (1, 1.5),
+  // llf = -1/2 [ln(8pi/3) + 3/4 + ln(2pi) + 9/4];
+  // MA(1) y=[1,2], theta=0.5: F = (1.25, 1.05), v = (1, 1.6),
+  // llf = -1/2 [ln(2.5pi) + 4/5 + ln(2.1pi) + 2.56/1.05]
+  match @src.sm_arima_kalman_loglik([1.0, 2.0], [0.5], [], sigma2=1.0) {
+    Some(v) => assert_true((v - -3.4817181026352358).abs() < 1.0e-9)
+    None => assert_true(false)
+  }
+  match @src.sm_arima_kalman_loglik([1.0, 2.0], [], [0.5], sigma2=1.0) {
+    Some(v) => assert_true((v - -3.5928915431987853).abs() < 1.0e-9)
+    None => assert_true(false)
+  }
+  // a non-stationary AR candidate diverges the Lyapunov iteration and
+  // is rejected (the official enforce_stationarity effect)
+  assert_true(
+    @src.sm_arima_kalman_loglik([1.0, 2.0, 3.0], [1.2], [], sigma2=1.0) is None,
+  )
+  // a non-positive variance is rejected
+  assert_true(
+    @src.sm_arima_kalman_loglik([1.0, 2.0], [0.5], [], sigma2=0.0) is None,
+  )
+}
+
+///|
+test "sm_arima_fit_exact_statespace" {
+  // the state-space MLE starts at the CSS solution and never leaves
+  // the likelihood below it: llf_exact >= exact llf at the CSS
+  // parameters (Nelder-Mead monotonicity), the residuals are the
+  // one-step innovations (SSR consistency) and the forecast tail
+  // carries them
+  let y : Array[Double] = [
+    1.0, 1.8, 2.1, 3.4, 3.1, 4.2, 5.3, 5.1, 6.4, 7.5, 7.2, 8.3,
+  ]
+  match
+    (
+      @src.sm_arima_fit(y, p=1, d=0, q=0),
+      @src.sm_arima_fit_exact(y, p=1, d=0, q=0),
+    ) {
+    (Some(css), Some(ex)) => {
+      // ML and CSS estimates of a strongly identified AR(1) agree
+      assert_true((ex.phi[0] - css.phi[0]).abs() < 0.1)
+      let llf_at_css = @src.sm_arima_kalman_loglik(
+        y,
+        css.phi,
+        css.theta,
+        sigma2=css.sigma2,
+        intercept=css.intercept,
+      )
+      match llf_at_css {
+        Some(v) => assert_true(ex.llf >= v - 1.0e-12)
+        None => assert_true(false)
+      }
+      assert_true(ex.sigma2 > 0.0)
+      assert_true(ex.aic.is_finite())
+      assert_true(ex.bic.is_finite())
+      assert_true(ex.resid.length() == y.length())
+      let mut ssr = 0.0
+      for v in ex.resid {
+        ssr += v * v
+      }
+      assert_true((ssr - ex.ssr).abs() < 1.0e-8)
+      match @src.sm_arima_forecast(ex, steps=2) {
+        Some(fc) => {
+          assert_true(fc.length() == 2)
+          assert_true(fc[0].is_finite())
+        }
+        None => assert_true(false)
+      }
+    }
+    _ => assert_true(false)
+  }
+  // a constant plus weak alternating noise keeps the intercept near 5
+  // with a bounded AR coefficient
+  let yc : Array[Double] = [
+    5.3, 4.6, 5.7, 4.9, 5.5, 4.4, 5.2, 5.8, 4.7, 5.6, 4.5, 5.1,
+  ]
+  match @src.sm_arima_fit_exact(yc, p=1, d=0, q=0) {
+    Some(ex) => {
+      assert_true(ex.intercept > 4.3 && ex.intercept < 5.7)
+      assert_true(ex.phi[0] > -0.9 && ex.phi[0] < 0.9)
+      assert_true(ex.sigma2 > 0.0)
+    }
+    None => assert_true(false)
+  }
+  // an integrated series keeps the differencing-scale recursion and
+  // the original-scale integration tail
+  match @src.sm_arima_fit_exact([1.0, 1.4, 1.5, 2.3, 3.0, 2.8, 3.9], p=1, d=1) {
+    Some(ex) => {
+      assert_true(ex.order_d == 1)
+      assert_true(ex.tail_orig.length() == 1)
+      assert_true(ex.phi[0].is_finite())
+      match @src.sm_arima_forecast(ex, steps=2) {
+        Some(fc) => assert_true(fc.length() == 2)
+        None => assert_true(false)
+      }
+    }
+    None => assert_true(false)
+  }
+}
