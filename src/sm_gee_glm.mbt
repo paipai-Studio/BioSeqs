@@ -617,14 +617,12 @@ pub fn sm_gee_fit_family(
         tables.push((t00, t01, t10, t11))
         let cor_expval = sm_gee_gor_pooled_or(tables)
         alpha *= crude_or / cor_expval
+        // official update: a non-finite dependence parameter resets to
+        // 1 (upstream with a ConvergenceWarning); there is no further
+        // clamping — an exploding ratio is recovered by the solve-side
+        // PSD projection instead
         if alpha.is_nan() || alpha.is_inf() {
           alpha = 1.0
-        }
-        // teaching guard: keep the ratio finite and R well-behaved
-        if alpha < 0.01 {
-          alpha = 0.01
-        } else if alpha > 100.0 {
-          alpha = 100.0
         }
       }
     }

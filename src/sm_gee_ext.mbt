@@ -32,11 +32,13 @@
 ///   table uses the closed-form joint probability E[YY'] implied by
 ///   the marginal means and the current odds ratio, and the update is
 ///   multiplicative dep *= crude_or / expected_or with a reset to 1
-///   on non-finite values. The working covariance of a cluster is
-///   E[YY'] − μμ' (a covariance, not a correlation). The teaching
-///   port adds a +0.5 Haldane-Anscombe smoothing to every 2x2 table
-///   so that zero cells cannot produce infinite odds ratios, and
-///   clamps the ratio into [0.01, 100] (documented teaching guards).
+///   on non-finite values (upstream a ConvergenceWarning). The working
+///   covariance of a cluster is E[YY'] − μμ' (a covariance, not a
+///   correlation). No smoothing and no clamping: zero observed cells
+///   make the crude odds ratio NaN through the official
+///   log/variance propagation, which keeps dep_params at 1 through the
+///   isfinite reset — the official behaviour on perfectly associated
+///   data.
 /// * The score test fits the constrained model on the orthogonal
 ///   complement of row(L) (reduced design X·lhs0, offset incremented
 ///   by X·param0 with param0 the minimum-norm solution of Lβ=R) and
@@ -257,62 +259,57 @@ fn sm_gee_nested_vcomp(
 
 ///|
 /// Inverse-variance weighted pooled odds ratio of a list of 2x2 tables
-/// (official `GlobalOddsRatio.pooled_odds_ratio`): each table enters
-/// through its log odds ratio with weight 1/var where
-/// var = Σ 1/cell. The teaching port adds the +0.5 Haldane-Anscombe
-/// smoothing so zero cells stay finite (documented); the official
-/// code logs the raw cells.
+/// (official `GlobalOddsRatio.pooled_odds_ratio` verbatim): each table
+/// enters through its raw log odds ratio ln(t11)+ln(t00)−ln(t01)−ln(t10)
+/// with weight 1/var where var = Σ 1/cell; the weights are normalized
+/// and applied per table. No smoothing is applied — a zero cell makes
+/// ln(0) = −inf and var = inf, the weight vanishes, and 0·inf = NaN
+/// propagates exactly as upstream (the fit reacts through the official
+/// isfinite reset of dep_params). An empty list returns 1.0.
 fn sm_gee_gor_pooled_or(
   tables : Array[(Double, Double, Double, Double)],
 ) -> Double {
   if tables.length() == 0 {
     return 1.0
   }
-  let mut wtsum = 0.0
-  let mut acc = 0.0
+  let lors : Array[Double] = []
+  let wts : Array[Double] = []
   for table in tables {
     let (t00, t01, t10, t11) = table
-    let a00 = t00 + 0.5
-    let a01 = t01 + 0.5
-    let a10 = t10 + 0.5
-    let a11 = t11 + 0.5
-    let lor = @math.ln(a11) + @math.ln(a00) - @math.ln(a01) - @math.ln(a10)
-    let var_v = 1.0 / a00 + 1.0 / a01 + 1.0 / a10 + 1.0 / a11
-    let w = 1.0 / var_v
+    let lor = @math.ln(t11) + @math.ln(t00) - @math.ln(t01) - @math.ln(t10)
+    lors.push(lor)
+    let var_v = 1.0 / t00 + 1.0 / t01 + 1.0 / t10 + 1.0 / t11
+    wts.push(1.0 / var_v)
+  }
+  let mut wtsum = 0.0
+  for w in wts {
     wtsum += w
-    acc += w * lor
   }
-  if wtsum <= 0.0 {
-    return 1.0
+  let mut acc = 0.0
+  for idx in 0..<tables.length() {
+    acc += wts[idx] / wtsum * lors[idx]
   }
-  @math.exp(acc / wtsum)
+  @math.exp(acc)
 }
 
 ///|
 /// Joint probability E[Y_i Y_j] implied by the marginal means and the
-/// current global odds ratio (official `GlobalOddsRatio.get_eyy`,
-/// between-observation part of the closed form).
+/// current global odds ratio (official `GlobalOddsRatio.get_eyy`
+/// between-observation part, verbatim): the exact `or == 1.0` branch
+/// returns μi·μj and otherwise the raw closed form with no clamping —
+/// for μ in (0, 1) the discriminant is bounded below by 1 so the
+/// square root is always real, and non-finite results propagate to the
+/// official isfinite reset upstream.
 fn sm_gee_gor_get_eyy(mi : Double, mj : Double, or : Double) -> Double {
-  if (or - 1.0).abs() < 1.0e-12 {
+  if or == 1.0 {
     return mi * mj
   }
   let psum = mi + mj
   let pprod = mi * mj
   let disc = (1.0 + psum * (or - 1.0)) * (1.0 + psum * (or - 1.0)) +
     4.0 * or * (1.0 - or) * pprod
-  let pfac = if disc > 0.0 { disc.sqrt() } else { 0.0 }
-  let v = (1.0 + psum * (or - 1.0) - pfac) / (2.0 * (or - 1.0))
-  if v < 0.0 {
-    0.0
-  } else if v > mi && v > mj {
-    if mi < mj {
-      mi
-    } else {
-      mj
-    }
-  } else {
-    v
-  }
+  let pfac = disc.sqrt()
+  (1.0 + psum * (or - 1.0) - pfac) / (2.0 * (or - 1.0))
 }
 
 ///|

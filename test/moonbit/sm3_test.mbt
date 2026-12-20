@@ -453,11 +453,13 @@ test "sm_gee_nested_variance_components" {
 
 ///|
 test "sm_gee_gor_binomial_perfect" {
-  // perfectly associated binary clusters: the observed 2x2 tables
-  // pool to [[2,0],[0,2]], whose +0.5-smoothed odds ratio is
-  // (2.5·2.5)/(0.5·0.5) = 25; the multiplicative update starts from
-  // the crude OR and stays inside the teaching clamp, the means stay
-  // in (0,1) and the sandwich is non-degenerate
+  // perfectly associated binary clusters: the observed 2x2 tables pool
+  // to [[2,0],[0,2]] whose zero cells make the raw pooled odds ratio
+  // NaN upstream (ln(0) = −inf, var = inf, 0·inf = NaN), and the
+  // official isfinite reset then keeps dep_params at exactly 1 — no
+  // smoothing, no clamping, the fit runs with an independence-like
+  // odds ratio of 1, the means stay in (0,1) and the sandwich is
+  // non-degenerate
   let y : Array[Double] = [1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0]
   let x : Array[Array[Double]] = [
     [1.0],
@@ -478,8 +480,7 @@ test "sm_gee_gor_binomial_perfect" {
       working=GlobalOddsRatio,
     ) {
     Some(r) => {
-      assert_true(r.alpha > 1.0)
-      assert_true(r.alpha <= 100.0)
+      assert_true(r.alpha == 1.0)
       for i in 0..<8 {
         assert_true(r.mu[i] > 0.0 && r.mu[i] < 1.0)
       }
@@ -723,6 +724,35 @@ test "sm_gee_stationary_weights_official" {
       let scale_check = ssq * 9.0 / (wsum * 7.0)
       assert_true((r.scale - scale_check).abs() < 1.0e-8)
       assert_true(r.bse_robust[1].is_finite())
+    }
+    None => assert_true(false)
+  }
+}
+
+///|
+test "sm_gee_gor_unsmoothed_crude_one" {
+  // four clusters (1,1),(1,0),(0,1),(0,0): the observed table pools to
+  // [[1,1],[1,1]] and the raw official pooled odds ratio is exactly
+  // exp(0) = 1 with no smoothing (lor = 0, var = 4, single-table
+  // weight = 1). The dep_params start at 1, and because the intercept
+  // IRLS start puts every mean at 0.5, the expected table is the
+  // symmetric [[0.25,0.25],[0.25,0.25]] whose odds ratio is also
+  // exactly 1, so the multiplicative update keeps dep_params at 1
+  // through every iteration; with odds ratio 1 the working covariance
+  // E[YY'] − μμ' vanishes and the solve-side PSD projection recovers
+  // an independence-like fit with mu = 0.5
+  match
+    @src.sm_gee_fit_family(
+      [1.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+      [[1.0], [1.0], [1.0], [1.0], [1.0], [1.0], [1.0], [1.0]],
+      [1, 1, 2, 2, 3, 3, 4, 4],
+      family=Binomial,
+      working=GlobalOddsRatio,
+    ) {
+    Some(r) => {
+      assert_true(r.alpha == 1.0)
+      assert_true(r.mu[0] == 0.5)
+      assert_true(r.bse_robust[0] > 0.0)
     }
     None => assert_true(false)
   }
