@@ -1139,3 +1139,102 @@ test "cobra add room solution overrides tolerance centers" {
     None => assert_true(false)
   }
 }
+
+///|
+fn cobra3_mcs_triple_model() -> @src.Cobra3Model {
+  let mut m = @src.cobra3_model_new("mcs_milp3_amp")
+  m = @src.cobra3_model_add_reaction(
+    m,
+    cobra3_make_rxn("EX_A", [("A", -1.0)], -20.0, 1000.0, ""),
+  )
+  for id in ["P1", "P2", "P3"] {
+    m = @src.cobra3_model_add_reaction(
+      m,
+      cobra3_make_rxn(id, [("A", -1.0), ("P", 1.0)], 0.0, 1000.0, ""),
+    )
+  }
+  m = @src.cobra3_model_add_reaction(
+    m,
+    cobra3_make_rxn("BIO", [("P", -1.0)], 0.0, 1000.0, ""),
+  )
+  m = @src.cobra3_model_set_objective(m, "BIO", 1.0)
+  m
+}
+
+///|
+test "cobra3 design mcs milp amplifies big_m without losing cuts" {
+  // 证书变量上界取 big_m：显式给小 big_m=10 走触顶/放大路径（外层
+  // 最多放大 10 倍重解 5 轮），结果必须与默认 big_m 完全一致——
+  // 证明放大接线既不漏解也不多解。
+  let m = cobra3_mcs_triple_model()
+  let mcs_default = @src.cobra3_minimal_cut_sets_milp(m, threshold=0.01, exclude=[
+    "BIO", "EX_A",
+  ])
+  let mcs_small = @src.cobra3_minimal_cut_sets_milp(
+    m,
+    threshold=0.01,
+    exclude=["BIO", "EX_A"],
+    big_m=10.0,
+  )
+  assert_eq(mcs_small.length(), mcs_default.length())
+  assert_eq(mcs_small.length(), 1)
+  assert_eq(mcs_small[0].size, 3)
+  assert_true(mcs_small[0].reaction_ids.contains("P1"))
+  assert_true(mcs_small[0].reaction_ids.contains("P2"))
+  assert_true(mcs_small[0].reaction_ids.contains("P3"))
+}
+
+///|
+fn cobra3_optgp_chain_model() -> @src.Cobra3Model {
+  let mut m = @src.cobra3_model_new("optgp_chain")
+  m = @src.cobra3_model_add_reaction(
+    m,
+    cobra3_make_rxn("EX_A", [("A", -1.0)], -10.0, 10.0, ""),
+  )
+  m = @src.cobra3_model_add_reaction(
+    m,
+    cobra3_make_rxn("R1", [("A", -1.0), ("B", 1.0)], 0.0, 10.0, ""),
+  )
+  m = @src.cobra3_model_add_reaction(
+    m,
+    cobra3_make_rxn("EX_B", [("B", -1.0)], 0.0, 10.0, ""),
+  )
+  m
+}
+
+///|
+test "cobra3 design optgp warmup and sample validate feasible" {
+  // 官方 OptGPSampler 语义（Megchelenbrink 2014）：FVA warmup 点集每个
+  // 点可行（等式 + 界）；单链 artificial centering 采样全部样本通过
+  // validate 的 "v" 校验
+  let m = cobra3_optgp_chain_model()
+  let warm = @src.cobra3_optgp_warmup(m)
+  assert_true(warm.length() >= 2)
+  let wcodes = @src.cobra3_sample_validate(m, warm)
+  for c in wcodes {
+    assert_eq(c, "v")
+  }
+  let samples = @src.cobra3_optgp_sample(m, n_samples=10, thinning=20, seed=7)
+  assert_eq(samples.length(), 10)
+  let codes = @src.cobra3_sample_validate(m, samples)
+  for c in codes {
+    assert_eq(c, "v")
+  }
+}
+
+///|
+test "cobra3 design sample validate codes official order" {
+  // 官方 validate 码序：下界 l → 上界 u → 等式 e；全可行 "v"
+  // S：A 行 [EX_A −1, R1 −1]、B 行 [R1 +1, EX_B −1]
+  let m = cobra3_optgp_chain_model()
+  let samples : Array[Array[Double]] = [
+    [-10.0, 10.0, 10.0], // S·v = 0 且界内 → "v"
+    [0.0, 5.0, 5.0], // A: 0−5 = −5 等式违反 → "e"
+    [-15.0, 15.0, 15.0], // v0 < lb(−10) → l；v1 > ub(10) → u → "lu"
+  ]
+  let codes = @src.cobra3_sample_validate(m, samples)
+  assert_eq(codes.length(), 3)
+  assert_eq(codes[0], "v")
+  assert_eq(codes[1], "e")
+  assert_eq(codes[2], "lu")
+}

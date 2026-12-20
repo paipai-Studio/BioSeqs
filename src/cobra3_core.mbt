@@ -1086,6 +1086,115 @@ pub fn cobra3_to_fba_model_with_gpr(
   (cobra3_to_fba_model(model), gprs)
 }
 
+///|
+/// 由 fba_lite 平铺模型 + GPR sidecar（`cobra3_to_fba_model_with_gpr` 的
+/// 第二返回值）重建完整 Cobra3Model：每个反应的 GPR 字符串经
+/// `cobra3_gpr_parse` 解析回 AND/嵌套结构，使 to/from 往返不丢 GPR 语义。
+/// 解析失败或 sidecar 缺失的反应回退单层 OR（与 `cobra3_from_fba_model`
+/// 一致）；基因清单按解析后 GPR 的完整基因集收集（AND GPR 的基因不再
+/// 只剩 OR 列表）。
+pub fn cobra3_from_fba_model_with_gpr(
+  model : FbaModel,
+  gprs : Map[String, String],
+) -> Cobra3Model {
+  let mets : Array[Cobra3Metabolite] = Array(
+    capacity=model.metabolites.length(),
+  )
+  for met_id in model.metabolites {
+    let met = cobra3_metabolite_new(met_id)
+    let comp = cobra3_metabolite_compartment_from_id(met_id)
+    mets.push({
+      id: met.id,
+      name: met.name,
+      formula: met.formula,
+      charge: met.charge,
+      compartment: comp,
+      boundary: comp != "c",
+      annotation: met.annotation,
+    })
+  }
+  // 先解析 sidecar GPR：解析成功用解析结果（genes 取完整基因集），
+  // 失败/缺失回退单层 OR（genes 取平铺列表）
+  let parsed : Map[String, Cobra3Gpr?] = Map(
+    [],
+    capacity=model.reactions.length(),
+  )
+  for r in model.reactions {
+    let g : Cobra3Gpr? = match gprs.get(r.id) {
+      Some(text) =>
+        match cobra3_gpr_parse(text) {
+          Some(gpr) => Some(gpr)
+          None => None
+        }
+      None => None
+    }
+    parsed[r.id] = g
+  }
+  let genes : Array[Cobra3Gene] = Array(capacity=8)
+  let seen_genes : Map[String, Bool] = Map([], capacity=8)
+  for r in model.reactions {
+    let gene_list : Array[String] = match parsed[r.id] {
+      Some(gpr) => cobra3_gpr_genes(gpr)
+      None => r.genes
+    }
+    for g in gene_list {
+      if !seen_genes.contains(g) {
+        seen_genes[g] = true
+        genes.push(cobra3_gene_new(g))
+      }
+    }
+  }
+  let reactions : Array[Cobra3Reaction] = Array(
+    capacity=model.reactions.length(),
+  )
+  for j in 0..<model.reactions.length() {
+    let r = model.reactions[j]
+    let participants : Map[String, Double] = Map([], capacity=4)
+    for i in 0..<model.metabolites.length() {
+      let v = model.stoichiometry[i][j]
+      if v != 0.0 {
+        participants[model.metabolites[i]] = v
+      }
+    }
+    let nodes : Array[Cobra3Gpr] = Array(capacity=r.genes.length())
+    for g in r.genes {
+      nodes.push(Cobra3Gpr::Gene(g))
+    }
+    let gpr = match parsed[r.id] {
+      Some(g) => Some(g)
+      None =>
+        if nodes.length() == 0 {
+          None
+        } else {
+          Some(Cobra3Gpr::Or(nodes))
+        }
+    }
+    reactions.push({
+      id: r.id,
+      name: r.name,
+      metabolites: participants,
+      lower_bound: r.lower_bound,
+      upper_bound: r.upper_bound,
+      objective: r.objective,
+      subsystem: "",
+      gpr,
+      annotation: Map([], capacity=2),
+    })
+  }
+  let compartments : Map[String, String] = Map([], capacity=2)
+  compartments["c"] = "cytosol"
+  {
+    id: "model",
+    name: "model",
+    metabolites: mets,
+    genes,
+    reactions,
+    compartments,
+    annotation: Map([], capacity=2),
+    undo_stack: Array(capacity=0),
+  }
+}
+
 // ---------------------------------------------------------------------------
 // GPR：解析、求值、基因集、化简、输出
 // ---------------------------------------------------------------------------

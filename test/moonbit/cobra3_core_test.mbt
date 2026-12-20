@@ -676,3 +676,70 @@ test "cobra3_add_boundary_conflict" {
   let s2 = @src.cobra3_model_add_boundary(s1, "glucose")
   assert_eq(s2.reactions.length(), n)
 }
+
+///|
+test "cobra3 from_fba_model_with_gpr roundtrip preserves and logic" {
+  let mut m = @src.cobra3_model_new("gpr_rt")
+  m = @src.cobra3_model_add_reaction(
+    m,
+    cobra3_make_rxn("EX_A", [("A", -1.0)], -10.0, 10.0, ""),
+  )
+  m = @src.cobra3_model_add_reaction(
+    m,
+    cobra3_make_rxn("R1", [("A", -1.0), ("B", 1.0)], 0.0, 10.0, "g1"),
+  )
+  m = @src.cobra3_model_add_reaction(
+    m,
+    cobra3_make_rxn("R2", [("B", -1.0), ("C", 1.0)], 0.0, 10.0, "g1 and g2"),
+  )
+  m = @src.cobra3_model_add_reaction(
+    m,
+    cobra3_make_rxn("BIO", [("C", -1.0)], 0.0, 1000.0, ""),
+  )
+  let (fba, gprs) = @src.cobra3_to_fba_model_with_gpr(m)
+  // sidecar 重建：R2 的 AND 结构无损（字符串还原一致 + 语义正确）
+  let back = @src.cobra3_from_fba_model_with_gpr(fba, gprs)
+  let all_on : Map[String, Bool] = Map([], capacity=4)
+  all_on["g1"] = true
+  all_on["g2"] = true
+  let g2_off : Map[String, Bool] = Map([], capacity=4)
+  g2_off["g1"] = true
+  g2_off["g2"] = false
+  let mut r2_found = false
+  for r in back.reactions {
+    if r.id == "R2" {
+      r2_found = true
+      match r.gpr {
+        Some(g) => {
+          assert_eq(@src.cobra3_gpr_to_string(g), gprs["R2"])
+          // AND 语义：单敲 g2 即关闭 R2（无 sidecar 的 OR 退化版会误判仍活跃）
+          assert_true(@src.cobra3_gpr_eval(g, all_on))
+          assert_true(!@src.cobra3_gpr_eval(g, g2_off))
+        }
+        None => assert_true(false)
+      }
+    }
+  }
+  assert_true(r2_found)
+  // sidecar 缺失的反应回退单层 OR（与 from_fba_model 一致）
+  let partial : Map[String, String] = Map([], capacity=1)
+  partial["R1"] = "g1"
+  let back2 = @src.cobra3_from_fba_model_with_gpr(fba, partial)
+  let one_on : Map[String, Bool] = Map([], capacity=4)
+  one_on["g1"] = true
+  one_on["g2"] = false
+  let mut r2_or = false
+  for r in back2.reactions {
+    if r.id == "R2" {
+      match r.gpr {
+        Some(g) => {
+          // 无 sidecar → OR(g1, g2)：g2 关而 g1 开时仍活跃
+          assert_true(@src.cobra3_gpr_eval(g, one_on))
+          r2_or = true
+        }
+        None => assert_true(false)
+      }
+    }
+  }
+  assert_true(r2_or)
+}

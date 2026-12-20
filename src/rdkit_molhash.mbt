@@ -415,18 +415,6 @@ fn moh_extended_murcko(mol_in : Molecule) -> Molecule {
   }
   let is_scaffold = Array::make(n, false)
   for i = 0; i < n; i = i + 1 {
-    println(
-      "ES i=" +
-      i.to_string() +
-      " sym=" +
-      mol.atoms[i].symbol +
-      " deg=" +
-      mol_degree(mol, i).to_string() +
-      " ring=" +
-      moh_degree_in_ring(mol, i).to_string(),
-    )
-  }
-  for i = 0; i < n; i = i + 1 {
     if moh_degree_in_ring(mol, i) {
       is_scaffold[i] = true
     } else {

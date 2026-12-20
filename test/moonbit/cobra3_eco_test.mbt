@@ -841,3 +841,109 @@ test "cobra3 eco thermo closes forced unfavorable reaction" {
   assert_true(res.status is @src.Cobra3Status::Optimal)
   assert_true(res.objective_value.abs() < 1.0e-9)
 }
+
+///|
+test "cobra3 eco efm dd enumerates exact extreme rays" {
+  // efmloop 模型（与启发式测试同构）：通量锥的极射线手算共 3 条——
+  // (0,1,1,1,0) 内部循环、(1,-1,0,0,-1) EX_A/R1/EX_B 转运对、
+  // (1,0,1,1,-1) EX_A/R3/R2/EX_B 旁路。DD 是精确极射线枚举（逐行
+  // 切割 + 组合邻接检验），应恰好找到这 3 条。
+  let mut m = @src.cobra3_model_new("efmloop_dd")
+  m = @src.cobra3_model_add_reaction(
+    m,
+    cobra3_make_rxn("EX_A", [("A", -1.0)], 0.0, 10.0, ""),
+  )
+  m = @src.cobra3_model_add_reaction(
+    m,
+    cobra3_make_rxn("R1", [("A", -1.0), ("B", 1.0)], -1000.0, 1000.0, ""),
+  )
+  m = @src.cobra3_model_add_reaction(
+    m,
+    cobra3_make_rxn("R2", [("B", -1.0), ("C", 1.0)], -1000.0, 1000.0, ""),
+  )
+  m = @src.cobra3_model_add_reaction(
+    m,
+    cobra3_make_rxn("R3", [("C", -1.0), ("A", 1.0)], -1000.0, 1000.0, ""),
+  )
+  m = @src.cobra3_model_add_reaction(
+    m,
+    cobra3_make_rxn("EX_B", [("B", -1.0)], -10.0, 0.0, ""),
+  )
+  let modes = @src.cobra3_elementary_flux_modes_dd(m)
+  assert_eq(modes.length(), 3)
+  let s = @src.cobra3_model_stoichiometric_matrix(m)
+  let mut found_loop = false
+  let mut found_transport = false
+  let mut found_bypass = false
+  for v in modes {
+    for i in 0..<s.length() {
+      let mut sum = 0.0
+      for j in 0..<s[i].length() {
+        sum = sum + s[i][j] * v[j]
+      }
+      assert_true(sum.abs() < 1.0e-9)
+    }
+    // 方向界：EX_A v0 ≥ 0、EX_B v4 ≤ 0
+    assert_true(v[0] > -1.0e-9)
+    assert_true(v[4] < 1.0e-9)
+    if v[0].abs() < 1.0e-9 &&
+      v[1].abs() > 1.0e-9 &&
+      v[2].abs() > 1.0e-9 &&
+      v[3].abs() > 1.0e-9 &&
+      v[4].abs() < 1.0e-9 {
+      found_loop = true
+    }
+    if v[0].abs() > 1.0e-9 &&
+      v[1].abs() > 1.0e-9 &&
+      v[2].abs() < 1.0e-9 &&
+      v[3].abs() < 1.0e-9 &&
+      v[4].abs() > 1.0e-9 {
+      found_transport = true
+    }
+    if v[0].abs() > 1.0e-9 &&
+      v[1].abs() < 1.0e-9 &&
+      v[2].abs() > 1.0e-9 &&
+      v[3].abs() > 1.0e-9 &&
+      v[4].abs() > 1.0e-9 {
+      found_bypass = true
+    }
+  }
+  assert_true(found_loop)
+  assert_true(found_transport)
+  assert_true(found_bypass)
+}
+
+///|
+test "cobra3 eco efm dd covers heuristic supports on branch model" {
+  // DD 精确枚举给出极射线完备集：启发式（基子集 + LP 方向试探）找到的
+  // 每条极小支撑模式必须出现在 DD 结果中（按支撑 0/1 串对拍，缩放无关）
+  let m = cobra3_branch_model()
+  let heur = @src.cobra3_elementary_flux_modes(m)
+  let dd = @src.cobra3_elementary_flux_modes_dd(m)
+  let s = @src.cobra3_model_stoichiometric_matrix(m)
+  assert_true(dd.length() >= heur.length())
+  for h in heur {
+    for i in 0..<s.length() {
+      let mut sum = 0.0
+      for j in 0..<s[i].length() {
+        sum = sum + s[i][j] * h[j]
+      }
+      assert_true(sum.abs() < 1.0e-9)
+    }
+    let mut key = ""
+    for j in 0..<h.length() {
+      key = key + (if h[j].abs() > 1.0e-9 { "1" } else { "0" })
+    }
+    let mut covered = false
+    for d in dd {
+      let mut dkey = ""
+      for j in 0..<d.length() {
+        dkey = dkey + (if d[j].abs() > 1.0e-9 { "1" } else { "0" })
+      }
+      if dkey == key {
+        covered = true
+      }
+    }
+    assert_true(covered)
+  }
+}
