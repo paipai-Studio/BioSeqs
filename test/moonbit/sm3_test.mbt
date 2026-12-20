@@ -239,3 +239,335 @@ test "sm_gee_bc0_mancl_derouen" {
     None => assert_true(false)
   }
 }
+
+///|
+test "sm_gee_offset_gaussian_hand" {
+  // offset absorbs the additive term: y = 3x + off with X = [1, x]
+  // has the exact GEE solution beta = (0, 3) with zero residuals, so
+  // any working structure keeps it (Independence here)
+  let y : Array[Double] = [3.0, 7.0, 9.0, 13.0]
+  let x : Array[Array[Double]] = [
+    [1.0, 1.0],
+    [1.0, 2.0],
+    [1.0, 3.0],
+    [1.0, 4.0],
+  ]
+  match @src.sm_gee_fit(y, x, [1, 1, 2, 2], offset=Some([0.0, 1.0, 0.0, 1.0])) {
+    Some(r) => {
+      assert_true(r.beta[0].abs() < 1.0e-8)
+      assert_true((r.beta[1] - 3.0).abs() < 1.0e-8)
+    }
+    None => assert_true(false)
+  }
+  // wrong-length offset is rejected
+  assert_true(
+    @src.sm_gee_fit(y, x, [1, 1, 2, 2], offset=Some([0.0, 1.0])) is None,
+  )
+}
+
+///|
+test "sm_gee_exposure_poisson_hand" {
+  // y = exposure * exp(0.5 x) is fit exactly by the log-linked
+  // Poisson GEE with eta = beta x + log(exposure): the residuals
+  // vanish at beta = 0.5
+  let y : Array[Double] = [
+    2.0 * @math.exp(0.5),
+    3.0 * @math.exp(1.0),
+    2.0 * @math.exp(0.5),
+    3.0 * @math.exp(1.0),
+  ]
+  let x : Array[Array[Double]] = [[1.0], [2.0], [1.0], [2.0]]
+  match
+    @src.sm_gee_fit_family(
+      y,
+      x,
+      [1, 1, 2, 2],
+      family=Poisson,
+      exposure=Some([2.0, 3.0, 2.0, 3.0]),
+    ) {
+    Some(r) => assert_true((r.beta[0] - 0.5).abs() < 1.0e-6)
+    None => assert_true(false)
+  }
+  // non-positive exposure is rejected
+  assert_true(
+    @src.sm_gee_fit_family(
+      y,
+      x,
+      [1, 1, 2, 2],
+      family=Poisson,
+      exposure=Some([0.0, 3.0, 2.0, 3.0]),
+    )
+    is None,
+  )
+}
+
+///|
+test "sm_gee_weights_gaussian_hand" {
+  // case weights follow the official solve convention (w enters the
+  // solve right-hand sides): the Independence Gaussian solution is
+  // the weighted LS beta = (X'WX)^{-1} X'Wy with
+  // X'WX = [[5,11],[11,31]], X'Wy = (14, 40) -> beta = (-3/17, 23/17)
+  // and the official weighted Pearson scale
+  // scale = Σw r² N/(Σw (N−p)) = (102/289)·4/10 = 204/1445
+  let y : Array[Double] = [1.0, 3.0, 4.0, 5.0]
+  let x : Array[Array[Double]] = [
+    [1.0, 1.0],
+    [1.0, 2.0],
+    [1.0, 3.0],
+    [1.0, 4.0],
+  ]
+  match
+    @src.sm_gee_fit(y, x, [1, 1, 2, 2], weights=Some([2.0, 1.0, 1.0, 1.0])) {
+    Some(r) => {
+      assert_true((r.beta[0] - -3.0 / 17.0).abs() < 1.0e-8)
+      assert_true((r.beta[1] - 23.0 / 17.0).abs() < 1.0e-8)
+      assert_true((r.scale - 204.0 / 1445.0).abs() < 1.0e-10)
+      assert_true(r.bse_robust[1] > 0.0)
+    }
+    None => assert_true(false)
+  }
+}
+
+///|
+test "sm_gee_ar1_time_default_equivalence" {
+  // the official Autoregressive default time is the within-cluster
+  // position, so an explicit grid time = [0,1,2,3] must reproduce the
+  // no-time fit exactly (alpha, beta and the robust bse); a different
+  // time geometry stays inside the clamp and keeps the fit finite
+  let y : Array[Double] = [1.0, 2.4, 3.1, 5.0, 2.0, 3.2, 4.3, 6.1]
+  let x : Array[Array[Double]] = [
+    [1.0, 1.0],
+    [1.0, 2.0],
+    [1.0, 3.0],
+    [1.0, 4.0],
+    [1.0, 1.0],
+    [1.0, 2.0],
+    [1.0, 3.0],
+    [1.0, 4.0],
+  ]
+  match
+    (
+      @src.sm_gee_fit(y, x, [1, 1, 1, 1, 2, 2, 2, 2], working=Ar1),
+      @src.sm_gee_fit(
+        y,
+        x,
+        [1, 1, 1, 1, 2, 2, 2, 2],
+        working=Ar1,
+        time=Some([0.0, 1.0, 2.0, 3.0, 0.0, 1.0, 2.0, 3.0]),
+      ),
+    ) {
+    (Some(a), Some(b)) => {
+      assert_true((a.alpha - b.alpha).abs() < 1.0e-9)
+      assert_true((a.beta[1] - b.beta[1]).abs() < 1.0e-9)
+      assert_true((a.bse_robust[1] - b.bse_robust[1]).abs() < 1.0e-9)
+    }
+    _ => assert_true(false)
+  }
+  match
+    @src.sm_gee_fit(
+      y,
+      x,
+      [1, 1, 1, 1, 2, 2, 2, 2],
+      working=Ar1,
+      time=Some([0.0, 2.0, 4.0, 6.0, 0.0, 2.0, 4.0, 6.0]),
+    ) {
+    Some(r) => {
+      assert_true(r.alpha >= 0.0 && r.alpha <= 0.95)
+      assert_true(r.beta[1].is_finite())
+      assert_true(r.bse_robust[1] > 0.0)
+    }
+    None => assert_true(false)
+  }
+}
+
+///|
+test "sm_gee_nested_variance_components" {
+  // distinct labels per observation leave the level columns without
+  // support: the active-column design keeps only the intercept, so
+  // vcomp[1..] are exactly zero; shared labels with a strong level
+  // effect push the level component above the residual component
+  let x : Array[Array[Double]] = [
+    [1.0, 1.0],
+    [1.0, 2.0],
+    [1.0, 3.0],
+    [1.0, 4.0],
+    [1.0, 1.0],
+    [1.0, 2.0],
+    [1.0, 3.0],
+    [1.0, 4.0],
+  ]
+  match
+    @src.sm_gee_fit_family(
+      [1.0, 2.4, 3.1, 5.0, 2.0, 3.2, 4.3, 6.1],
+      x,
+      [1, 1, 1, 1, 2, 2, 2, 2],
+      working=Nested,
+      dep_data=Some([[1], [2], [3], [4], [5], [6], [7], [8]]),
+    ) {
+    Some(r) => {
+      assert_true(r.vcomp.length() == 2)
+      assert_true(r.vcomp[1] == 0.0)
+      assert_true(r.vcomp[0] >= 0.0)
+    }
+    None => assert_true(false)
+  }
+  match
+    @src.sm_gee_fit_family(
+      [5.0, 5.1, 1.0, 1.1, 7.0, 7.1, 2.0, 2.1],
+      [
+        [1.0, 1.0],
+        [1.0, -1.0],
+        [1.0, -1.0],
+        [1.0, 1.0],
+        [1.0, 1.0],
+        [1.0, -1.0],
+        [1.0, -1.0],
+        [1.0, 1.0],
+      ],
+      [1, 1, 1, 1, 2, 2, 2, 2],
+      working=Nested,
+      dep_data=Some([[1], [1], [2], [2], [1], [1], [2], [2]]),
+    ) {
+    Some(r) => {
+      assert_true(r.vcomp.length() == 2)
+      assert_true(r.vcomp[0] >= 0.0)
+      assert_true(r.vcomp[1] > r.vcomp[0])
+      assert_true(r.bse_robust[1] > 0.0)
+    }
+    None => assert_true(false)
+  }
+  // missing dep_data is rejected
+  assert_true(
+    @src.sm_gee_fit_family(
+      [1.0, 2.4, 3.1, 5.0, 2.0, 3.2, 4.3, 6.1],
+      x,
+      [1, 1, 1, 1, 2, 2, 2, 2],
+      working=Nested,
+    )
+    is None,
+  )
+}
+
+///|
+test "sm_gee_gor_binomial_perfect" {
+  // perfectly associated binary clusters: the observed 2x2 tables
+  // pool to [[2,0],[0,2]], whose +0.5-smoothed odds ratio is
+  // (2.5·2.5)/(0.5·0.5) = 25; the multiplicative update starts from
+  // the crude OR and stays inside the teaching clamp, the means stay
+  // in (0,1) and the sandwich is non-degenerate
+  let y : Array[Double] = [1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0]
+  let x : Array[Array[Double]] = [
+    [1.0],
+    [1.0],
+    [1.0],
+    [1.0],
+    [1.0],
+    [1.0],
+    [1.0],
+    [1.0],
+  ]
+  match
+    @src.sm_gee_fit_family(
+      y,
+      x,
+      [1, 1, 2, 2, 3, 3, 4, 4],
+      family=Binomial,
+      working=GlobalOddsRatio,
+    ) {
+    Some(r) => {
+      assert_true(r.alpha > 1.0)
+      assert_true(r.alpha <= 100.0)
+      for i in 0..<8 {
+        assert_true(r.mu[i] > 0.0 && r.mu[i] < 1.0)
+      }
+      assert_true(r.bse_robust[0] > 0.0)
+    }
+    None => assert_true(false)
+  }
+  // GlobalOddsRatio needs the Binomial family, and the Gaussian
+  // identity path rejects it outright
+  assert_true(
+    @src.sm_gee_fit_family(
+      y,
+      x,
+      [1, 1, 2, 2, 3, 3, 4, 4],
+      family=Gaussian,
+      working=GlobalOddsRatio,
+    )
+    is None,
+  )
+  assert_true(
+    @src.sm_gee_fit(y, x, [1, 1, 2, 2, 3, 3, 4, 4], working=GlobalOddsRatio)
+    is None,
+  )
+}
+
+///|
+test "sm_gee_score_test_hand" {
+  // y = 2·x1 exactly on 3 clusters of 2 with x1 = (1,2) per cluster
+  // and an intercept column: constraining beta1 = 0 fits beta0 = 3
+  // (the mean), the unconstrained-space score at (3, 0) is (0, 3),
+  // scale = 6/4, ncov1 = [[6,9],[9,15]], cmat/scale² = [[0,0],[0,4/3]]
+  // and every cross term vanishes, so score_cov = 4/3 and the
+  // statistic is (3/1.5)²·(4/3)⁻¹ = 3 with df = 1
+  // (Wilson-Hilferty p ≈ 0.0793 against the exact 0.0833).
+  // Constraining beta0 = 0 instead leaves zero residuals, so the
+  // score vanishes and the statistic is exactly 0 with p = 1
+  let y : Array[Double] = [2.0, 4.0, 2.0, 4.0, 2.0, 4.0]
+  let x : Array[Array[Double]] = [
+    [1.0, 1.0],
+    [1.0, 2.0],
+    [1.0, 1.0],
+    [1.0, 2.0],
+    [1.0, 1.0],
+    [1.0, 2.0],
+  ]
+  let groups : Array[Int32] = [1, 1, 2, 2, 3, 3]
+  match @src.sm_gee_score_test(y, x, groups, lhs=[[0.0, 1.0]], rhs=[0.0]) {
+    Some((stat, df, pv)) => {
+      assert_true((stat - 3.0).abs() < 1.0e-8)
+      assert_true(df == 1)
+      assert_true((pv - 0.07933).abs() < 1.0e-4)
+    }
+    None => assert_true(false)
+  }
+  // a perfect fit (y = 2·x1 exactly, zero residuals) makes the
+  // Pearson scale vanish, so the teaching port rejects the degenerate
+  // score test outright — the official block algebra would carry 0/0
+  // through with no defined limit
+  assert_true(
+    @src.sm_gee_score_test(y, x, groups, lhs=[[1.0, 0.0]], rhs=[0.0]) is None,
+  )
+  // dependent lhs rows and unsupported working structures are
+  // rejected
+  assert_true(
+    @src.sm_gee_score_test(y, x, groups, lhs=[[1.0, 0.0], [2.0, 0.0]], rhs=[
+      0.0, 0.0,
+    ])
+    is None,
+  )
+  assert_true(
+    @src.sm_gee_score_test(
+      y,
+      x,
+      groups,
+      lhs=[[0.0, 1.0]],
+      rhs=[0.0],
+      working=Unstructured,
+    )
+    is None,
+  )
+  // the Ar1 path shares the same machinery and the same degenerate
+  // zero-residual rejection on this data
+  assert_true(
+    @src.sm_gee_score_test(
+      y,
+      x,
+      groups,
+      lhs=[[1.0, 0.0]],
+      rhs=[0.0],
+      working=Ar1,
+    )
+    is None,
+  )
+}
