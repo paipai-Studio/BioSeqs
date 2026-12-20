@@ -55,6 +55,20 @@ pub(all) struct SmGeeFamilyResult {
   /// intercept column first: vcomp[0] is the residual component);
   /// empty unless working=Nested
   vcomp : Array[Double]
+  /// Unstructured free-correlation table (within-cluster position
+  /// pairs averaged over the clusters); empty unless working=
+  /// Unstructured — carried so downstream consumers (the score test's
+  /// full-space assemble) can rebuild the exact association state of
+  /// the fit, mirroring the official results object that holds the
+  /// fitted cov_struct instance
+  alpha_pos : Array[Array[Double]]
+  /// Stationary per-lag correlation table; empty unless
+  /// working=Stationary (same downstream purpose as alpha_pos)
+  alpha_lag : Array[Double]
+  /// Nested associated scale Σr²/(N−p) from the variance-component
+  /// estimation (1.0 for the other structures; it differs from the
+  /// Gaussian Pearson scale by the estimate_scale N factor)
+  nest_scale : Double
   /// iteration count of the working-correlation loop
   n_iter : Int32
 }
@@ -805,6 +819,9 @@ pub fn sm_gee_fit_family(
     bse_robust,
     bse_bc0,
     vcomp,
+    alpha_pos,
+    alpha_lag,
+    nest_scale,
     n_iter,
   })
 }

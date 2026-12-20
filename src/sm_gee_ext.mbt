@@ -499,6 +499,7 @@ pub fn sm_gee_score_test(
   exposure~ : Array[Double]? = None,
   weights~ : Array[Double]? = None,
   time~ : Array[Double]? = None,
+  dep_data~ : Array[Array[Int32]]? = None,
 ) -> (Double, Int32, Double)? {
   let n = y.length()
   if n == 0 || x.length() != n || groups.length() != n {
@@ -517,10 +518,11 @@ pub fn sm_gee_score_test(
   if q < 1 || rhs.length() != q || q > p {
     return None
   }
-  match working {
-    Independence | Exchangeable | Ar1 => ()
-    _ => return None
-  }
+  // all seven working structures are supported (the official
+  // score_test puts no cov_struct restriction on the block algebra —
+  // the association state travels inside the fitted results object);
+  // the GlobalOddsRatio family check and the Nested dep_data
+  // validation happen inside the reduced fit below
   // offset/exposure base
   let off = Array::make(n, 0.0)
   match offset {
@@ -591,7 +593,9 @@ pub fn sm_gee_score_test(
     }
     xr.push(row)
   }
-  // constrained fit on the complement
+  // constrained fit on the complement (the association state travels
+  // back through the results object exactly as the official
+  // cov_struct_save/restore does)
   let red = match
     sm_gee_fit_family(
       y,
@@ -604,6 +608,7 @@ pub fn sm_gee_score_test(
       offset=Some(off),
       weights=Some(w),
       time~,
+      dep_data~,
     ) {
     Some(v) => v
     None => return None
@@ -633,10 +638,37 @@ pub fn sm_gee_score_test(
     mean0[a] = red.beta[a]
   }
   let clusters = sm_gee_clusters(groups)
-  let alpha_of = sm_gee_alpha_lookup(working, red.alpha, [], [], [], 0.0, [], [])
+  // rebuild the exact association state of the constrained fit
+  // (scalar alpha plus the Unstructured/Stationary tables, the Nested
+  // variance components with their associated scale and the nesting
+  // labels) — the official score_test uses the fitted cov_struct
+  // instance in place
+  let dep_used = match dep_data {
+    Some(v) => v
+    None => []
+  }
+  let alpha_of = sm_gee_alpha_lookup(
+    working,
+    red.alpha,
+    red.alpha_pos,
+    red.alpha_lag,
+    red.vcomp,
+    red.nest_scale,
+    dep_used,
+    clusters,
+  )
   let (ncov1, score, cmat) = match
     sm_gee_glm_assemble(
-      xf, y, clusters, mean0, alpha_of, working, family, off, w,
+      xf,
+      y,
+      clusters,
+      mean0,
+      alpha_of,
+      working,
+      family,
+      off,
+      w,
+      gor_or=red.alpha,
     ) {
     Some(v) => v
     None => return None

@@ -543,15 +543,22 @@ test "sm_gee_score_test_hand" {
   assert_true(
     @src.sm_gee_score_test(y, x, groups, lhs=[[1.0, 0.0]], rhs=[0.0]) is None,
   )
-  // dependent lhs rows and unsupported working structures are
-  // rejected
+  // dependent lhs rows are rejected
   assert_true(
     @src.sm_gee_score_test(y, x, groups, lhs=[[1.0, 0.0], [2.0, 0.0]], rhs=[
       0.0, 0.0,
     ])
     is None,
   )
-  assert_true(
+  // Unstructured is now supported (the association state travels
+  // through the results object as the official cov_struct does): the
+  // reduced fit puts the alternating residuals through the free
+  // correlation table alpha = −1, whose singular working matrix is
+  // recovered by the solve-side projection; the block algebra then
+  // collapses to scov = B22 = 4/3 (the cluster x1 score vanishes) and
+  // the statistic is (3/1.5)²·(4/3)⁻¹ = 3 exactly, with the exact
+  // upper tail pv = erfc(√1.5)
+  match
     @src.sm_gee_score_test(
       y,
       x,
@@ -559,9 +566,14 @@ test "sm_gee_score_test_hand" {
       lhs=[[0.0, 1.0]],
       rhs=[0.0],
       working=Unstructured,
-    )
-    is None,
-  )
+    ) {
+    Some((stat, df, pv)) => {
+      assert_true((stat - 3.0).abs() < 1.0e-9)
+      assert_true(df == 1)
+      assert_true((pv - 0.0832645166634173).abs() < 1.0e-9)
+    }
+    None => assert_true(false)
+  }
   // the Ar1 path shares the same machinery and the same degenerate
   // zero-residual rejection on this data
   assert_true(
@@ -839,6 +851,88 @@ test "sm_gee_score_test_rank_deficient" {
       [1, 1, 2, 2, 3, 3],
       lhs=[[0.0, 0.0], [0.0, 0.0]],
       rhs=[0.0, 0.0],
+    )
+    is None,
+  )
+}
+
+///|
+test "sm_gee_score_test_all_structures" {
+  // the score test supports every working structure (the official
+  // score_test puts no cov_struct restriction on the block algebra —
+  // the association state travels inside the fitted results object,
+  // mirrored here by the alpha_pos/alpha_lag/vcomp/nest_scale fields)
+  // GlobalOddsRatio on alternating binary data with the slope
+  // constrained to zero: the zero-cell crude OR resets dep_params to
+  // 1, the projected working covariance collapses to an
+  // independence-like solve with w-scaled residuals, the cluster x1
+  // score is 0.25·(1·(−50)+2·50) = 12.5 so cmat = [[0,0],[0,468.75]]
+  // and score[1] = −37.5, giving stat = 37.5²/468.75 = 3 at df = 1
+  match
+    @src.sm_gee_score_test(
+      [1.0, 0.0, 1.0, 0.0, 1.0, 0.0],
+      [[1.0, 1.0], [1.0, 2.0], [1.0, 1.0], [1.0, 2.0], [1.0, 1.0], [1.0, 2.0]],
+      [1, 1, 2, 2, 3, 3],
+      lhs=[[0.0, 1.0]],
+      rhs=[0.0],
+      family=Binomial,
+      working=GlobalOddsRatio,
+    ) {
+    Some((stat, df, pv)) => {
+      assert_true((stat - 3.0).abs() < 1.0e-8)
+      assert_true(df == 1)
+      assert_true((pv - 0.0832645166634173).abs() < 1.0e-9)
+    }
+    None => assert_true(false)
+  }
+  // Nested on the orthogonal panel design with single-level labels:
+  // the variance components travel through the results object and the
+  // statistic stays finite with the exact-CDF p-value
+  match
+    @src.sm_gee_score_test(
+      [1.0, 2.5, 3.5, 2.0, 3.4, 4.6],
+      [[1.0, 1.0], [1.0, 2.0], [1.0, 3.0], [1.0, 1.0], [1.0, 2.0], [1.0, 3.0]],
+      [1, 1, 1, 2, 2, 2],
+      lhs=[[0.0, 1.0]],
+      rhs=[0.0],
+      working=Nested,
+      dep_data=Some([[1], [1], [2], [2], [1], [1]]),
+    ) {
+    Some((stat, df, pv)) => {
+      assert_true((stat - 1.9727770992911307).abs() < 1.0e-9)
+      assert_true(df == 1)
+      assert_true((pv - 0.16015339683652896).abs() < 1.0e-9)
+    }
+    None => assert_true(false)
+  }
+  // Stationary: same machinery with the per-lag table
+  match
+    @src.sm_gee_score_test(
+      [1.0, 2.5, 3.5, 2.0, 3.4, 4.6],
+      [[1.0, 1.0], [1.0, 2.0], [1.0, 3.0], [1.0, 1.0], [1.0, 2.0], [1.0, 3.0]],
+      [1, 1, 1, 2, 2, 2],
+      lhs=[[0.0, 1.0]],
+      rhs=[0.0],
+      working=Stationary,
+    ) {
+    Some((stat, df, pv)) => {
+      assert_true((stat - 0.012967007281974322).abs() < 1.0e-9)
+      assert_true(df == 1)
+      assert_true((pv - 0.9093386531437314).abs() < 1.0e-9)
+    }
+    None => assert_true(false)
+  }
+  // a q = p constraint would leave a zero-column reduced design (the
+  // official reduced exog has no columns either) and is rejected
+  assert_true(
+    @src.sm_gee_score_test(
+      [1.0, 0.0, 1.0, 0.0, 1.0, 0.0],
+      [[1.0], [1.0], [1.0], [1.0], [1.0], [1.0]],
+      [1, 1, 2, 2, 3, 3],
+      lhs=[[1.0]],
+      rhs=[0.0],
+      family=Binomial,
+      working=GlobalOddsRatio,
     )
     is None,
   )
