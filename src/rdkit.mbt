@@ -310,8 +310,24 @@ pub fn parse_smiles(smiles : String) -> Molecule {
     let ci = c.to_int()
     if mol_is_upper(c) || mol_is_lower(c) || ci == 91 {
       let (symbol, aromatic, len) = mol_parse_element(smiles, i)
+      let mut atom_charge = 0
+      if ci == 91 {
+        // bracket atom: scan the remaining bracket content for charges
+        // ([N+], [O-], [N+2] — teaching approximation of the official
+        // charge grammar)
+        let mut j = i + len
+        while j < n && smiles.unsafe_get(j).to_int() != 93 {
+          let cc = smiles.unsafe_get(j).to_int()
+          if cc == 43 {
+            atom_charge += 1
+          } else if cc == 45 {
+            atom_charge -= 1
+          }
+          j = j + 1
+        }
+      }
       let atom_idx = atoms.length()
-      atoms.push(MolAtom::{ symbol, charge: 0, aromatic, })
+      atoms.push(MolAtom::{ symbol, charge: atom_charge, aromatic, })
       if prev >= 0 {
         bonds.push(MolBond::{ from: prev, to: atom_idx, order: pending_order, })
       }
@@ -936,9 +952,16 @@ fn mol_smiles_dfs(
       }
     }
   }
-  // Visit first child inline, rest as branches
+  // Visit first child inline, rest as branches. Children visited by
+  // an earlier sibling's recursion (closures in cyclic molecules) are
+  // skipped entirely — the empty branches they would otherwise
+  // produce render as invalid "()" in the SMILES output.
+  let mut emitted = 0
   for i = 0; i < unvisited.length(); i = i + 1 {
-    if i > 0 {
+    if visited[unvisited[i]] {
+      continue
+    }
+    if emitted > 0 {
       result.write_string("(")
     }
     mol_smiles_dfs(
@@ -951,9 +974,10 @@ fn mol_smiles_dfs(
       ring_map,
       result,
     )
-    if i > 0 {
+    if emitted > 0 {
       result.write_string(")")
     }
+    emitted += 1
   }
 }
 

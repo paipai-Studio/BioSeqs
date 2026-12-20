@@ -684,6 +684,17 @@ MD 轨迹分析另提供与 MDAnalysis 的 Python 对拍基准：`test/python/md
 
 ---
 
+## RDKit 化学信息学 API
+
+BioSeqs 的 `rdkit_*` 化学信息学层（RDKit master 官方语义对齐）：既有 30 余个 `rdkit_*` 模块覆盖 SMILES 解析与教学级 canonical（`rdkit.mbt`/`rdkit_canonical.mbt`）、BRICS/RECAP 分解、Butina 聚类、分子指纹（`rdkit_path_fp.mbt`/`rdkit_fp_identifiers.mbt`/`rdkit_vsa.mbt`）、描述符与拓扑指数（`rdkit_topo_indices.mbt`/`rdkit_desc_ext.mbt`）、药物过滤与 PAINS（`rdkit_drug_filters.mbt`/`rdkit_pains.mbt`）、Gasteiger 电荷、QED/SA score、分子标准化、R-group/MMP/反应枚举、3D 构象与叠合等；本批新增以下内容（官方源码核对：rdFMCS.cpp / hashfunctions.cpp + nmmolhash.h + mf.h / catch_tests.cpp / Gobbi_Pharm2D.py + SigFactory.py + Utils.py）：
+
+- **rdFMCS 多分子最大公共子结构** | `Chem.rdFMCS.FindMCS` | `rdkit_fmcs.mbt` 的 `rdkit_find_mcs`：默认 maximize_bonds=true、timeout_steps 步数预算（超时置 canceled 并返回当前最优）、atom_compare="elements"（elements/ring/examples/any 四种）、bond_compare="order"（order/single/any 三种）、ring_matches_ring_only/complete_rings_only 开关；实现为锚点对枚举 + 贪心 BFS 单射扩展（used 双侧封锁）+ Kertész 迭代剥离环判定；返回 RdkitMcsResult（num_atoms/num_bonds/canceled）。教学级声明：贪心搜索不保证全局最优、smartsString 模板串未输出
+- **MolHash 分子哈希** | `rdkit.Chem.MolHash` | `rdkit_molhash.mbt` 的 `rdkit_mol_hash`：官方 17 种 HashFunction 实现 14 种——CanonicalSmiles/MolFormula（Hill 体系）/AtomBondCounts/NetCharge/DegreeVector/SmallWorldIndexBR·BRL/ArthorSubstructureOrder/AnonymousGraph/ElementGraph/MurckoScaffold/ExtendedMurcko/Mesomer/RedoxPair/HetAtomTautomer·Protomer；锚值取自官方 catch_tests.cpp（om=C1CCCC(O)C1c1ccnc(OC)c1 → "15,16"/"B16R2L9"/"0,4,9,2"/"000f001001000c000300005f000000"/"C12H17NO2"）。教学级近似：季铵 N 的 MolFormula 推导 1 个 H（官方 15 个）、Canonical 类复用教学级 Morgan 排序（非官方 canonical ranking）、v2 tautomer 与 Regioisomer 未实现
+- **Gobbi 2D 药效团指纹** | `rdkit.Chem.Pharm2D` | `rdkit_pharm2d.mbt` 的 `rdkit_gobbi_pharm2d`：官方 Gobbi_Pharm2D.py 默认 signature——8 特征族（AG/AR/BG/HA/HD/LH/RR/X）、距离 bins [(2,3),(3,4),(4,5),(5,6),(6,7),(7,8),(8,100)]、2/3 点组合；bit 布局对齐 SigFactory（start 表 + CountUpTo 组合偏移 × nScaffolds + bin 索引，Python 仲裁 nScaff3=331、乙醇 sigSize=39972、bits=[161,189]）；`rdkit_pharm2d_order_triangle` 移植官方 Utils.py 的 OrderTriangle（含官方 doctest）与 GetPossibleScaffolds 三角不等式剪枝。教学级近似：HA 氢键受体的原子智能化为教学规则
+- **MolFragmentToSmiles 子结构 SMILES** | `rdkit.Chem.MolFragmentToSmiles` | `rdkit_canonical.mbt` 的 `rdkit_mol_fragment_to_smiles`：子图诱导规范输出（两端都在子集内的键保留）、越界索引返回 None、空选择返回空串。教学级声明：canonical 排序用项目自有 Morgan 序（氧优先）而非官方 canonical ranking
+
+---
+
 ## 已知精度降级与限制
 
 以下为当前实现的有意取舍，规划或对接时需按此评估：
@@ -885,7 +896,7 @@ MD 轨迹分析另提供与 MDAnalysis 的 Python 对拍基准：`test/python/md
 ```
 IvanAXu/BioSeqs/
 ├── moon.mod                          # 模块配置 (name="IvanAXu/BioSeqs", version=0.1.16)
-├── src/                              # 源代码（1424 个 .mbt 模块）
+├── src/                              # 源代码（1427 个 .mbt 模块）
 │   ├── seq.mbt                       # Bio.Seq 序列对象
 │   ├── seqio.mbt / fasta_io.mbt / ... # 序列 I/O（30+ 种格式）
 │   ├── alignment.mbt / align_*.mbt   # 比对算法 + 20+ 种比对格式严格 API
@@ -971,7 +982,7 @@ IvanAXu/BioSeqs/
 │   ├── hla_typing_demo/ / sv_caller_demo/ # 第十阶段 K 系列（HLA 分型：参考序列库→读取比对→GL String 闭环；SV 检测：CIGAR/SA tag→DEL/INS/DUP/INV/BND→深度置信度闭环）
 │   └── ... （更多 examples/*_demo/）
 ├── test/
-│   ├── moonbit/                      # MoonBit 单元测试（1030 个测试文件，19153 用例）
+│   ├── moonbit/                      # MoonBit 单元测试（1031 个测试文件，19162 用例）
 │   │   ├── bio_seq_test.mbt / seqio_wb_test.mbt / ...
 │   │   ├── alignment_test.mbt / pdb_test.mbt / phylo_test.mbt / ...
 │   │   ├── deseq2_test.mbt / rankprod_test.mbt / seurat_test.mbt / scran_test.mbt / ...
@@ -1008,7 +1019,7 @@ IvanAXu/BioSeqs/
 
 ```bash
 moon build                                              # ✅ 成功
-moon test                                               # ✅ 19153 个测试全部通过（test/moonbit 包）
+moon test                                               # ✅ 19162 个测试全部通过（test/moonbit 包）
 ```
 
 ---
@@ -1043,7 +1054,7 @@ moon test                                               # ✅ 19153 个测试全
 ```bash
 moon build                              # 构建项目（默认 wasm-gc）
 moon build --target native              # 指定后端构建
-moon test                               # 运行全部测试 (19153 个测试用例，test/moonbit 包)
+moon test                               # 运行全部测试 (19162 个测试用例，test/moonbit 包)
 moon test --target native               # 指定后端运行测试
 ```
 

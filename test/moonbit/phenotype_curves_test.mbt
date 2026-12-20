@@ -285,13 +285,9 @@ test "ram_plot_svg_glycine_proline" {
   let svg_g = @src.ram_plot_svg([], kind="glycine")
   assert_true(svg_g.contains("gly-open"))
   let svg_p = @src.ram_plot_svg([], kind="proline")
-  println(
-    "DBG proline svg len=\{svg_p.length()} title=\{svg_p.split("\n").collect()[1].to_owned()}",
-  )
   assert_true(svg_p.contains("pro"))
   // 未知 kind 回退 general
   let svg_def = @src.ram_plot_svg([], kind="weird")
-  println("DBG svg_def title=\{svg_def.split("\n").collect()[1].to_owned()}")
   assert_true(svg_def.contains("general"))
 }
 
