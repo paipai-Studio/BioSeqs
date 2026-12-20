@@ -341,49 +341,116 @@ fn sm_gee_gor_crude_or(
 }
 
 ///|
-/// Gram-Schmidt orthogonal basis of R^p split into the row space of
-/// `lhs` and its orthogonal complement (teaching level against the
-/// official `ParameterConstraint` truncated SVD): the vectors of lhs
-/// are orthogonalized first (they must be linearly independent),
-/// then the standard basis vectors fill the complement. Returns
-/// (comp, rows) where comp holds p−q unit vectors spanning row(lhs)ᶜ
-/// and rows holds q unit vectors spanning row(lhs); None when lhs is
-/// rank deficient.
-fn sm_gee_orth_basis(
+/// Orthogonal split of R^p into the row space of `lhs` and its
+/// complement, with a particular solution of the underdetermined
+/// system Lβ = R (teaching port of the official `ParameterConstraint`).
+/// The official code factorizes lhs.T with a full SVD, splits lhs_u
+/// into lhs1 = U[:, :q] and lhs0 = U[:, q:], and builds
+/// param0 = lhs1·(lhs_vt·rhs / lhs_s) — the factorization always
+/// succeeds (no full-row-rank requirement) but for a rank-deficient L
+/// the division by a zero singular value makes the official param0
+/// undefined (inf/NaN); the teaching port keeps the always-succeeds
+/// split through the eigen decomposition of L·Lᵀ (the left singular
+/// vectors of lhs.T are the eigenvectors of L·Lᵀ) and repairs the
+/// param0 to the minimum-norm solution L⁺R on the effective rank r
+/// (the mathematically correct answer for the official intent, the
+/// upstream NaN documented). Returns (comp, rows, param0, r) where
+/// comp holds p−r unit vectors spanning row(lhs)ᶜ, rows holds r unit
+/// vectors spanning row(lhs) (r ≤ q), param0 satisfies
+/// L·param0 = P_row(rhs) and r is the effective constraint rank;
+/// None for degenerate inputs.
+fn sm_gee_constraint_basis(
   lhs : Array[Array[Double]],
   p : Int32,
-) -> (Array[Array[Double]], Array[Array[Double]])? {
+  rhs : Array[Double],
+) -> (Array[Array[Double]], Array[Array[Double]], Array[Double], Int32)? {
   let q = lhs.length()
   for row in lhs {
     if row.length() != p {
       return None
     }
   }
-  let basis : Array[Array[Double]] = []
-  let mut in_row_space = 0
-  // candidates: the lhs rows first, then the standard basis
-  for cand_idx in 0..<(q + p) {
-    if basis.length() == p {
+  // L·Lᵀ (q×q symmetric): its eigenvectors are the left singular
+  // vectors of lhs.T and its eigenvalues the squared singular values
+  let llt = sq_mat(q, q, 0.0)
+  for a in 0..<q {
+    for b in 0..<q {
+      let mut acc = 0.0
+      for t in 0..<p {
+        acc += lhs[a][t] * lhs[b][t]
+      }
+      llt[a][b] = acc
+    }
+  }
+  let (lam, u) = rop_jacobi_eigen(llt)
+  // effective rank: eigenvalues above a relative tolerance
+  let lam_max = if lam.length() > 0 { lam[0] } else { 0.0 }
+  let mut r = 0
+  for i in 0..<q {
+    if lam[i] > lam_max * 1.0e-10 {
+      r += 1
+    }
+  }
+  if r == 0 {
+    return None
+  }
+  // row-space orthonormal basis: v_i = Lᵀ·u_i / s_i (right singular
+  // vectors of lhs.T, unit vectors in R^p)
+  let rows : Array[Array[Double]] = Array(capacity=r)
+  for i in 0..<r {
+    let s = lam[i].sqrt()
+    let v = Array::make(p, 0.0)
+    for a in 0..<p {
+      let mut acc = 0.0
+      for b in 0..<q {
+        acc += lhs[b][a] * u[b][i]
+      }
+      v[a] = acc / s
+    }
+    rows.push(v)
+  }
+  // minimum-norm particular solution param0 = Lᵀ·c with
+  // c = Σ_i u_i·(u_i·rhs)/λ_i (the pseudo-inverse L⁺R; the official
+  // code divides by lhs_s including zero singular values and carries
+  // inf/NaN through)
+  let c = Array::make(q, 0.0)
+  for i in 0..<r {
+    let mut u_rhs = 0.0
+    for b in 0..<q {
+      u_rhs += u[b][i] * rhs[b]
+    }
+    let coef = u_rhs / lam[i]
+    for b in 0..<q {
+      c[b] += u[b][i] * coef
+    }
+  }
+  let param0 = Array::make(p, 0.0)
+  for a in 0..<p {
+    let mut acc = 0.0
+    for b in 0..<q {
+      acc += lhs[b][a] * c[b]
+    }
+    param0[a] = acc
+  }
+  // complement basis: the standard basis vectors orthogonalized
+  // against the row space, filling p−r directions (the q−r vanishing
+  // eigenvectors of L·Lᵀ already lie in the complement but the
+  // standard basis sweep is simpler and reaches all of them)
+  let comp : Array[Array[Double]] = Array(capacity=p - r)
+  let mut taken = 0
+  for cand_idx in 0..<p {
+    if taken == p - r {
       break
     }
-    let v = if cand_idx < q {
-      let tmp = []
+    let v = Array::make(p, 0.0)
+    v[cand_idx] = 1.0
+    for b in rows {
+      let mut d = 0.0
       for a in 0..<p {
-        tmp.push(lhs[cand_idx][a])
-      }
-      tmp
-    } else {
-      let e = Array::make(p, 0.0)
-      e[cand_idx - q] = 1.0
-      e
-    }
-    for b in basis {
-      let mut dot = 0.0
-      for a in 0..<p {
-        dot += v[a] * b[a]
+        d += v[a] * b[a]
       }
       for a in 0..<p {
-        v[a] -= dot * b[a]
+        v[a] -= d * b[a]
       }
     }
     let mut norm = 0.0
@@ -395,31 +462,14 @@ fn sm_gee_orth_basis(
       for a in 0..<p {
         v[a] /= norm
       }
-      basis.push(v)
-      if cand_idx < q {
-        in_row_space += 1
-      }
-    } else if cand_idx < q {
-      // a dependent lhs row: the official SVD would still produce q
-      // directions; the teaching port requires full row rank
-      return None
+      comp.push(v)
+      taken += 1
     }
   }
-  if basis.length() != p || in_row_space != q {
+  if taken != p - r {
     return None
   }
-  // the lhs rows enter the Gram-Schmidt first, so the row-space
-  // vectors occupy basis[0..q] and the complement fills basis[q..p]
-  let rows : Array[Array[Double]] = Array(capacity=q)
-  let comp : Array[Array[Double]] = Array(capacity=p - q)
-  for idx in 0..<p {
-    if idx < q {
-      rows.push(basis[idx])
-    } else {
-      comp.push(basis[idx])
-    }
-  }
-  Some((comp, rows))
+  Some((comp, rows, param0, r))
 }
 
 ///|
@@ -512,41 +562,12 @@ pub fn sm_gee_score_test(
       }
     None => Array::make(n, 1.0)
   }
-  // orthogonal split of R^p
-  let (comp, rows) = match sm_gee_orth_basis(lhs, p) {
+  // orthogonal split of R^p with the minimum-norm particular solution
+  // (effective rank r; the official full SVD also needs no rank
+  // requirement but its param0 divides by zero singular values)
+  let (comp, rows, param0, r) = match sm_gee_constraint_basis(lhs, p, rhs) {
     Some(v) => v
     None => return None
-  }
-  // minimum-norm solution of Lβ = R: param0 = L'(LL')⁻¹R
-  let llt = sq_mat(q, q, 0.0)
-  for a in 0..<q {
-    for b in 0..<q {
-      let mut s = 0.0
-      for t in 0..<p {
-        s += lhs[a][t] * lhs[b][t]
-      }
-      llt[a][b] = s
-    }
-  }
-  let llt_inv = match sm_mat_inv(llt) {
-    Some(v) => v
-    None => return None
-  }
-  let z = Array::make(q, 0.0)
-  for a in 0..<q {
-    let mut s = 0.0
-    for b in 0..<q {
-      s += llt_inv[a][b] * rhs[b]
-    }
-    z[a] = s
-  }
-  let param0 = Array::make(p, 0.0)
-  for a in 0..<p {
-    let mut s = 0.0
-    for b in 0..<q {
-      s += lhs[b][a] * z[b]
-    }
-    param0[a] = s
   }
   for i in 0..<n {
     let mut s = 0.0
@@ -555,8 +576,9 @@ pub fn sm_gee_score_test(
     }
     off[i] += s
   }
-  // reduced design X·comp
-  let pr = p - q
+  // reduced design X·comp (p−r columns; the official lhs0 carries
+  // p−q columns and turns NaN under a rank-deficient L)
+  let pr = p - r
   let xr : Array[Array[Double]] = []
   for i in 0..<n {
     let row = Array::make(pr, 0.0)
@@ -597,7 +619,7 @@ pub fn sm_gee_score_test(
       }
       row[c] = s
     }
-    for c in 0..<q {
+    for c in 0..<r {
       let mut s = 0.0
       for a in 0..<p {
         s += x[i][a] * rows[c][a]
@@ -648,17 +670,17 @@ pub fn sm_gee_score_test(
     Some(v) => v
     None => return None
   }
-  let score2 = Array::make(q, 0.0)
-  for c in 0..<q {
+  let score2 = Array::make(r, 0.0)
+  for c in 0..<r {
     score2[c] = score[pr + c] / scale
   }
   let amat_11 = sq_mat(pr, pr, 0.0)
-  let amat_12 = sq_mat(pr, q, 0.0)
+  let amat_12 = sq_mat(pr, r, 0.0)
   for a in 0..<pr {
     for b in 0..<pr {
       amat_11[a][b] = ncov_inv[a][b]
     }
-    for b in 0..<q {
+    for b in 0..<r {
       amat_12[a][b] = ncov_inv[a][pr + b]
     }
   }
@@ -667,38 +689,38 @@ pub fn sm_gee_score_test(
     None => return None
   }
   let bmat_11 = sq_mat(pr, pr, 0.0)
-  let bmat_12 = sq_mat(pr, q, 0.0)
-  let bmat_22 = sq_mat(q, q, 0.0)
+  let bmat_12 = sq_mat(pr, r, 0.0)
+  let bmat_22 = sq_mat(r, r, 0.0)
   for a in 0..<pr {
     for b in 0..<pr {
       bmat_11[a][b] = cmat[a][b] / (scale * scale)
     }
-    for b in 0..<q {
+    for b in 0..<r {
       bmat_12[a][b] = cmat[a][pr + b] / (scale * scale)
     }
   }
-  for a in 0..<q {
-    for b in 0..<q {
+  for a in 0..<r {
+    for b in 0..<r {
       bmat_22[a][b] = cmat[pr + a][pr + b] / (scale * scale)
     }
   }
   // score_cov = B22 − A12'(A11⁻¹B12) − B12'(A11⁻¹A12)
   //          + A12'(A11⁻¹B11)(A11⁻¹A12)
-  let a12t = sq_mat(q, pr, 0.0)
-  for a in 0..<q {
+  let a12t = sq_mat(r, pr, 0.0)
+  for a in 0..<r {
     for b in 0..<pr {
       a12t[a][b] = amat_12[b][a]
     }
   }
-  let b12t = sq_mat(q, pr, 0.0)
-  for a in 0..<q {
+  let b12t = sq_mat(r, pr, 0.0)
+  for a in 0..<r {
     for b in 0..<pr {
       b12t[a][b] = bmat_12[b][a]
     }
   }
-  let s1 = sq_mat(pr, q, 0.0)
+  let s1 = sq_mat(pr, r, 0.0)
   for a in 0..<pr {
-    for b in 0..<q {
+    for b in 0..<r {
       let mut s = 0.0
       for c in 0..<pr {
         s += amat_11_inv[a][c] * bmat_12[c][b]
@@ -706,9 +728,9 @@ pub fn sm_gee_score_test(
       s1[a][b] = s
     }
   }
-  let s2 = sq_mat(pr, q, 0.0)
+  let s2 = sq_mat(pr, r, 0.0)
   for a in 0..<pr {
-    for b in 0..<q {
+    for b in 0..<r {
       let mut s = 0.0
       for c in 0..<pr {
         s += amat_11_inv[a][c] * amat_12[c][b]
@@ -726,9 +748,9 @@ pub fn sm_gee_score_test(
       s3[a][b] = s
     }
   }
-  let s4 = sq_mat(pr, q, 0.0)
+  let s4 = sq_mat(pr, r, 0.0)
   for a in 0..<pr {
-    for b in 0..<q {
+    for b in 0..<r {
       let mut s = 0.0
       for c in 0..<pr {
         s += s3[a][c] * s2[c][b]
@@ -736,9 +758,9 @@ pub fn sm_gee_score_test(
       s4[a][b] = s
     }
   }
-  let scov = sq_mat(q, q, 0.0)
-  for a in 0..<q {
-    for b in 0..<q {
+  let scov = sq_mat(r, r, 0.0)
+  for a in 0..<r {
+    for b in 0..<r {
       let mut s = bmat_22[a][b]
       let mut neg = 0.0
       for c in 0..<pr {
@@ -763,9 +785,9 @@ pub fn sm_gee_score_test(
     None => return None
   }
   let mut stat = 0.0
-  for a in 0..<q {
+  for a in 0..<r {
     let mut s = 0.0
-    for b in 0..<q {
+    for b in 0..<r {
       s += scov_inv[a][b] * score2[b]
     }
     stat += score2[a] * s
@@ -773,8 +795,8 @@ pub fn sm_gee_score_test(
   if stat < 0.0 {
     stat = 0.0
   }
-  // official score_pvalue = 1 − chi2.cdf(stat, q): the exact upper
+  // official score_pvalue = 1 − chi2.cdf(stat, r): the exact upper
   // tail through the regularized upper incomplete gamma
-  let pv = tradeseq_adv_chi_square_q(q, stat)
-  Some((stat, q, pv))
+  let pv = tradeseq_adv_chi_square_q(r, stat)
+  Some((stat, r, pv))
 }

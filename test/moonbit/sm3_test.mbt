@@ -798,3 +798,48 @@ test "sm_gee_score_test_df2_exponential" {
     None => assert_true(false)
   }
 }
+
+///|
+test "sm_gee_score_test_rank_deficient" {
+  // rank-deficient L (two rows, rank 1): the constraint beta0 = 1
+  // through L=[[1,0],[2,0]], rhs=[1,2] — the minimum-norm particular
+  // solution is param0 = (1, 0) by hand (Lᵀ(LLᵀ)⁺R with LLᵀ =
+  // [[1,2],[2,4]] of eigenvalues (5, 0)), the official truncated SVD
+  // would divide by the zero singular value and carry NaN through.
+  // The reduced fit is (y−1) regressed on x: beta = 21/15 = 1.4
+  // exactly, so mu = (2.4, 3.8), the residuals are (−0.4, 0.2) per
+  // cluster, the weighted Pearson scale is 0.3, and the cluster score
+  // in the constrained direction x1 vanishes (−0.4+0.4 = 0) so every
+  // cross term of the block algebra vanishes and
+  // scov = B22 = 0.12/0.09 with score2 = −0.6/0.3 = −2, giving the
+  // statistic 4/1.333333 = 3 exactly at the effective rank df = 1
+  // (verified against an independent recomputation); the exact
+  // chi-square upper tail is erfc(√1.5) again
+  match
+    @src.sm_gee_score_test(
+      [2.0, 4.0, 2.0, 4.0, 2.0, 4.0],
+      [[1.0, 1.0], [1.0, 2.0], [1.0, 1.0], [1.0, 2.0], [1.0, 1.0], [1.0, 2.0]],
+      [1, 1, 2, 2, 3, 3],
+      lhs=[[1.0, 0.0], [2.0, 0.0]],
+      rhs=[1.0, 2.0],
+    ) {
+    Some((stat, df, pv)) => {
+      assert_true((stat - 3.0).abs() < 1.0e-8)
+      assert_true(df == 1)
+      assert_true((pv - 0.0832645166634173).abs() < 1.0e-9)
+    }
+    None => assert_true(false)
+  }
+  // an all-zero constraint direction (L = 0) has no effective rank
+  // and is rejected
+  assert_true(
+    @src.sm_gee_score_test(
+      [2.0, 4.0, 2.0, 4.0, 2.0, 4.0],
+      [[1.0, 1.0], [1.0, 2.0], [1.0, 1.0], [1.0, 2.0], [1.0, 1.0], [1.0, 2.0]],
+      [1, 1, 2, 2, 3, 3],
+      lhs=[[0.0, 0.0], [0.0, 0.0]],
+      rhs=[0.0, 0.0],
+    )
+    is None,
+  )
+}
