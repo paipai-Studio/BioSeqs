@@ -48,11 +48,17 @@
 ///   score_cov = B22 − A12'(A11⁻¹B12) − B12'(A11⁻¹A12)
 ///             + A12'(A11⁻¹B11)(A11⁻¹A12)
 ///   where A = ncov1⁻¹ blocks and B = cmat/scale² blocks of the
-///   full-transform design. The p-value uses the project's
-///   Wilson-Hilferty chi-square approximation (teaching level
-///   against the scipy exact CDF). Unstructured/Stationary/Nested/
-///   GlobalOddsRatio working structures are not supported here
-///   because their association state is not a scalar.
+///   full-transform design. The p-value is the exact upper tail
+///   `1 − chi2.cdf(stat, r)` through the regularized upper incomplete
+///   gamma (series / Lentz continued fraction). All seven working
+///   structures are supported: the association state of the
+///   constrained fit (scalar alpha, the Unstructured/Stationary
+///   tables, the Nested variance components with their scale and the
+///   nesting labels) travels through the results object into the
+///   full-space assemble, mirroring the official cov_struct_save/
+///   restore; `df` is the effective constraint rank r (q for a
+///   full-row-rank L) and a q = p constraint leaves a zero-column
+///   reduced design which is rejected.
 
 ///|
 /// Golden-section minimizer of a unimodal f on [a, b] (teaching level
@@ -480,9 +486,11 @@ fn sm_gee_constraint_basis(
 /// = minimum-norm solution of Lβ = R); the score statistic evaluates
 /// the unconstrained-space score at the expanded parameter vector
 /// through the official block formula with A = ncov1⁻¹ and
-/// B = cmat/scale². Supported working structures are Independence,
-/// Exchangeable and Ar1 (scalar association state); the chi-square
-/// p-value is the exact upper tail `1 − chi2.cdf(stat, q)` through
+/// B = cmat/scale². All seven working structures are supported — the
+/// association state of the constrained fit travels through the
+/// results object into the full-space assemble (the official
+/// cov_struct_save/restore semantics); the chi-square
+/// p-value is the exact upper tail `1 − chi2.cdf(stat, df)` through
 /// the regularized upper incomplete gamma (series / Lentz continued
 /// fraction). Returns (statistic, df, p_value).
 pub fn sm_gee_score_test(
