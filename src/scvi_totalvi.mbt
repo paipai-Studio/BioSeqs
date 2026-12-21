@@ -213,7 +213,10 @@ pub fn totalvi_organize_cite_seq(
 }
 
 ///|
-/// Train totalVI on CITE-seq data
+/// Train totalVI with real gradients (ScviAgTape reverse-mode AD + Adam):
+/// joint RNA (NB, softmax rates × library size) + protein (softplus
+/// foreground + learnable background mean, Poisson-grade NB with theta=1)
+/// reconstruction. Replaces the earlier random-perturbation pseudo-training.
 pub fn totalvi_train(
   model : TotalVIModel,
   rna : Array[Array[Double]],
@@ -221,35 +224,74 @@ pub fn totalvi_train(
   n_epochs : Int32,
 ) -> TotalVIModel {
   let m = model
-  for epoch in 0..<n_epochs {
-    let mut total_loss = 0.0
-    for i in 0..<rna.length() {
-      let z = totalvi_encode(m, rna[i], protein[i])
-      let rna_decoded = totalvi_decode_rna(m, z)
-      // RNA reconstruction loss
-      let mut rna_loss = 0.0
+  if rna.length() == 0 {
+    m.trained = true
+    return m
+  }
+  let n_cells = if rna.length() < protein.length() {
+    rna.length()
+  } else {
+    protein.length()
+  }
+  let theta = Array::make(m.n_rna_genes, 1.0)
+  // Adam moment buffers in model parameter registration order
+  let template = ScviAgTape::new()
+  ignore(template.matrix_param(m.rna_encoder_w))
+  ignore(template.vector_param(m.rna_encoder_b))
+  ignore(template.matrix_param(m.prot_encoder_w))
+  ignore(template.vector_param(m.prot_encoder_b))
+  ignore(template.matrix_param(m.latent_w))
+  ignore(template.vector_param(m.latent_b))
+  ignore(template.matrix_param(m.rna_decoder_w))
+  ignore(template.vector_param(m.rna_decoder_b))
+  ignore(template.matrix_param(m.prot_decoder_w))
+  ignore(template.vector_param(m.prot_decoder_b))
+  ignore(template.vector_param(m.prot_bg_mean))
+  let adam = scvi_adam_init(template, m.config.learning_rate)
+  for _epoch in 0..<n_epochs {
+    let t = ScviAgTape::new()
+    let rew = t.matrix_param(m.rna_encoder_w)
+    let reb = t.vector_param(m.rna_encoder_b)
+    let pew = t.matrix_param(m.prot_encoder_w)
+    let peb = t.vector_param(m.prot_encoder_b)
+    let lw = t.matrix_param(m.latent_w)
+    let lb = t.vector_param(m.latent_b)
+    let rdw = t.matrix_param(m.rna_decoder_w)
+    let rdb = t.vector_param(m.rna_decoder_b)
+    let pdw = t.matrix_param(m.prot_decoder_w)
+    let pdb = t.vector_param(m.prot_decoder_b)
+    let bg_id = t.vector_param(m.prot_bg_mean)
+    // 背景均值作为可微输入节点（vecs ID ≠ vals 节点空间）
+    let bg = t.param_vector(bg_id)
+    let mut total = t.leaf([0.0])
+    for i in 0..<n_cells {
+      let rna_in = t.leaf(rna[i])
+      let prot_in = t.leaf(protein[i])
+      let rna_hidden = t.relu(t.dense(rna_in, rew, reb))
+      let prot_hidden = t.relu(t.dense(prot_in, pew, peb))
+      let combined = t.concat(rna_hidden, prot_hidden)
+      let z = t.dense(combined, lw, lb)
+      // RNA: softmax rates × library size → NB NLL
+      let rates = t.softmax(t.dense(z, rdw, rdb))
       let lib = scvi_array_sum(rna[i])
-      for g in 0..<m.n_rna_genes {
-        let mu = rna_decoded[g] * lib
-        rna_loss += mu - rna[i][g] * @math.ln(mu + 0.0000000001)
-      }
-      // Protein reconstruction loss
-      let mut prot_loss = 0.0
-      let prot_fg = totalvi_decode_protein(m, z)
-      for p in 0..<m.n_proteins {
-        let mu = prot_fg[p] + m.prot_bg_mean[p]
-        prot_loss += mu - protein[i][p] * @math.ln(mu + 0.0000000001)
-      }
-      total_loss += rna_loss + prot_loss
+      let lib_size = if lib <= 0.0 { 1.0 } else { lib }
+      let mean_counts = t.scale(rates, lib_size)
+      let rna_nll = t.nb_nll(mean_counts, rna[i], theta)
+      // Protein: softplus foreground + background mean → NB NLL (theta=1,
+      // i.e. Poisson-grade counts on the background-corrected scale)
+      let fg = t.softplus(t.dense(z, pdw, pdb))
+      let prot_mu = t.add(fg, bg)
+      let prot_nll = t.nb_nll(
+        prot_mu,
+        protein[i],
+        Array::make(m.n_proteins, 1.0),
+      )
+      total = t.add(total, t.add(rna_nll, prot_nll))
     }
-    // Simple weight update
-    let lr = m.config.learning_rate
-    for j in 0..<m.rna_encoder_w.length() {
-      for k in 0..<m.rna_encoder_w[0].length() {
-        m.rna_encoder_w[j][k] += lr * scvi_rand(epoch * 700 + j * 50 + k) * 0.01
-      }
-    }
-    ignore(total_loss)
+    let loss = t.scale(total, 1.0 / n_cells.to_double())
+    t.backward(loss)
+    ignore(t.clip_grad_norm(5.0))
+    scvi_adam_step(t, adam)
   }
   m.trained = true
   m

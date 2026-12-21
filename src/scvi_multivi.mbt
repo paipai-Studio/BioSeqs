@@ -59,15 +59,16 @@ pub fn multivi_init(
   }
   {
     config,
-    rna_encoder_w: init_w(n_rna_genes, config.n_hidden),
+    // 第一维 = 输出维度（tape dense 与 matvec 语义：out[o] = Σ w[o][j]·x[j]）
+    rna_encoder_w: init_w(config.n_hidden, n_rna_genes),
     rna_encoder_b: init_b(config.n_hidden),
-    atac_encoder_w: init_w(n_atac_peaks, config.n_hidden),
+    atac_encoder_w: init_w(config.n_hidden, n_atac_peaks),
     atac_encoder_b: init_b(config.n_hidden),
-    latent_w: init_w(config.n_hidden * 2, config.n_latent),
+    latent_w: init_w(config.n_latent, config.n_hidden * 2),
     latent_b: init_b(config.n_latent),
-    rna_decoder_w: init_w(config.n_latent, n_rna_genes),
+    rna_decoder_w: init_w(n_rna_genes, config.n_latent),
     rna_decoder_b: init_b(n_rna_genes),
-    atac_decoder_w: init_w(config.n_latent, n_atac_peaks),
+    atac_decoder_w: init_w(n_atac_peaks, config.n_latent),
     atac_decoder_b: init_b(n_atac_peaks),
     n_rna_genes,
     n_atac_peaks,
@@ -203,7 +204,10 @@ pub fn multivi_organize_multiome(
 }
 
 ///|
-/// Train MULTIVI
+/// Train MULTIVI with real gradients (ScviAgTape reverse-mode AD + Adam):
+/// RNA (NB, softmax rates × library size) + ATAC (Bernoulli BCE) joint
+/// reconstruction through the shared latent space. Replaces the earlier
+/// random-perturbation pseudo-training.
 pub fn multivi_train(
   model : MultiVIModel,
   rna : Array[Array[Double]],
@@ -211,46 +215,87 @@ pub fn multivi_train(
   n_epochs : Int32,
 ) -> MultiVIModel {
   let m = model
-  for epoch in 0..<n_epochs {
-    let mut total_loss = 0.0
-    for i in 0..<rna.length() {
-      let z = multivi_encode(m, rna[i], atac[i])
-      // RNA reconstruction (NB)
-      let rna_decoded = multivi_decode_rna(m, z)
+  if rna.length() == 0 {
+    m.trained = true
+    return m
+  }
+  let n_cells = if rna.length() < atac.length() {
+    rna.length()
+  } else {
+    atac.length()
+  }
+  let theta = Array::make(m.n_rna_genes, 1.0)
+  // Adam moment buffers in model parameter registration order
+  let template = ScviAgTape::new()
+  ignore(template.matrix_param(m.rna_encoder_w))
+  ignore(template.vector_param(m.rna_encoder_b))
+  ignore(template.matrix_param(m.atac_encoder_w))
+  ignore(template.vector_param(m.atac_encoder_b))
+  ignore(template.matrix_param(m.latent_w))
+  ignore(template.vector_param(m.latent_b))
+  ignore(template.matrix_param(m.rna_decoder_w))
+  ignore(template.vector_param(m.rna_decoder_b))
+  ignore(template.matrix_param(m.atac_decoder_w))
+  ignore(template.vector_param(m.atac_decoder_b))
+  let adam = scvi_adam_init(template, m.config.learning_rate)
+  for _epoch in 0..<n_epochs {
+    let t = ScviAgTape::new()
+    let rew = t.matrix_param(m.rna_encoder_w)
+    let reb = t.vector_param(m.rna_encoder_b)
+    let aew = t.matrix_param(m.atac_encoder_w)
+    let aeb = t.vector_param(m.atac_encoder_b)
+    let lw = t.matrix_param(m.latent_w)
+    let lb = t.vector_param(m.latent_b)
+    let rdw = t.matrix_param(m.rna_decoder_w)
+    let rdb = t.vector_param(m.rna_decoder_b)
+    let adw = t.matrix_param(m.atac_decoder_w)
+    let adb = t.vector_param(m.atac_decoder_b)
+    let one = t.leaf(Array::make(m.n_atac_peaks, 1.0))
+    let mut total = t.leaf([0.0])
+    for i in 0..<n_cells {
+      let rna_in = t.leaf(rna[i])
+      let atac_in = t.leaf(atac[i])
+      let rna_hidden = t.relu(t.dense(rna_in, rew, reb))
+      let atac_hidden = t.relu(t.dense(atac_in, aew, aeb))
+      let combined = t.concat(rna_hidden, atac_hidden)
+      let z = t.dense(combined, lw, lb)
+      // RNA: NB reconstruction
+      let rates = t.softmax(t.dense(z, rdw, rdb))
       let lib = scvi_array_sum(rna[i])
-      let mut rna_loss = 0.0
-      for g in 0..<m.n_rna_genes {
-        let mu = rna_decoded[g] * lib
-        rna_loss += mu - rna[i][g] * @math.ln(mu + 0.0000000001)
-      }
-      // ATAC reconstruction (Bernoulli)
-      let atac_decoded = multivi_decode_atac(m, z)
-      let mut atac_loss = 0.0
-      for p in 0..<m.n_atac_peaks {
-        let p_ = atac_decoded[p]
-        let x = atac[i][p]
-        if x > 0.5 {
-          atac_loss += -@math.ln(p_ + 0.0000000001)
-        } else {
-          atac_loss += -@math.ln(1.0 - p_ + 0.0000000001)
-        }
-      }
-      total_loss += rna_loss + atac_loss
+      let lib_size = if lib <= 0.0 { 1.0 } else { lib }
+      let mean_counts = t.scale(rates, lib_size)
+      let rna_nll = t.nb_nll(mean_counts, rna[i], theta)
+      // ATAC: Bernoulli BCE
+      let probs = t.sigmoid(t.dense(z, adw, adb))
+      let xnode = t.leaf(atac[i])
+      let logp = t.log(probs)
+      let log1mp = t.log(t.sub(one, probs))
+      let bce = t.neg(
+        t.add(t.mul(xnode, logp), t.mul(t.sub(one, xnode), log1mp)),
+      )
+      total = t.add(total, t.add(rna_nll, bce))
     }
-    // Update weights
-    let lr = m.config.learning_rate
-    for j in 0..<m.rna_encoder_w.length() {
-      for k in 0..<m.rna_encoder_w[0].length() {
-        m.rna_encoder_w[j][k] += lr * scvi_rand(epoch * 600 + j * 40 + k) * 0.01
-      }
-    }
-    ignore(total_loss)
+    let loss = t.scale(total, 1.0 / n_cells.to_double())
+    t.backward(loss)
+    ignore(t.clip_grad_norm(5.0))
+    scvi_adam_step(t, adam)
   }
   m.trained = true
   m
 }
 
 ///|
+pub fn MultiVIConfig::new(
+  n_hidden : Int32,
+  n_latent : Int32,
+  learning_rate : Double,
+  max_epochs : Int32,
+) -> MultiVIConfig {
+  { n_hidden, n_latent, learning_rate, max_epochs, }
+}
+
+///|
+/// Official defaults (scvi-tools MULTIVI: lr=0.001, max_epochs=400).
 pub fn MultiVIConfig::default() -> MultiVIConfig {
-  { n_hidden: 0, n_latent: 0, learning_rate: 0.0, max_epochs: 0, }
+  { n_hidden: 128, n_latent: 10, learning_rate: 0.001, max_epochs: 400, }
 }
