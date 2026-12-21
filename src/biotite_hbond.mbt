@@ -71,6 +71,52 @@ fn biotite_get_bonded_h(
 }
 
 ///|
+/// Distance-based donor-H association fallback for structures without a
+/// BondList (official `_get_bonded_h_via_distance`): a hydrogen is
+/// associated with a donor when both sit in the same residue and their
+/// distance is within the official 1.5 Å cutoff. Donors are iterated in
+/// ascending atom order and the last association wins — with ascending
+/// donors this keeps the highest donor index, matching the bond-list
+/// path's np.maximum.at semantics.
+fn biotite_get_bonded_h_via_distance(
+  atoms : AtomArray,
+  donor_mask : Array[Bool],
+) -> (Array[Bool], Array[Int32]) {
+  let n = atoms.len()
+  let cutoff = 1.5
+  let donor_h_mask = Array::make(n, false)
+  let associated_donor = Array::make(n, -1)
+  let starts = atoms.get_residue_starts()
+  let ends = atoms.get_residue_ends()
+  for donor_i = 0; donor_i < n; donor_i = donor_i + 1 {
+    if !donor_mask[donor_i] {
+      continue
+    }
+    // residue range of this donor (official same-residue constraint)
+    let mut start = 0
+    let mut end = n
+    for s = 0; s < starts.length(); s = s + 1 {
+      if starts[s] <= donor_i && donor_i < ends[s] {
+        start = starts[s]
+        end = ends[s]
+        break
+      }
+    }
+    for h = start; h < end; h = h + 1 {
+      if !biotite_is_hydrogen_element(atoms.elements[h]) {
+        continue
+      }
+      if atoms.coords[donor_i].distance(atoms.coords[h]) <= cutoff {
+        donor_h_mask[h] = true
+        // donors ascend — the last write keeps the highest donor index
+        associated_donor[h] = donor_i
+      }
+    }
+  }
+  (donor_h_mask, associated_donor)
+}
+
+///|
 /// The exact Baker-Hubbard criterion (official `_is_hbond`): D-H..A angle
 /// greater than the cutoff angle (degrees converted to radians) and H..A
 /// distance within the cutoff distance.
@@ -133,10 +179,14 @@ fn biotite_hbond_core(
     donor_mask[i] = donor_mask_in[i] && donor_element_ok
     acceptor_mask[i] = acceptor_mask_in[i] && acceptor_element_ok
   }
-  // donor-H detection (officially via the bond list; the distance fallback
-  // without a BondList is not ported since the teaching container always
-  // carries one)
-  let (donor_h_mask, associated_donor) = biotite_get_bonded_h(atoms, donor_mask)
+  // donor-H detection: via the bond list when it carries bonds, otherwise
+  // the official distance-based fallback (official hbond branches on
+  // `atoms.bonds is not None`)
+  let (donor_h_mask, associated_donor) = if atoms.bonds.get_bonds().length() > 0 {
+    biotite_get_bonded_h(atoms, donor_mask)
+  } else {
+    biotite_get_bonded_h_via_distance(atoms, donor_mask)
+  }
   let donor_h_i : Array[Int32] = []
   let acceptor_i : Array[Int32] = []
   for i = 0; i < n; i = i + 1 {

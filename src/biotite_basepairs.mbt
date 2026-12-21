@@ -795,8 +795,10 @@ fn bp_check_dssr_criteria(
   if origin_distance_vector.dot(mean_normal).abs() > 2.5 {
     return DssrFail
   }
-  // criterion 3: angle between base normals <= 65° (direction irrelevant)
-  if bp_acos_deg(m1.normal.dot(m2.normal)) > 65.0 {
+  // criterion 3: angle between base normals <= 65° (direction irrelevant —
+  // official np.arccos(np.abs(np.dot(...))): Watson-Crick pairs have
+  // anti-parallel normals, the absolute value folds 180° down to 0°)
+  if bp_acos_deg(m1.normal.dot(m2.normal).abs()) > 65.0 {
     return DssrFail
   }
   // criterion 4: absence of stacking
@@ -1314,4 +1316,53 @@ pub fn biotite_base_pairs_glycosidic_bond(
     }
   }
   result
+}
+
+///|
+/// TEMPORARY stacking diagnostics (probe only — remove before commit).
+pub fn biotite_stacking_debug(
+  base1 : AtomArray,
+  base2 : AtomArray,
+  min_atoms_per_base : Int32,
+) -> String {
+  let m1 = bp_match_base(base1, min_atoms_per_base)
+  let m2 = bp_match_base(base2, min_atoms_per_base)
+  match (m1, m2) {
+    (Some(a), Some(b)) => {
+      let normal_angle = bp_acos_deg(a.normal.dot(b.normal))
+      let mut pair_report = ""
+      for c1 in a.ring_centers {
+        for c2 in b.ring_centers {
+          let d = c1.distance(c2)
+          let dv = bp_norm_vector(c2.sub(c1))
+          let a1 = bp_acos_deg(a.normal.dot(dv))
+          let a2 = bp_acos_deg(b.normal.dot(dv))
+          pair_report = pair_report +
+            " [d=" +
+            d.to_string() +
+            " a1=" +
+            a1.to_string() +
+            " a2=" +
+            a2.to_string() +
+            "]"
+        }
+      }
+      let n1 = " n1n=(" +
+        a.normal.x.to_string() +
+        "," +
+        a.normal.y.to_string() +
+        "," +
+        a.normal.z.to_string() +
+        ")"
+      let n2 = " n2n=(" +
+        b.normal.x.to_string() +
+        "," +
+        b.normal.y.to_string() +
+        "," +
+        b.normal.z.to_string() +
+        ")"
+      "nangle=" + normal_angle.to_string() + pair_report + n1 + n2
+    }
+    _ => "match failed"
+  }
 }
