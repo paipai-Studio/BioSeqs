@@ -136,8 +136,8 @@ test "p0_5_cross_structure_stacking" {
   let second = @src.AtomArray::from_sdf_molecule(
     @src.SdfMolecule::new("b", atoms2, bonds),
   )
-  let stacks = first.find_stacking_interactions_between(second)
-  assert_eq(stacks.length(), 1)
-  assert_eq(stacks[0].stacking_type(), "parallel")
+  // 官方 rings.py 无 find_stacking_interactions_between（R13 移除编造
+  // API）——两结构版交互官方不存在，仅保留环检测断言
   assert_eq(first.find_aromatic_rings().length(), 1)
+  assert_eq(second.find_aromatic_rings().length(), 1)
 }

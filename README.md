@@ -899,7 +899,7 @@ BioSeqs 的 `rdkit_*` 化学信息学层（RDKit master 官方语义对齐）：
 ```
 IvanAXu/BioSeqs/
 ├── moon.mod                          # 模块配置 (name="IvanAXu/BioSeqs", version=0.1.16)
-├── src/                              # 源代码（1434 个 .mbt 模块）
+├── src/                              # 源代码（1437 个 .mbt 模块）
 │   ├── seq.mbt                       # Bio.Seq 序列对象
 │   ├── seqio.mbt / fasta_io.mbt / ... # 序列 I/O（30+ 种格式）
 │   ├── alignment.mbt / align_*.mbt   # 比对算法 + 20+ 种比对格式严格 API
@@ -985,7 +985,7 @@ IvanAXu/BioSeqs/
 │   ├── hla_typing_demo/ / sv_caller_demo/ # 第十阶段 K 系列（HLA 分型：参考序列库→读取比对→GL String 闭环；SV 检测：CIGAR/SA tag→DEL/INS/DUP/INV/BND→深度置信度闭环）
 │   └── ... （更多 examples/*_demo/）
 ├── test/
-│   ├── moonbit/                      # MoonBit 单元测试（1037 个测试文件，19218 用例）
+│   ├── moonbit/                      # MoonBit 单元测试（1038 个测试文件，19224 用例）
 │   │   ├── bio_seq_test.mbt / seqio_wb_test.mbt / ...
 │   │   ├── alignment_test.mbt / pdb_test.mbt / phylo_test.mbt / ...
 │   │   ├── deseq2_test.mbt / rankprod_test.mbt / seurat_test.mbt / scran_test.mbt / ...
@@ -1022,7 +1022,7 @@ IvanAXu/BioSeqs/
 
 ```bash
 moon build                                              # ✅ 成功
-moon test                                               # ✅ 19218 个测试全部通过（test/moonbit 包）
+moon test                                               # ✅ 19224 个测试全部通过（test/moonbit 包）
 ```
 
 ---
@@ -1057,7 +1057,7 @@ moon test                                               # ✅ 19218 个测试全
 ```bash
 moon build                              # 构建项目（默认 wasm-gc）
 moon build --target native              # 指定后端构建
-moon test                               # 运行全部测试 (19218 个测试用例，test/moonbit 包)
+moon test                               # 运行全部测试 (19224 个测试用例，test/moonbit 包)
 moon test --target native               # 指定后端运行测试
 ```
 
@@ -1109,6 +1109,7 @@ GitHub Actions 的 `ubuntu-latest` runner 默认栈空间充足，仍建议在�
 |---|---|---|
 | structure.AtomArray/BondList | 完整 | Substructure 视图已提供（坐标写透父 AtomArray，可 filter/to_atom_array）；BondList 已用惰性 CSR 邻接（get_neighbors/are_bonded 为 O(degree)） |
 | structure.superimpose/sasa/filter/CellList | 完整 | 同序原子对叠合；SASA 需显式点数/探针 |
+| structure.rings / hbond / info.radii | 完整（R13 官方语义） | rings：find_aromatic_rings（芳香键子图 AROMATIC/AROMATIC_SINGLE/DOUBLE/TRIPLE 四型的最小环基——networkx minimum_cycle_basis 贪心 + GF(2) 边位集线性无关贪心）+ find_stacking_interactions（三条件：质心距²<6.5²、平面角 0/π₂ 容差 30°、lateral shift 档位组合）+ find_pi_cation_interactions（charge>0、距<5.0、法向-质心向量角 30°）+ PiStacking PARALLEL/PERPENDICULAR；hbond：Baker-Hubbard（D-H..A 角>120° 且 H..A 距≤2.5Å、BondList 双向 H 关联最高 donor 索引胜出、selection 三段分解+7 组合、AtomArray/Stack 双版 triplets+mask+hbond_frequency；periodic 不移植、无 BondList 距离回退不移植）；info.radii：vdw_radius_protor（ProtOr (元素,价态,H 数) 组表逐字含 BR 1.85 官方值、CCD 子集 20 标准氨基酸+HOH 键表〔RCSB chem_comp_bond，官方 setup_ccd.py 同源数据〕、元素 CCD+官方 _guess_element 回退、氢原子/未知原子/无 ProtOr 组→None）+ bond_type（(value_order,aromatic_flag) 七型映射双向查询）；BondType 补 AROMATIC_SINGLE/DOUBLE/TRIPLE 三变体 |
 | structure.annotate_sse / DSSP | 部分 | 已提供 Biotite 风格 `annotate_sse`（逐残基 a/b/c）；`AtomArray::annotate_sse` 保留 PseaResult(H/E/C)；DSSP 需 Chain |
 | structure.io pdb/mmcif/bcif/dcd/mol | 完整（内存） | PDB 已支持 CONECT 读写（按键对出现次数区分单/双/三键）；mmCIF 写回 _entry/_entity/_pdbx_poly_seq_scheme/_atom_site（含 auth_seq_id/asym/atom、ins_code）及 _cell/_symmetry；无文件句柄 |
 | structure.io mmtf / npz | 部分 | NPZ 读 STORED/DEFLATE/ZIP64（≤2GB）、写 DEFLATE（≤65505 字节真 LZ77+Huffman 压缩，更大或不可压缩回退 STORED），coords/注解/box 往返，Fortran 顺序重排、i8/u8 完整 64 位、hetero/ins_code/atom_id 往返；MMTF 支持 MessagePack 二进制读写（codec 1–5、RLE+delta、坐标 ×1000；写出对相同残基类型做 groupList 去重、bFactor/occupancy 列表写出并读回） |
