@@ -290,6 +290,52 @@ pub fn skbio_weighted_unifrac(
   wu
 }
 
+///|
+/// Generalized UniFrac distance (Chen et al. 2012; `generalized` in the
+/// biocore/unifrac SSU library). Official C++ semantics from
+/// `_generalized_unifrac_task` (sucpp/unifrac.cpp): over branches with
+/// p_u + p_v > 0, numerator = Σ len·(p_u+p_v)^α·|p_u−p_v|/(p_u+p_v) and
+/// denominator = Σ len·(p_u+p_v)^α; the distance is numerator/denominator.
+/// The root branch is excluded (its length is 0 in this tree representation,
+/// contributing nothing to either sum). α=1 reduces exactly to the SSU
+/// weighted-normalized UniFrac (Σ len·|Δ| / Σ len·(p_u+p_v)); α→0
+/// approximates the unweighted variant when proportions are dichotomized.
+/// Both sums are 0 (identical samples or all-empty inputs) → 0.0.
+pub fn skbio_generalized_unifrac(
+  u_counts : Array[Double],
+  v_counts : Array[Double],
+  taxa : Array[String],
+  tree : SkbioNode,
+  alpha~ : Double = 1.0,
+) -> Double {
+  let (lengths, cu, cv) = skbio_unifrac_arrays(tree, taxa, u_counts, v_counts)
+  let mut tu = 0.0
+  for x in u_counts {
+    tu = tu + x
+  }
+  let mut tv = 0.0
+  for x in v_counts {
+    tv = tv + x
+  }
+  let mut numer = 0.0
+  let mut denom = 0.0
+  for i = 0; i < lengths.length(); i = i + 1 {
+    let pu = if tu > 0.0 { cu[i] / tu } else { cu[i] }
+    let pv = if tv > 0.0 { cv[i] / tv } else { cv[i] }
+    let s = pu + pv
+    if s > 0.0 {
+      let w = lengths[i] * @math.pow(s, alpha)
+      numer = numer + w * (pu - pv).abs() / s
+      denom = denom + w
+    }
+  }
+  if denom == 0.0 {
+    0.0
+  } else {
+    numer / denom
+  }
+}
+
 // ============================================================================
 // faith_pd（系统发育多样性）
 // ============================================================================

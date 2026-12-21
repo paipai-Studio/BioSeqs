@@ -268,3 +268,36 @@ test "skbio_compare_subsets_anchors" {
   let t3 = @src.skbio_tree_read("((a,b),(c,e));")
   assert_eq(t1.compare_subsets(t3), -1)
 }
+
+///|
+/// Generalized UniFrac 手算锚（biocore/unifrac SSU C++ `_generalized_unifrac_task`
+/// 语义）：树 ((A:0.5,B:0.5):0.5,(C:1.0,D:1.0):1.0)root、u=[1,0,1,0]（total 2）、
+/// v=[0,1,1,1]（total 3）。六个非 root 分支的 p_u/p_v/len：
+///   A  : 0.5  / 0    / 0.5   B  : 0    / 1/3  / 0.5
+///   AB : 0.5  / 1/3  / 0.5   C  : 1/2  / 1/3  / 1.0
+///   D  : 0    / 1/3  / 1.0   CD : 1/2  / 2/3  / 1.0
+/// 分子 = Σ len·(p_u+p_v)^α·|Δ|/(p_u+p_v)、分母 = Σ len·(p_u+p_v)^α（sum>0）：
+///   α=0.5: 分子 1.64774300、分母 3.66900761 → 0.44909772
+///   α=1  : 分子 Σ len·|Δ| = 1.16666667、分母 Σ len·(p_u+p_v) = 3.16666667
+///          → 0.36842105（= SSU weighted-normalized；其分子即加权未归一
+///          UniFrac W = 1.16666667）
+///   α=0  : 分子 2.44285714、分母 4.5 → 0.54285714（α=0 只在比例二值化时
+///          近似 unweighted UniFrac = 0.44444444，官方 docstring 声明一致）
+test "skbio_generalized_unifrac_official" {
+  let tree = @src.skbio_tree_read("((A:0.5,B:0.5):0.5,(C:1.0,D:1.0):1.0)root;")
+  let taxa = ["A", "B", "C", "D"]
+  let u = [1.0, 0.0, 1.0, 0.0]
+  let v = [0.0, 1.0, 1.0, 1.0]
+  let d05 = @src.skbio_generalized_unifrac(u, v, taxa, tree, alpha=0.5)
+  assert_true(@moonbit.assert_num_close(d05, 0.44909772, 1.0e-8))
+  let d1 = @src.skbio_generalized_unifrac(u, v, taxa, tree, alpha=1.0)
+  assert_true(@moonbit.assert_num_close(d1, 0.36842105, 1.0e-8))
+  let d0 = @src.skbio_generalized_unifrac(u, v, taxa, tree, alpha=0.0)
+  assert_true(@moonbit.assert_num_close(d0, 0.54285714, 1.0e-8))
+  // α=1 分子恒等式：d×分母 = Σ len·|Δ| = 加权未归一 UniFrac
+  let wu = @src.skbio_weighted_unifrac(u, v, taxa, tree)
+  assert_true(@moonbit.assert_num_close(wu, 1.16666667, 1.0e-8))
+  // 相同样本 → 分子分母同为 0 → 距离 0（identical → 分母 0 走 0.0 兜底）
+  let z = @src.skbio_generalized_unifrac(u, u, taxa, tree, alpha=0.5)
+  assert_true(@moonbit.assert_num_close(z, 0.0, 1.0e-12))
+}
