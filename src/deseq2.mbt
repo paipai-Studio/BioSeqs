@@ -408,7 +408,9 @@ fn deseq2_irls_fit(
 ///   - SE：最终 Fisher 信息 (XᵀWX)⁻¹ 对角元（官方 Wald 协方差的教学级近似，
 ///     不含分散度不确定性修正）
 ///   - z 统计量 = β1/SE，p = 2(1−Φ(|z|))（官方 Wald normal 近似同款）
-///   - log2FC = β1·ln2，lfc_se = SE·ln2，base_mean = mean(μ_j)
+///   - log2FC = β1/ln2（b1 为 ln 域斜率，ln→log2 换底是除法——issue #110
+///     回归锚：旧版误乘 ln2 使 log2FC 与 lfc_se 双双缩水 ln2²≈0.48 倍），
+///     lfc_se = SE/ln2，base_mean = mean(μ_j)
 pub fn deseq(dds : DESeqDataSet) -> DESeqResults {
   let n_genes = dds.counts.length()
   let n_samples = dds.col_names.length()

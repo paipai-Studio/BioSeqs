@@ -470,3 +470,46 @@ test "test_estimate_size_factors_pooled_multi_pool" {
   let same = @src.estimate_size_factors_pooled(empty)
   assert_eq(same.counts.length(), 0)
 }
+
+///|
+/// Issue #110 regression：log2 换算是换底公式 log2(x) = ln(x)/ln(2)——
+/// b1 在 ln 域，log2FC = b1/ln2、lfc_se = SE/ln2（旧版误乘 ln2，本用例
+/// 数值锚下错误值 ≈ 0.960906 而非 2）。手算锚：counts [1,1,4,4]、单位
+/// size factors、默认 α=0.1 → NB GLM MLE 精确收敛 μ=(1,4)（score 方程
+/// Σx(y−μ)/(1+αμ)=0 → μ_B=4 精确、再推 μ_A=1），β1=ln4 → log2FC=2；
+/// Fisher 信息 w=μ/(1+αμ)：w_A=1/1.1=10/11、w_B=4/1.4=20/7 →
+/// (XᵀWX)⁻¹[1][1] = (580/77)/(5600/539) = 580·7/5600 = 0.725（539/77=7）
+/// 精确 → lfc_se = √0.725/ln2。
+test "deseq2_log2fc_base_conversion_official" {
+  let dds = @src.DESeqDataSet::new(
+    [[1, 1, 4, 4]],
+    ["gene"],
+    ["A1", "A2", "B1", "B2"],
+    [[1.0, 0.0], [1.0, 0.0], [1.0, 1.0], [1.0, 1.0]],
+  )
+  let res = @src.deseq(dds)
+  // 4× 表达倍增 → log2FC = 2（换底除法；IRLS 容差 1e-9 内精确）
+  assert_true((res.log2_fold_change[0] - 2.0).abs() < 1.0e-9)
+  // 标准误差同款换算：lfc_se = SE_ln/ln2 = √0.725/ln2（手算精确值）
+  let expected_se = 0.725.sqrt() / @math.ln(2.0)
+  assert_true((res.lfc_se[0] - expected_se).abs() < 1.0e-12)
+  // 负向：counts 反转 → log2FC = −2
+  let neg = @src.DESeqDataSet::new(
+    [[4, 4, 1, 1]],
+    ["gene"],
+    ["A1", "A2", "B1", "B2"],
+    [[1.0, 0.0], [1.0, 0.0], [1.0, 1.0], [1.0, 1.0]],
+  )
+  let res_neg = @src.deseq(neg)
+  assert_true((res_neg.log2_fold_change[0] + 2.0).abs() < 1.0e-9)
+  assert_true((res_neg.lfc_se[0] - expected_se).abs() < 1.0e-12)
+  // 零效应：组间恒等 → β1=0 → log2FC 精确 0（非近似零）
+  let zero = @src.DESeqDataSet::new(
+    [[2, 2, 2, 2]],
+    ["gene"],
+    ["A1", "A2", "B1", "B2"],
+    [[1.0, 0.0], [1.0, 0.0], [1.0, 1.0], [1.0, 1.0]],
+  )
+  let res_zero = @src.deseq(zero)
+  assert_true(res_zero.log2_fold_change[0] == 0.0)
+}
