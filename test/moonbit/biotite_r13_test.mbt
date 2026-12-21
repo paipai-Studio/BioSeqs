@@ -304,24 +304,12 @@ test "biotite_r13_hbond_official" {
 
 ///|
 /// Stack-mode hydrogen bonds (official AtomArrayStack path): the triplet
-/// union over models plus the per-model mask and its frequency.
+/// union over models plus the per-model mask and its frequency. Official
+/// mask shape is (models × triplets) with rows = models.
 test "biotite_r13_hbond_stack_official" {
   let names = ["N", "H", "O"]
-  let bonds : Array[(Int32, Int32)] = [(0, 1)]
-  let atoms : Array[@src.Atom] = Array(capacity=3)
-  for i = 0; i < 3; i = i + 1 {
-    atoms.push(
-      @src.Atom::new(
-        name=names[i],
-        coord=@src.Vector3::new(0.0, 0.0, 0.0),
-        resname="RES",
-        chainid='A',
-        resseq=1,
-        element=names[i],
-      ),
-    )
-  }
-  // model 1: hbond geometry; model 2: acceptor too far → mask [true, false]
+  // model 1: hbond geometry passes (150° / 2.0 Å); model 2: acceptor too
+  // far (4.0 Å > 2.5) → mask rows [true] / [false]
   let model1 = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [2.732, 0.0, -1.0]]
   let model2 = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 0.0, 4.0]]
   let atoms : Array[@src.Atom] = Array(capacity=3)
@@ -337,19 +325,37 @@ test "biotite_r13_hbond_stack_official" {
       ),
     )
   }
-  let stack = @src.AtomArrayStack::from_atom_array(
-    (fn() {
-      let array = @src.AtomArray::from_atoms(atoms)
-      let mut bl = @src.BondList::new(n_atoms=array.len())
-      bl = bl.add(0, 1, bond_type=@src.BondType::Single)
-      array.set_bonds(bl)
-      array
-    })(),
-  )
+  let array = @src.AtomArray::from_atoms(atoms)
+  let mut bl = @src.BondList::new(n_atoms=array.len())
+  bl = bl.add(0, 1, bond_type=@src.BondType::Single)
+  array.set_bonds(bl)
+  let stack = @src.AtomArrayStack::from_atom_array(array)
+  let model2_coords : Array[@src.Vector3] = Array(capacity=3)
+  for c in model2 {
+    model2_coords.push(@src.Vector3::new(c[0], c[1], c[2]))
+  }
+  let stack = stack.append_model(model2_coords)
+  let (triplets, mask) = stack.biotite_hbond()
+  assert_eq(triplets.length(), 1)
+  assert_eq(triplets[0], (0, 1, 2))
+  assert_eq(mask.length(), 2)
+  assert_eq(mask[0], [true])
+  assert_eq(mask[1], [false])
+  // official hbond_frequency: mask.sum(axis=0) / model count → [0.5]
+  let freq = @src.biotite_hbond_frequency(mask)
+  assert_eq(freq.length(), 1)
+  assert_true(@moonbit.assert_num_close(freq[0], 0.5, 1.0e-12))
+}
+
+///|
+/// Pi-cation anchors (official find_pi_cation_interactions): a cation
+/// (charge annotation > 0) within 5 Å of the aromatic ring centroid and
+/// less than 30° off the ring-normal axis yields one interaction; a
+/// zero-charge structure yields an empty result.
+test "biotite_r13_pi_cation_official" {
   // charged cation structure: hexagonal aromatic ring in the xy-plane
   // plus an N+ cation 4.0 Å above the centroid on the normal axis
-  // (independent 7-atom construction — the stack atoms above belong to
-  // the hbond case)
+  // (independent construction)
   let pication_names = ["C", "C", "C", "C", "C", "C", "N"]
   let pication_coords = [
     [1.4, 0.0, 0.0],

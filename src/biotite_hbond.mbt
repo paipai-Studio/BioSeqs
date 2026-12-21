@@ -343,8 +343,11 @@ pub fn AtomArrayStack::biotite_hbond(
     }
   }
   // per-model mask: triplet holds when the exact criterion passes there;
-  // columns that hold in no model are removed (official is_counted)
-  let mask : Array[Array[Bool]] = []
+  // columns that hold in no model are removed (official is_counted).
+  // Official mask shape is (models × triplets) with rows = models:
+  // hbond_frequency does mask.sum(axis=0) / len(mask) and the doctest uses
+  // np.count_nonzero(mask, axis=1) as the per-model hbond count.
+  let kept_rows : Array[Array[Bool]] = []
   let triplets : Array[(Int32, Int32, Int32)] = []
   for k = 0; k < union.length(); k = k + 1 {
     let row = Array::make(models, false)
@@ -369,8 +372,17 @@ pub fn AtomArrayStack::biotite_hbond(
     }
     if counted {
       triplets.push(union[k])
-      mask.push(row)
+      kept_rows.push(row)
     }
+  }
+  // transpose to the official (models × triplets) layout
+  let mask : Array[Array[Bool]] = []
+  for m = 0; m < models; m = m + 1 {
+    let mrow : Array[Bool] = []
+    for row in kept_rows {
+      mrow.push(row[m])
+    }
+    mask.push(mrow)
   }
   (triplets, mask)
 }
