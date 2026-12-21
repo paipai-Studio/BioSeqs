@@ -18,11 +18,32 @@ test "omm minimize steepest descent quadratic well" {
 }
 
 ///|
-test "omm minimize steepest descent multi atom positions collapse" {
-  // KNOWN IMPLEMENTATION LIMITATION: new_pos is built with Array::make(n,
-  // [0,0,0]) so every atom shares one row object and each per-atom update
-  // overwrites the previous one. All atoms end up at the same coordinates.
-  // This test documents the current behavior.
+test "omm minimize steepest descent multi atom rows independent" {
+  // 原为"KNOWN IMPLEMENTATION LIMITATION"塌缩固化测试：旧版 new_pos 用
+  // Array::make(n, [0,0,0]) 全部原子共享同一行对象，逐原子更新互相
+  // 覆盖 → 所有原子坐标恒同（#97 bug 清单遗留项，issue #111 leapfrog
+  // 同款问题）。修复后原子按各自受力独立更新。手算锚：粒子0 恒力
+  // [1,0,0]、粒子1 零力；f_norm=1 → 每步位移 = dt；dt 初始 0.1 且
+  // ×1.1 后被上限 0.1 夹回 → 3 迭代 x0[0] = 0.3；粒子1 恒在原点。
+  let force_fn = fn(_p : Array[Array[Double]]) -> Array[Array[Double]] {
+    [[1.0, 0.0, 0.0], [0.0, 0.0, 0.0]]
+  }
+  let result = @src.omm_minimize_steepest_descent(
+    [[0.0, 0.0, 0.0], [0.0, 0.0, 0.0]],
+    force_fn,
+    max_iter=3,
+    tolerance=0.5,
+    step_size=0.1,
+  )
+  assert_true(@moonbit.assert_num_close(result[0][0], 0.3, 1.0e-12))
+  assert_true(@moonbit.assert_num_close(result[1][0], 0.0, 1.0e-12))
+  assert_true(@moonbit.assert_num_close(result[1][1], 0.0, 1.0e-12))
+}
+
+///|
+test "omm minimize steepest descent stretched bond relaxes" {
+  // 键 0-1（k=1.0、r0=0.1）初始 r=1.5：最小化中两原子相向移动，键长
+  // 单调缩短且两原子坐标始终不同（修复前共享行使两原子坐标恒同）。
   let bonds = [(0, 1, 1.0, 0.1)]
   let force_fn = fn(p : Array[Array[Double]]) -> Array[Array[Double]] {
     @src.md_bond_forces(p, bonds)
@@ -34,8 +55,11 @@ test "omm minimize steepest descent multi atom positions collapse" {
     tolerance=0.02,
     step_size=0.01,
   )
-  assert_true(@moonbit.assert_num_close(result[0][0], result[1][0], 1.0e-12))
-  assert_true(@moonbit.assert_num_close(result[0][1], result[1][1], 1.0e-12))
+  let r_final = (result[1][0] - result[0][0]).abs()
+  // 不塌缩（修复前 result[0][0] == result[1][0] 恒成立）
+  assert_true(r_final > 0.0)
+  // 键长在向 r0=0.1 收敛的路上（初始 1.5）
+  assert_true(r_final < 1.5)
 }
 
 ///|

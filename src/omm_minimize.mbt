@@ -51,7 +51,12 @@ pub fn omm_minimize_steepest_descent(
     if f_norm == 0.0 {
       break
     }
-    let new_pos : Array[Array[Double]] = Array::make(n, [0.0, 0.0, 0.0])
+    // 行独立分配（#97 bug 清单同源：Array::make(n, [0,0,0]) 共享行会让
+    // 全部原子坐标塌缩为最后写入值——issue #111 leapfrog 同款问题）
+    let new_pos : Array[Array[Double]] = []
+    for i = 0; i < n; i = i + 1 {
+      new_pos.push(Array::make(3, 0.0))
+    }
     for i = 0; i < n; i = i + 1 {
       new_pos[i][0] = pos[i][0] + dt * forces[i][0] / f_norm
       new_pos[i][1] = pos[i][1] + dt * forces[i][1] / f_norm

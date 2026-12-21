@@ -12,7 +12,13 @@ pub fn mda_distance_matrix_frame(
   residue_coords : Array[Array[Double]],
 ) -> Array[Array[Double]] {
   let n = residue_coords.length()
-  let matrix : Array[Array[Double]] = Array::make(n, Array::make(n, 0.0))
+  // 行独立分配（#97 bug 清单：Array::make(n, Array::make(n, 0.0)) 让
+  // 全部行共享同一内层数组——上三角对称写入 matrix[i][j]/matrix[j][i]
+  // 在共享行下实际写同一行，多残基矩阵退化为"最后写入值"）
+  let matrix : Array[Array[Double]] = []
+  for i = 0; i < n; i = i + 1 {
+    matrix.push(Array::make(n, 0.0))
+  }
   for i = 0; i < n; i = i + 1 {
     for j = i + 1; j < n; j = j + 1 {
       let dx = residue_coords[i][0] - residue_coords[j][0]
@@ -50,7 +56,11 @@ pub fn mda_average_distance_matrix(
     return []
   }
   let n = dist_traj[0].length()
-  let avg : Array[Array[Double]] = Array::make(n, Array::make(n, 0.0))
+  // 行独立分配（#97 bug 清单：共享行会让逐元素累加变成"列总和"错值）
+  let avg : Array[Array[Double]] = []
+  for i = 0; i < n; i = i + 1 {
+    avg.push(Array::make(n, 0.0))
+  }
   for f = 0; f < n_frames; f = f + 1 {
     for i = 0; i < n; i = i + 1 {
       for j = 0; j < n; j = j + 1 {
@@ -78,7 +88,10 @@ pub fn mda_distance_fluctuation_matrix(
   }
   let n = dist_traj[0].length()
   let avg = mda_average_distance_matrix(dist_traj)
-  let var_mat : Array[Array[Double]] = Array::make(n, Array::make(n, 0.0))
+  let var_mat : Array[Array[Double]] = []
+  for i = 0; i < n; i = i + 1 {
+    var_mat.push(Array::make(n, 0.0))
+  }
   for f = 0; f < n_frames; f = f + 1 {
     for i = 0; i < n; i = i + 1 {
       for j = 0; j < n; j = j + 1 {
@@ -167,7 +180,11 @@ pub fn mda_dynamic_cross_correlation(
   let n = dist_traj[0].length()
   let avg = mda_average_distance_matrix(dist_traj)
   // Compute DCCM: correlation of distance time series
-  let dccm : Array[Array[Double]] = Array::make(n, Array::make(n, 0.0))
+  // 行独立分配（#97 bug 清单同源共享行问题）
+  let dccm : Array[Array[Double]] = []
+  for i = 0; i < n; i = i + 1 {
+    dccm.push(Array::make(n, 0.0))
+  }
   for i = 0; i < n; i = i + 1 {
     for j = 0; j < n; j = j + 1 {
       // Correlation between d(i,*) and d(j,*) time series
