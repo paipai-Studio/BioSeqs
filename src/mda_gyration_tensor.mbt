@@ -127,8 +127,12 @@ pub fn mda_gyration_tensor(
       relative_shape_anisotropy: 0.0,
     }
   }
+  // 三次方程 y³ + 3p2_val·y − p3_val = 0（y = λ − q）的三角解：
+  // y = 2s·cosθ、s = sqrt(-p2_val) → cos3θ = p3_val/(2s³)（Smith 算法
+  // 标准形式；旧版分母带负号使非退化特征值整体漂移——diag(1,4,9)
+  // 手算得 8.33/5.33/0.33 而非 9/4/1，#97 bug 清单"特征值符号反"）
   let r = (-p2_val * p2_val * p2_val).sqrt()
-  let phi = -p3_val / (2.0 * r)
+  let phi = p3_val / (2.0 * r)
   let phi_clamped = if phi > 1.0 {
     1.0
   } else if phi < -1.0 {

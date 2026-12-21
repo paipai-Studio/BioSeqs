@@ -226,21 +226,13 @@ pub fn omm_gromacs_bond_energy(
       let dx = coords[i].0 - coords[j].0
       let dy = coords[i].1 - coords[j].1
       let dz = coords[i].2 - coords[j].2
-      let r = omm_gr_abs(dx * dx + dy * dy + dz * dz)
+      // r 是真实距离（#97 bug 清单：旧版直接用平方距离）
+      let r = (dx * dx + dy * dy + dz * dz).sqrt()
       let dr = r - r0
       energy = energy + 0.5 * k * dr * dr
     }
   }
   energy
-}
-
-///|
-fn omm_gr_abs(x : Double) -> Double {
-  if x < 0.0 {
-    -x
-  } else {
-    x
-  }
 }
 
 ///|

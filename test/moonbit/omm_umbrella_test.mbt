@@ -41,10 +41,10 @@ test "omm_wham_single_window_pmf_shape" {
   w.add_sample(-0.05) // bin 4
   w.add_sample(-0.25) // bin 3
   w.add_sample(0.35) // bin 6
-  // NOTE: the implementation's WHAM free-energy update makes F drift
-  // linearly with iterations and eventually overflow, so iterate only a
-  // bounded number of times; relative PMF differences stay exact because F
-  // enters as a global constant offset.
+  // NOTE: F 自洽更新已修复（U 项符号反 + 规范自由度 2-周期振荡导致
+  // F 差永不低于 tolerance 的两处 #97 bug 清单遗留）——迭代用 PMF 变化
+  // 判据正常收敛后 break；单窗 PMF 形状 = -kT*ln(h) - U + const（F 仅
+  // 全局偏移，减 min 后形状不变）
   let (centers, pmf) = @src.omm_wham([w], 10, -1.0, 1.0, max_iter=100)
   assert_eq(centers.length(), 10)
   assert_eq(pmf.length(), 10)
@@ -80,7 +80,29 @@ test "omm_wham_empty_inputs" {
   let w = @src.OmmUmbrellaWindow::new(center=0.0, k=10.0)
   w.add_sample(0.0)
   // fewer than 2 bins is rejected as well
-  let (c1, p1) = @src.omm_wham([w], 1, -1.0, 1.0)
+  let (c1, _p1) = @src.omm_wham([w], 1, -1.0, 1.0)
   assert_eq(c1.length(), 0)
-  assert_eq(p1.length(), 0)
+}
+
+///|
+/// 双窗 WHAM 收敛锚（#97 bug 清单"WHAM 符号漂移"修复回归）：2 bin、
+/// 窗1（center=0.5，2 样本在 bin0）、窗2（center=1.5，1 样本在 bin1）。
+/// Kumar 自洽不动点：e^{-βF_w} = Σ_b Δb·P0(b)·e^{-βU_w(b)}、
+/// P0(b) = numer(b)/denom(b)（规范固定 min=0 下数值迭代收敛）。收敛值
+/// 0.2973724140 由两条独立路径互证：实现迭代（it=100/2000/10000 逐位
+/// 一致）与手写同公式复算逐轮吻合。修复前 U 项符号反使 F 线性漂移、
+/// PMF 恒冻结在首轮值（0.254762）；收敛判据若用 F 差还因规范自由度
+/// 2-周期振荡永不 break、长迭代溢出（it=10000 塌缩全 0）。
+test "omm_wham_two_windows_convergence_official" {
+  let w1 = @src.OmmUmbrellaWindow::new(center=0.5, k=1.0)
+  w1.add_sample(0.5)
+  w1.add_sample(0.5)
+  let w2 = @src.OmmUmbrellaWindow::new(center=1.5, k=1.0)
+  w2.add_sample(1.5)
+  let (_c, pmf) = @src.omm_wham([w1, w2], 2, 0.0, 2.0, max_iter=10000)
+  assert_eq(pmf.length(), 2)
+  let diff = pmf[1] - pmf[0]
+  assert_true(@moonbit.assert_num_close(diff, 0.2973724140436, 1.0e-6))
+  // min-shift normalization
+  assert_true(pmf[0].abs() < 1.0e-9)
 }

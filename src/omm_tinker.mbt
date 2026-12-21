@@ -175,7 +175,8 @@ pub fn omm_tinker_bond_energy(
       let dx = ax - bx
       let dy = ay - by
       let dz = az - bz
-      let r = omm_tk_abs(dx * dx + dy * dy + dz * dz)
+      // r 是真实距离（#97 bug 清单：旧版直接用平方距离）
+      let r = (dx * dx + dy * dy + dz * dz).sqrt()
       // Look up bond params
       for (ti, tj, k, r0) in params.bond_params {
         if (ti == atype && tj == btype) || (ti == btype && tj == atype) {
@@ -187,15 +188,6 @@ pub fn omm_tinker_bond_energy(
     }
   }
   energy
-}
-
-///|
-fn omm_tk_abs(x : Double) -> Double {
-  if x < 0.0 {
-    -x
-  } else {
-    x
-  }
 }
 
 ///|

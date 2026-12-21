@@ -129,6 +129,31 @@ pub fn omm_wham(
         new_pmf[b] = large_val // inaccessible
       }
     }
+    // 收敛判据与 F 更新共用同一规范：全部 bin 写入后把 new_pmf 平移到
+    // min=0。F_w 存在整体平移自由度（denom 共同因子 e^{βδ} 使 PMF 平移、
+    // 形状不变）——若两端规范不一致，F 不动点处 new_pmf 带着规范决定的
+    // 绝对偏移、d 恒非零 → 永不 break → 长迭代数值漂移溢出。
+    // 注意 shift 必须在 bin 循环外：循环内执行时后续元素还是 0 初值，
+    // min 会被污染
+    let mut nmin = new_pmf[0]
+    for bb = 1; bb < n_bins; bb = bb + 1 {
+      if new_pmf[bb] < nmin {
+        nmin = new_pmf[bb]
+      }
+    }
+    for bb = 0; bb < n_bins; bb = bb + 1 {
+      new_pmf[bb] = new_pmf[bb] - nmin
+    }
+    for b = 0; b < n_bins; b = b + 1 {
+      let d = if new_pmf[b] > pmf[b] {
+        new_pmf[b] - pmf[b]
+      } else {
+        pmf[b] - new_pmf[b]
+      }
+      if d > max_change {
+        max_change = d
+      }
+    }
     // Update F constants
     for w = 0; w < n_windows; w = w + 1 {
       let mut sum_exp = 0.0
@@ -136,19 +161,16 @@ pub fn omm_wham(
         let cv = bin_centers[b]
         let u_w = omm_umbrella_energy(cv, windows[w].center, windows[w].k)
         if new_pmf[b] < large_val2 {
-          sum_exp = sum_exp + @math.exp(-(new_pmf[b] - u_w) / kT) * bin_width
+          // F_w 自洽更新（Kumar 1992 Eq.3）：e^{-βF_w} = Σ_b Δb·P0(b)·
+          // e^{-βU_w(b)}，P0(b) = exp(-β·PMF(b)) → 指数 = -(PMF + U)/kT。
+          // 旧版写成 -(PMF - U)/kT（U 项符号反）→ F 随迭代线性漂移直至
+          // 溢出（#97 bug 清单"WHAM 符号漂移"；单窗 PMF 经减 min 后侥幸
+          // 不变，多窗直接错误）
+          sum_exp = sum_exp + @math.exp(-(new_pmf[b] + u_w) / kT) * bin_width
         }
       }
       if sum_exp > 0.0 {
         let new_f = -kT * @math.ln(sum_exp)
-        let diff = new_f - f_const[w]
-        if diff < 0.0 {
-          if -diff > max_change {
-            max_change = -diff
-          }
-        } else if diff > max_change {
-          max_change = diff
-        }
         f_const[w] = new_f
       }
     }
