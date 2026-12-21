@@ -20,6 +20,7 @@ pub enum ScviAgOp {
   AgScale(Int32, Double)
   AgDense(Int32, Int32, Int32) // input node, weight matrix, bias vector
   AgRelu(Int32)
+  AgLeakyRelu(Int32, Double) // input node, negative slope (PeakVI encoder: 0.01)
   AgSigmoid(Int32)
   AgSoftmax(Int32)
   AgLog(Int32)
@@ -302,6 +303,23 @@ pub fn ScviAgTape::dense(
 ///|
 pub fn ScviAgTape::relu(self : ScviAgTape, a : Int32) -> Int32 {
   scvi_ag_unary(self, a, AgRelu(a), fn(x) { if x > 0.0 { x } else { 0.0 } })
+}
+
+///|
+/// Leaky ReLU with a negative slope (scvi-tools PeakVI encoder uses
+/// `nn.LeakyReLU()`, i.e. default slope 0.01).
+pub fn ScviAgTape::leaky_relu(
+  self : ScviAgTape,
+  a : Int32,
+  slope : Double,
+) -> Int32 {
+  scvi_ag_unary(self, a, AgLeakyRelu(a, slope), fn(x) {
+    if x > 0.0 {
+      x
+    } else {
+      x * slope
+    }
+  })
 }
 
 ///|
@@ -592,6 +610,18 @@ pub fn ScviAgTape::backward(self : ScviAgTape, out_id : Int32) -> Unit {
             ga.push(g[i])
           } else {
             ga.push(0.0)
+          }
+        }
+        scvi_ag_accum(self, a, ga)
+      }
+      AgLeakyRelu(a, slope) => {
+        let av = self.vals[a]
+        let ga = Array(capacity=g.length())
+        for i in 0..<g.length() {
+          if av[i] > 0.0 {
+            ga.push(g[i])
+          } else {
+            ga.push(g[i] * slope)
           }
         }
         scvi_ag_accum(self, a, ga)

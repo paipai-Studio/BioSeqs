@@ -135,9 +135,26 @@ pub fn peakvi_bernoulli_loglik(
 }
 
 ///|
+/// Deterministic standard-normal noise for latent reparameterisation:
+/// Box-Muller transform over the fixed scvi_rand sequence, so training is
+/// bitwise reproducible under identical seeds.
+fn peakvi_normal_eps(n : Int32, seed : Int32) -> Array[Double] {
+  let out = Array(capacity=n)
+  for k in 0..<n {
+    let u1 = scvi_rand(seed * 2 + k * 2)
+    let u2 = scvi_rand(seed * 2 + k * 2 + 1)
+    let u1c = if u1 <= 0.0 { 0.5 } else { u1 }
+    out.push((-2.0 * @math.ln(u1c)).sqrt() * @math.cos(6.283185307179586 * u2))
+  }
+  out
+}
+
+///|
 /// Train PEAKVI with real gradients (ScviAgTape reverse-mode AD + Adam):
 /// Bernoulli reconstruction BCE + KL(q(z|x)||N(0,I)) per cell, averaged over
-/// the dataset. Replaces the earlier random-perturbation pseudo-training.
+/// the dataset, with official reparameterised latent sampling
+/// z = mu + std·eps (eps ~ N(0,I); std = exp(var_raw/2), var_eps = 0 as in
+/// scvi-tools PeakVI). Replaces the earlier random-perturbation pseudo-training.
 pub fn peakvi_train(
   model : PeakVIModel,
   x : Array[Array[Double]],
@@ -159,7 +176,7 @@ pub fn peakvi_train(
   ignore(template.matrix_param(m.decoder_w))
   ignore(template.vector_param(m.decoder_b))
   let adam = scvi_adam_init(template, m.config.learning_rate)
-  for _epoch in 0..<n_epochs {
+  for epoch in 0..<n_epochs {
     let t = ScviAgTape::new()
     let ew = t.matrix_param(m.encoder_w)
     let eb = t.vector_param(m.encoder_b)
@@ -174,11 +191,20 @@ pub fn peakvi_train(
     for i in 0..<x.length() {
       let xi = t.leaf(x[i])
       let xnode = t.leaf(x[i])
-      let hidden = t.relu(t.dense(xi, ew, eb))
+      // Official PeakVI encoder: FCLayers + LeakyReLU (default slope 0.01)
+      let hidden = t.leaky_relu(t.dense(xi, ew, eb), 0.01)
       let mu = t.dense(hidden, wm, bm)
-      let log_var = t.dense(hidden, wl, bl)
-      // mean forward (teaching-grade: no reparameterisation sampling)
-      let decoded = t.dense(mu, dw, db)
+      let var_raw = t.dense(hidden, wl, bl)
+      // Official scvi.nn.Encoder (PeakVI passes var_eps=0): q_v = exp(var_raw),
+      // dist = Normal(mu, sqrt(q_v)); std = sqrt(exp(var_raw)) = exp(var_raw/2).
+      // Reparameterised sampling (dist.rsample()): z = mu + std·eps with
+      // eps ~ N(0,I) generated deterministically (Box-Muller over scvi_rand);
+      // gradients flow through mu and std — replaces the former mean-forward
+      // teaching shortcut.
+      let std = t.exp(t.scale(var_raw, 0.5))
+      let eps = t.leaf(peakvi_normal_eps(m.config.n_latent, epoch * 65536 + i))
+      let z = t.add(mu, t.mul(std, eps))
+      let decoded = t.dense(z, dw, db)
       let probs = t.sigmoid(decoded)
       // BCE: -sum[x·ln(p) + (1-x)·ln(1-p)]
       let logp = t.log(probs)
@@ -186,7 +212,7 @@ pub fn peakvi_train(
       let bce = t.neg(
         t.add(t.mul(xnode, logp), t.mul(t.sub(one, xnode), log1mp)),
       )
-      let kl = t.kl_divergence(mu, log_var)
+      let kl = t.kl_divergence(mu, var_raw)
       total = t.add(total, t.add(bce, kl))
     }
     let loss = t.scale(total, 1.0 / x.length().to_double())
