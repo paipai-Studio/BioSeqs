@@ -364,9 +364,16 @@ pub fn pdb_parse_double_fast(s : StringView) -> Double {
   let zero = '0'.to_int()
   let mut i = 0
 
-  if s.unsafe_get(0).to_int() == 45 {
+  // skip leading blanks before the sign check — PDB numeric columns are
+  // right-aligned, so a negative value is written as "  -0.581" and the
+  // minus sign sits after the blanks; a sign check at index 0 only would
+  // swallow it and flip the coordinate sign
+  while i < n && s.unsafe_get(i).to_int() == 32 {
+    i = i + 1
+  }
+  if i < n && s.unsafe_get(i).to_int() == 45 {
     is_negative = true
-    i = 1
+    i = i + 1
   }
 
   while i < n {

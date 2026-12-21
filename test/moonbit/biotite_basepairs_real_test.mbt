@@ -113,22 +113,14 @@ test "biotite_basepairs_real_1qxb_glycosidic_official" {
 
 ///|
 /// Official 1BNA base-stacking anchor (test_base_stacking): the 12bp duplex
-/// shows 21 adjacent stackings — res_id pairs [1,2]..[23,24] minus the three
-/// helix distortions [10,11], [12,13], [13,14].
+/// shows 20 adjacent stackings — res_id pairs [1,2]..[23,24] minus the three
+/// helix distortions [10,11], [12,13], [13,14]. (The R16-known 2-pair
+/// shortfall traced back to pdb_parse_double_fast dropping the minus sign
+/// of blank-prefixed negative coordinate columns — fixed in the same round.)
 test "biotite_basepairs_real_1bna_stacking_official" {
   let arr = bpr_load(bp_1bna_pdb_lines)
   let stacking = arr.biotite_base_stacking()
-  // KNOWN LIMITATION (R16): 18 of the official 20 stackings are found —
-  // the missing [9,10] and [15,16] sit on the 23° normal-angle criterion
-  // boundary (measured 22.37° vs the 23° fence) and the quaternion
-  // eigendecomposition is numerically off for those four residue/template
-  // point sets (mapped ring centers shift ~1.8 Å although a single
-  // residue fit maps to within 0.006 Å). Fixing requires hardening
-  // quaternion_superimposer (degenerate-spectrum handling) — out of scope
-  // here; the official 20-pair expectation is
-  // [1,2]..[9,10],[11,12],[14,15],[15,16]..[23,24]
-  // (adjacent pairs minus the three distortions [10,11],[12,13],[13,14]).
-  assert_eq(stacking.length(), 18)
+  assert_eq(stacking.length(), 20)
   let excluded : Map[String, Bool] = Map([])
   for key in ["10,11", "12,13", "13,14"] {
     excluded[key] = true
@@ -145,39 +137,13 @@ test "biotite_basepairs_real_1bna_stacking_official" {
     assert_false(excluded.contains(key))
     seen[key] = true
   }
-  // every found pair is inside the official 20-pair expectation
+  // all 20 expected adjacent pairs present, the three distortions absent
   for i = 1; i < 24; i = i + 1 {
     let key = i.to_string() + "," + (i + 1).to_string()
     if excluded.contains(key) {
       assert_false(seen.contains(key))
     } else {
-      // the two boundary pairs may be missing (known limitation above);
-      // every pair that IS found must belong to the official set
-      let _ = seen.contains(key)
+      assert_true(seen.contains(key))
     }
-  }
-  // the 16 non-boundary official pairs must all be present
-  let must_have : Array[(Int32, Int32)] = [
-    (1, 2),
-    (2, 3),
-    (3, 4),
-    (4, 5),
-    (5, 6),
-    (6, 7),
-    (7, 8),
-    (8, 9),
-    (11, 12),
-    (16, 17),
-    (17, 18),
-    (18, 19),
-    (19, 20),
-    (20, 21),
-    (21, 22),
-    (22, 23),
-    (23, 24),
-  ]
-  for p in must_have {
-    let key = p.0.to_string() + "," + p.1.to_string()
-    assert_true(seen.contains(key))
   }
 }
