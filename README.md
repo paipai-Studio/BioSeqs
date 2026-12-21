@@ -899,7 +899,7 @@ BioSeqs 的 `rdkit_*` 化学信息学层（RDKit master 官方语义对齐）：
 ```
 IvanAXu/BioSeqs/
 ├── moon.mod                          # 模块配置 (name="IvanAXu/BioSeqs", version=0.1.16)
-├── src/                              # 源代码（1433 个 .mbt 模块）
+├── src/                              # 源代码（1434 个 .mbt 模块）
 │   ├── seq.mbt                       # Bio.Seq 序列对象
 │   ├── seqio.mbt / fasta_io.mbt / ... # 序列 I/O（30+ 种格式）
 │   ├── alignment.mbt / align_*.mbt   # 比对算法 + 20+ 种比对格式严格 API
@@ -985,7 +985,7 @@ IvanAXu/BioSeqs/
 │   ├── hla_typing_demo/ / sv_caller_demo/ # 第十阶段 K 系列（HLA 分型：参考序列库→读取比对→GL String 闭环；SV 检测：CIGAR/SA tag→DEL/INS/DUP/INV/BND→深度置信度闭环）
 │   └── ... （更多 examples/*_demo/）
 ├── test/
-│   ├── moonbit/                      # MoonBit 单元测试（1036 个测试文件，19210 用例）
+│   ├── moonbit/                      # MoonBit 单元测试（1037 个测试文件，19218 用例）
 │   │   ├── bio_seq_test.mbt / seqio_wb_test.mbt / ...
 │   │   ├── alignment_test.mbt / pdb_test.mbt / phylo_test.mbt / ...
 │   │   ├── deseq2_test.mbt / rankprod_test.mbt / seurat_test.mbt / scran_test.mbt / ...
@@ -1022,7 +1022,7 @@ IvanAXu/BioSeqs/
 
 ```bash
 moon build                                              # ✅ 成功
-moon test                                               # ✅ 19210 个测试全部通过（test/moonbit 包）
+moon test                                               # ✅ 19218 个测试全部通过（test/moonbit 包）
 ```
 
 ---
@@ -1057,7 +1057,7 @@ moon test                                               # ✅ 19210 个测试全
 ```bash
 moon build                              # 构建项目（默认 wasm-gc）
 moon build --target native              # 指定后端构建
-moon test                               # 运行全部测试 (19210 个测试用例，test/moonbit 包)
+moon test                               # 运行全部测试 (19218 个测试用例，test/moonbit 包)
 moon test --target native               # 指定后端运行测试
 ```
 
@@ -1231,6 +1231,7 @@ BioSeqs 的 `ase_*` 分子模拟层主要入口（ASE 3.x 语义教学级对齐�
 - 计算器：`ase_lennard_jones`（E=4ε[(σ/r)¹²−(σ/r)⁶]，截断 rc 官方默认 3σ 教学级声明）、`ase_morse`（D_e=5/alpha=1.36/r0=1.27 官方默认）
 - 优化器：`ase_bfgs`（rank-2 逆 Hessian 更新 + 官方 maxstep=0.2 逐分量步长上限 + 曲率崩塌重置）、`ase_fire`（Bitzek 2006 官方默认 dt=0.1/maxstep=0.2/vmax=0.1/Nmin=5/finc=1.1/fexp=0.99/astart=0.1/fa=0.99；力向速度累积 + |v| 整体速率 cap + power 连续为正 Nmin 步后投影力方向；官方真 MD 时间单位教学级声明）
 - NEB：`ase_neb_image_force`（弹簧力 k=0.1 沿简单差分切线 + 势力垂直分量投影）、`ase_neb_relax`（climbing image 倍乘切向力，Henkelman & Jonsson 2000；官方按真实能量排序鞍点教学级声明）
+- MD：`ase_md_velocity_verlet_step/_run`（官方 `VelocityVerlet.step` 逐项：半步踢 p+=0.5·dt·f → 漂移 x+=dt·p/m → 力重算 → 二次半步踢，零力辛守恒）+ `ase_md_get_time`（nsteps·dt 官方）；`ase_md_langevin_step`（官方 `Langevin` Bussi–Parrinello Eq.23 传播子：updatevars c1=dt/2−dt²fr/8、c2=dt·fr/2−dt²fr²/8、c3/c5 噪声系数逐项，rnd_pos=c5·eta 与 rnd_vel=c3·xi−c4·eta 两半步共享、fixcm=true 质心校正 √(n/(n−1))〔官方 deprecated 语义逐字保持〕、教学确定性 RNG xorshift32+splitmix32——Box-Muller 对需独立均匀流，裸 LCG 仿射输出破坏独立性实测 std 4.26 教学级声明）、`ase_md_nvt_berendsen_step`（官方 `NVTBerendsen`：Berendsen 速度重标定 scl=√(1+(T/T_now−1)·dt/taut) 钳 [0.9,1.1]、先缩放后取力、fixcm 平均动量扣除）、`ase_md_thermalize_momenta`（官方 `_maxwellboltzmanndistribution`：p=xi·√(m·kB·T)、exact_temperature=true 精确重标定 3/2·N·kB·T）、`ase_md_force_temperature`（官方逐字：momenta×√(T_target/T_now)、0 K 起点升级拒绝）、`ase_md_stationary`（官方：减质心*速度* v0=Σp/Σm 非质心动量、preserve_temperature 重标定回原温）、`ase_md_kinetic_energy`/`ase_md_temperature`（2·Ekin/(3N·kB) 官方）；时间单位教学级声明（dt/friction 教学时间单位、kB 取官方 units.kB 值、力 eV/Å 对接 `ase_lennard_jones`/`ase_morse`）；官方 deprecated 的 MaxwellBoltzmannDistribution 与惯性张量版 ZeroRotation 不移植声明
 
 ## statsmodels 统计与 Bayesian MCMC API
 
