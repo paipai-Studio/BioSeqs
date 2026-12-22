@@ -459,9 +459,19 @@ fn parse_int_string_local(s : String) -> Int32? {
   if s.length() == 0 {
     return None
   }
-  let first_i : Int32 = s.unsafe_get(0).unsafe_to_char().to_int()
+  // 与 anndata.mbt 的 parse_int_string 保持一致：跳过前导空格后再识别符号/数字，
+  // 避免空白前缀数字被误判为非数字，也避免孤立负号坍缩成 Some(0)。
+  let mut start : Int32 = 0
+  while start < s.length() && s.unsafe_get(start).unsafe_to_char() == ' ' {
+    start = start + 1
+  }
+  if start >= s.length() {
+    return None
+  }
+  let first_c = s.unsafe_get(start).unsafe_to_char()
+  let first_i : Int32 = first_c.to_int()
   let mut is_num = (first_i >= 48 && first_i <= 57) || first_i == 45
-  let mut i : Int32 = 1
+  let mut i : Int32 = start + 1
   while i < s.length() && is_num {
     let ci : Int32 = s.unsafe_get(i).unsafe_to_char().to_int()
     if !(ci >= 48 && ci <= 57) {
@@ -473,9 +483,12 @@ fn parse_int_string_local(s : String) -> Int32? {
     return None
   }
   let neg = first_i == 45
-  let start = if neg { 1 } else { 0 }
   let mut val : Int32 = 0
-  let mut j = start
+  let mut j = if neg { start + 1 } else { start }
+  // 孤立负号无数字 → None（与主版本 None 契约一致，勿坍缩为 Some(0)）
+  if neg && j >= s.length() {
+    return None
+  }
   while j < s.length() {
     let ci : Int32 = s.unsafe_get(j).unsafe_to_char().to_int()
     let digit = ci - 48
