@@ -449,3 +449,469 @@ test "AnnCollectionView_to_adata_out_of_range_obs_zero_fills" {
   assert_true(@moonbit.assert_num_close(x[0][0], 0.0, 1.0e-10))
   assert_true(@moonbit.assert_num_close(x[0][1], 0.0, 1.0e-10))
 }
+
+// ---- anndata_register_namespace (official anndata.experimental) ------------
+
+///|
+test "anndata_register_namespace: fresh registration and lookup" {
+  // 唯一名避免全局 registry 跨测试污染
+  let ns = @src.anndata_register_namespace("tools_regns_fresh", methods=[
+    "describe", "normalize",
+  ])
+  match ns {
+    Some(n) => {
+      assert_eq(n.name, "tools_regns_fresh")
+      assert_eq(n.methods.length(), 2)
+      assert_eq(n.methods[0], "describe")
+      assert_eq(n.methods[1], "normalize")
+      assert_eq(n.overrides, 0)
+    }
+    None => assert_true(false)
+  }
+  match @src.anndata_namespace("tools_regns_fresh") {
+    Some(n) => assert_eq(n.name, "tools_regns_fresh")
+    None => assert_true(false)
+  }
+}
+
+///|
+test "anndata_register_namespace: reserved names rejected" {
+  // 官方 AttributeError "cannot override reserved attribute"
+  match @src.anndata_register_namespace("X") {
+    Some(_) => assert_true(false)
+    None => assert_true(true)
+  }
+  match @src.anndata_register_namespace("obs") {
+    Some(_) => assert_true(false)
+    None => assert_true(true)
+  }
+  match @src.anndata_register_namespace("uns") {
+    Some(_) => assert_true(false)
+    None => assert_true(true)
+  }
+}
+
+///|
+test "anndata_register_namespace: re-registration increments overrides" {
+  let first = @src.anndata_register_namespace("tools_regns_re")
+  match first {
+    Some(n) => assert_eq(n.overrides, 0)
+    None => assert_true(false)
+  }
+  let second = @src.anndata_register_namespace("tools_regns_re", methods=["m1"])
+  match second {
+    Some(n) => {
+      assert_eq(n.overrides, 1)
+      assert_eq(n.methods.length(), 1)
+    }
+    None => assert_true(false)
+  }
+  let third = @src.anndata_register_namespace("tools_regns_re")
+  match third {
+    Some(n) => assert_eq(n.overrides, 2)
+    None => assert_true(false)
+  }
+}
+
+///|
+test "anndata_reserved_namespace_names: core AnnData surface" {
+  let reserved = @src.anndata_reserved_namespace_names()
+  assert_true(reserved.contains("X"))
+  assert_true(reserved.contains("obs"))
+  assert_true(reserved.contains("var"))
+  assert_true(reserved.contains("obsm"))
+  assert_true(reserved.contains("uns"))
+  assert_true(reserved.contains("n_obs"))
+  assert_true(reserved.contains("write"))
+}
+
+///|
+test "anndata_namespace: unregistered name returns None" {
+  match @src.anndata_namespace("never_registered_ns") {
+    Some(_) => assert_true(false)
+    None => assert_true(true)
+  }
+}
+
+// ---- anndata_sparse_dataset (official anndata.experimental) ----------------
+
+///|
+/// 手工构造官方 spec elem（io_spec_wrap 输出格式：attrs+value）。
+/// CSR 3x4：行 0 = col1:5.0, col3:2.0；行 1 = col0:1.0；行 2 空。
+fn ns7_csr_elem() -> @src.JsonValue {
+  let inner : Map[String, @src.JsonValue] = Map([], capacity=4)
+  inner["shape"] = @src.JsonArr([@src.JsonNum(3.0), @src.JsonNum(4.0)])
+  inner["data"] = @src.JsonArr([
+    @src.JsonNum(5.0),
+    @src.JsonNum(2.0),
+    @src.JsonNum(1.0),
+  ])
+  inner["indices"] = @src.JsonArr([
+    @src.JsonNum(1.0),
+    @src.JsonNum(3.0),
+    @src.JsonNum(0.0),
+  ])
+  inner["indptr"] = @src.JsonArr([
+    @src.JsonNum(0.0),
+    @src.JsonNum(2.0),
+    @src.JsonNum(3.0),
+    @src.JsonNum(3.0),
+  ])
+  let attrs : Map[String, @src.JsonValue] = Map([], capacity=2)
+  attrs["encoding-type"] = @src.JsonStr("csr_matrix")
+  attrs["encoding-version"] = @src.JsonStr("0.1.0")
+  attrs["value"] = @src.JsonObj(inner)
+  @src.JsonObj(attrs)
+}
+
+///|
+test "anndata_sparse_dataset: CSR dispatch, dims and nnz" {
+  match @src.anndata_sparse_dataset(ns7_csr_elem()) {
+    Some(BackedCSR(m)) => {
+      assert_eq(m.n_rows, 3)
+      assert_eq(m.n_cols, 4)
+      assert_eq(m.data.length(), 3)
+      assert_eq(m.indptr.length(), 4)
+    }
+    _ => assert_true(false)
+  }
+}
+
+///|
+test "anndata_sparse_dataset: format and repr" {
+  match @src.anndata_sparse_dataset(ns7_csr_elem()) {
+    Some(ds) => {
+      assert_eq(ds.format(), "csr")
+      assert_eq(ds.nnz(), 3)
+      assert_eq(ds.repr(), "CSRDataset: backend memory, shape (3, 4), nnz 3")
+    }
+    None => assert_true(false)
+  }
+}
+
+///|
+test "anndata_sparse_dataset: get_compressed_vector slices" {
+  match @src.anndata_sparse_dataset(ns7_csr_elem()) {
+    Some(ds) => {
+      match ds.get_compressed_vector(0) {
+        Some((d, idx)) => {
+          assert_eq(d.length(), 2)
+          assert_eq(d[0], 5.0)
+          assert_eq(d[1], 2.0)
+          assert_eq(idx[0], 1)
+          assert_eq(idx[1], 3)
+        }
+        None => assert_true(false)
+      }
+      // 空行：行 2 无存储元素
+      match ds.get_compressed_vector(2) {
+        Some((d, idx)) => {
+          assert_eq(d.length(), 0)
+          assert_eq(idx.length(), 0)
+        }
+        None => assert_true(false)
+      }
+      // 越界
+      match ds.get_compressed_vector(3) {
+        Some(_) => assert_true(false)
+        None => assert_true(true)
+      }
+    }
+    None => assert_true(false)
+  }
+}
+
+///|
+test "anndata_sparse_dataset: get_element scalar path" {
+  match @src.anndata_sparse_dataset(ns7_csr_elem()) {
+    Some(ds) => {
+      match ds.get_element(0, 1) {
+        Some(v) => assert_true(v == 5.0)
+        None => assert_true(false)
+      }
+      match ds.get_element(1, 0) {
+        Some(v) => assert_true(v == 1.0)
+        None => assert_true(false)
+      }
+      // 未存储元素 → None
+      match ds.get_element(0, 0) {
+        Some(_) => assert_true(false)
+        None => assert_true(true)
+      }
+      match ds.get_element(2, 2) {
+        Some(_) => assert_true(false)
+        None => assert_true(true)
+      }
+      // 越界
+      match ds.get_element(3, 0) {
+        Some(_) => assert_true(false)
+        None => assert_true(true)
+      }
+    }
+    None => assert_true(false)
+  }
+}
+
+///|
+test "anndata_sparse_dataset: to_dense CSR" {
+  match @src.anndata_sparse_dataset(ns7_csr_elem()) {
+    Some(ds) => {
+      let dense = ds.to_dense()
+      assert_eq(dense.length(), 3)
+      assert_eq(dense[0].length(), 4)
+      assert_true(@moonbit.assert_num_close(dense[0][1], 5.0, 1.0e-10))
+      assert_true(@moonbit.assert_num_close(dense[0][3], 2.0, 1.0e-10))
+      assert_true(@moonbit.assert_num_close(dense[1][0], 1.0, 1.0e-10))
+      assert_true(@moonbit.assert_num_close(dense[0][0], 0.0, 1.0e-10))
+    }
+    None => assert_true(false)
+  }
+}
+
+///|
+test "anndata_sparse_dataset: CSC dispatch and column-major access" {
+  let inner : Map[String, @src.JsonValue] = Map([], capacity=4)
+  inner["shape"] = @src.JsonArr([@src.JsonNum(3.0), @src.JsonNum(4.0)])
+  // 列主：列 0 row1=1.0；列 1 row0=5.0；列 2 空；列 3 row0=2.0
+  inner["data"] = @src.JsonArr([
+    @src.JsonNum(1.0),
+    @src.JsonNum(5.0),
+    @src.JsonNum(2.0),
+  ])
+  inner["indices"] = @src.JsonArr([
+    @src.JsonNum(1.0),
+    @src.JsonNum(0.0),
+    @src.JsonNum(0.0),
+  ])
+  inner["indptr"] = @src.JsonArr([
+    @src.JsonNum(0.0),
+    @src.JsonNum(1.0),
+    @src.JsonNum(2.0),
+    @src.JsonNum(2.0),
+    @src.JsonNum(3.0),
+  ])
+  let attrs : Map[String, @src.JsonValue] = Map([], capacity=2)
+  attrs["encoding-type"] = @src.JsonStr("csc_matrix")
+  attrs["encoding-version"] = @src.JsonStr("0.1.0")
+  attrs["value"] = @src.JsonObj(inner)
+  match @src.anndata_sparse_dataset(@src.JsonObj(attrs)) {
+    Some(ds) => {
+      assert_eq(ds.format(), "csc")
+      assert_eq(ds.repr(), "CSCDataset: backend memory, shape (3, 4), nnz 3")
+      match ds.get_element(0, 1) {
+        Some(v) => assert_true(v == 5.0)
+        None => assert_true(false)
+      }
+      match ds.get_element(1, 0) {
+        Some(v) => assert_true(v == 1.0)
+        None => assert_true(false)
+      }
+      match ds.get_element(0, 2) {
+        Some(_) => assert_true(false)
+        None => assert_true(true)
+      }
+      let dense = ds.to_dense()
+      assert_true(@moonbit.assert_num_close(dense[0][1], 5.0, 1.0e-10))
+      assert_true(@moonbit.assert_num_close(dense[1][0], 1.0, 1.0e-10))
+      assert_true(@moonbit.assert_num_close(dense[0][3], 2.0, 1.0e-10))
+    }
+    None => assert_true(false)
+  }
+}
+
+///|
+test "anndata_sparse_dataset: append CSR rows" {
+  let second_inner : Map[String, @src.JsonValue] = Map([], capacity=4)
+  second_inner["shape"] = @src.JsonArr([@src.JsonNum(2.0), @src.JsonNum(4.0)])
+  second_inner["data"] = @src.JsonArr([@src.JsonNum(7.0)])
+  second_inner["indices"] = @src.JsonArr([@src.JsonNum(2.0)])
+  second_inner["indptr"] = @src.JsonArr([
+    @src.JsonNum(0.0),
+    @src.JsonNum(1.0),
+    @src.JsonNum(1.0),
+  ])
+  let second_attrs : Map[String, @src.JsonValue] = Map([], capacity=2)
+  second_attrs["encoding-type"] = @src.JsonStr("csr_matrix")
+  second_attrs["encoding-version"] = @src.JsonStr("0.1.0")
+  second_attrs["value"] = @src.JsonObj(second_inner)
+  match @src.anndata_sparse_dataset(ns7_csr_elem()) {
+    Some(ds) =>
+      match @src.anndata_sparse_dataset(@src.JsonObj(second_attrs)) {
+        Some(ds2) =>
+          match ds.append(ds2) {
+            Some(appended) => {
+              let (n_rows, n_cols) = appended.dims()
+              assert_eq(n_rows, 5)
+              assert_eq(n_cols, 4)
+              assert_eq(appended.nnz(), 4)
+              // 追加的行 3：col2 = 7.0；行 4 空
+              match appended.get_element(3, 2) {
+                Some(v) => assert_true(v == 7.0)
+                None => assert_true(false)
+              }
+              match appended.get_element(4, 0) {
+                Some(_) => assert_true(false)
+                None => assert_true(true)
+              }
+              match appended.get_compressed_vector(3) {
+                Some((d, idx)) => {
+                  assert_eq(d.length(), 1)
+                  assert_eq(d[0], 7.0)
+                  assert_eq(idx[0], 2)
+                }
+                None => assert_true(false)
+              }
+            }
+            None => assert_true(false)
+          }
+        None => assert_true(false)
+      }
+    None => assert_true(false)
+  }
+}
+
+///|
+test "anndata_sparse_dataset: format mismatch append returns None" {
+  // CSR append CSC → None（官方 ValueError "Matrices must have same format"）
+  match @src.anndata_sparse_dataset(ns7_csr_elem()) {
+    Some(ds) => {
+      let csc_inner : Map[String, @src.JsonValue] = Map([], capacity=4)
+      csc_inner["shape"] = @src.JsonArr([@src.JsonNum(3.0), @src.JsonNum(4.0)])
+      csc_inner["data"] = @src.JsonArr([@src.JsonNum(1.0)])
+      csc_inner["indices"] = @src.JsonArr([@src.JsonNum(1.0)])
+      csc_inner["indptr"] = @src.JsonArr([
+        @src.JsonNum(0.0),
+        @src.JsonNum(1.0),
+        @src.JsonNum(1.0),
+        @src.JsonNum(1.0),
+        @src.JsonNum(1.0),
+      ])
+      let csc_attrs : Map[String, @src.JsonValue] = Map([], capacity=2)
+      csc_attrs["encoding-type"] = @src.JsonStr("csc_matrix")
+      csc_attrs["encoding-version"] = @src.JsonStr("0.1.0")
+      csc_attrs["value"] = @src.JsonObj(csc_inner)
+      match @src.anndata_sparse_dataset(@src.JsonObj(csc_attrs)) {
+        Some(csc) =>
+          match ds.append(csc) {
+            Some(_) => assert_true(false)
+            None => assert_true(true)
+          }
+        None => assert_true(false)
+      }
+    }
+    None => assert_true(false)
+  }
+}
+
+///|
+test "anndata_sparse_dataset: unknown encoding and bad indptr return None" {
+  // 未知 encoding-type（官方 ValueError "Unknown encoding type"）
+  let coo_attrs : Map[String, @src.JsonValue] = Map([], capacity=2)
+  coo_attrs["encoding-type"] = @src.JsonStr("coo_matrix")
+  coo_attrs["encoding-version"] = @src.JsonStr("0.1.0")
+  coo_attrs["value"] = @src.JsonObj(Map([], capacity=0))
+  match @src.anndata_sparse_dataset(@src.JsonObj(coo_attrs)) {
+    Some(_) => assert_true(false)
+    None => assert_true(true)
+  }
+  // indptr 长度 ≠ major+1 → None（结构校验）
+  let bad_inner : Map[String, @src.JsonValue] = Map([], capacity=4)
+  bad_inner["shape"] = @src.JsonArr([@src.JsonNum(3.0), @src.JsonNum(4.0)])
+  bad_inner["data"] = @src.JsonArr([@src.JsonNum(1.0)])
+  bad_inner["indices"] = @src.JsonArr([@src.JsonNum(1.0)])
+  bad_inner["indptr"] = @src.JsonArr([
+    @src.JsonNum(0.0),
+    @src.JsonNum(1.0),
+    @src.JsonNum(1.0),
+  ])
+  let bad_attrs : Map[String, @src.JsonValue] = Map([], capacity=2)
+  bad_attrs["encoding-type"] = @src.JsonStr("csr_matrix")
+  bad_attrs["encoding-version"] = @src.JsonStr("0.1.0")
+  bad_attrs["value"] = @src.JsonObj(bad_inner)
+  match @src.anndata_sparse_dataset(@src.JsonObj(bad_attrs)) {
+    Some(_) => assert_true(false)
+    None => assert_true(true)
+  }
+}
+
+// ---- AnnData::unwriteable (official anndata.AnnData.unwriteable) ------------
+
+///|
+test "AnnData_unwriteable_clean_object_is_writeable" {
+  let ad = @src.AnnData::new([[1.0, 2.0], [3.0, 4.0]], ["c1", "c2"], [
+    "g1", "g2",
+  ])
+  // 默认参数（store_type 空串=官方 None，compat="0.13"=WriteCompat.DEFAULT）
+  assert_true(!ad.unwriteable())
+  assert_true(!ad.unwriteable(store_type="h5"))
+  assert_true(!ad.unwriteable(store_type="zarr", compat="0.14"))
+}
+
+///|
+test "AnnData_unwriteable_nonfinite_X_and_layers" {
+  // X 含 NaN → 不可写（教学级 Json 编码层无法表示）
+  let ad_nan = @src.AnnData::new([[1.0, 0.0 / 0.0]], ["c1"], ["g1", "g2"])
+  assert_true(ad_nan.unwriteable())
+  // X 含 +Infinity → 不可写
+  let ad_inf = @src.AnnData::new([[1.0 / 0.0]], ["c1"], ["g1"])
+  assert_true(ad_inf.unwriteable())
+  // layer 含 Inf → 不可写
+  let base = @src.AnnData::new([[1.0]], ["c1"], ["g1"])
+  ignore(base.set_layer("counts", [[0.0, 1.0 / 0.0]]))
+  assert_true(base.unwriteable())
+}
+
+///|
+test "AnnData_unwriteable_nonfinite_obsm_and_uns" {
+  let ad = @src.AnnData::new([[1.0]], ["c1"], ["g1"])
+  ignore(ad.set_obsm("pca", [[0.0, 0.0 / 0.0]]))
+  assert_true(ad.unwriteable())
+  // uns 中的 JsonNum NaN → 不可写（递归扫描）
+  let ad2 = @src.AnnData::new([[1.0]], ["c1"], ["g1"])
+  ignore(ad2.set_uns("stats", @src.JsonNum(0.0 / 0.0)))
+  assert_true(ad2.unwriteable())
+  // uns 中的有限 JsonNum → 可写
+  let ad3 = @src.AnnData::new([[1.0]], ["c1"], ["g1"])
+  ignore(ad3.set_uns("stats", @src.JsonNum(42.0)))
+  assert_true(!ad3.unwriteable())
+}
+
+///|
+test "AnnData_unwriteable_x_sparse_scan" {
+  // 稀疏 X 含非有限值 → 不可写（SparseArray 跨包只读 + mut 字段包内语义，
+  // 经公开构造器 from_matrix + new_sparse 构造）
+  let sparse_nan = Some(@src.SparseArray::from_matrix([[0.0, 0.0 / 0.0]])) catch {
+    _ => None
+  }
+  match sparse_nan {
+    Some(s) => {
+      let ad = @src.AnnData::new_sparse(s, ["c1"], ["g1", "g2"])
+      assert_true(ad.unwriteable())
+    }
+    None => assert_true(false)
+  }
+  // 稀疏 X 全有限 → 可写
+  let sparse_ok = Some(@src.SparseArray::from_matrix([[0.0, 3.5]])) catch {
+    _ => None
+  }
+  match sparse_ok {
+    Some(s) => {
+      let ad2 = @src.AnnData::new_sparse(s, ["c1"], ["g1", "g2"])
+      assert_true(!ad2.unwriteable())
+    }
+    None => assert_true(false)
+  }
+}
+
+///|
+test "AnnData_unwriteable_invalid_store_type_and_compat" {
+  let ad = @src.AnnData::new([[1.0]], ["c1"], ["g1"])
+  // 未知 store_type → True（官方 Literal["h5","zarr"]|None）
+  assert_true(ad.unwriteable(store_type="hdf5"))
+  assert_true(ad.unwriteable(store_type="s3"))
+  // 未知 compat → True（官方 WriteCompatStr 只有 "0.13"/"0.14"）
+  assert_true(ad.unwriteable(compat="legacy"))
+  assert_true(ad.unwriteable(compat="v0_13"))
+  // 合法参数组合 → 可写
+  assert_true(!ad.unwriteable(store_type="h5", compat="0.13"))
+}

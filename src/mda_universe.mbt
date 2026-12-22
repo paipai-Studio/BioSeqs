@@ -775,3 +775,96 @@ pub fn Universe::from_lammps(text : String) -> Universe raise LammpsDumpError {
   }
   Universe::new(atoms, trajectory=traj, box~)
 }
+
+// ============================================================================
+// 第 30 项：GRO Writer（读有写无对称补齐——GROMACS .gro 文本格式）
+// ============================================================================
+
+///|
+/// Pad a string with spaces on the left (right-aligned field).
+fn gro_pad_left(s : String, w : Int32) -> String {
+  let pad = w - s.length()
+  if pad <= 0 {
+    return s
+  }
+  let sb = StringBuilder()
+  for _k = 0; _k < pad; _k = _k + 1 {
+    sb.write_char(' ')
+  }
+  sb.write_string(s)
+  sb.to_string()
+}
+
+///|
+/// Pad a string with spaces on the right (left-aligned field).
+fn gro_pad_right(s : String, w : Int32) -> String {
+  let pad = w - s.length()
+  if pad <= 0 {
+    return s
+  }
+  let sb = StringBuilder()
+  sb.write_string(s)
+  for _k = 0; _k < pad; _k = _k + 1 {
+    sb.write_char(' ')
+  }
+  sb.to_string()
+}
+
+///|
+/// GROMACS %8.3f field: 3 fraction digits, right-aligned to width 8.
+fn gro_fmt_8_3(v : Double) -> String {
+  gro_pad_left(skbio_fmt_fixed(v, 3), 8)
+}
+
+///|
+/// Serialize the current frame (or `frame_index~`) to GROMACS .gro text
+/// (第 30 项，读有写无对称补齐——`Universe::from_gro` 的反向)。 Format:
+/// title line (times[fi] appended as ` t= x.xxx` when available), atom
+/// count line, per-atom GROMACS fixed-width fields
+/// `%5d(resid) %-5s(resname) %5s(name) %5d(id) %8.3f×3(coords)`, box line
+/// `v1.x v2.y v3.z`. Units converted Å → nm (×0.1) to match
+/// `Universe::from_gro`. Empty box → "0.000×3". Orthogonal box
+/// teaching-grade (PBCBox diagonal vectors).
+pub fn Universe::to_gro(
+  self : Universe,
+  frame_index~ : Int32 = -1,
+  title~ : String = "BioSeqs GRO",
+) -> String {
+  let n = self.n_atoms()
+  let fi = if frame_index >= 0 && frame_index < self.n_frames() {
+    frame_index
+  } else {
+    self.current_frame
+  }
+  let coords = self.positions_at(fi)
+  let sb = StringBuilder()
+  // 标题行（times 存在时附加 t=）
+  sb.write_string(title)
+  if fi < self.times.length() {
+    sb.write_string(" t= ")
+    sb.write_string(skbio_fmt_fixed(self.times[fi], 3))
+  }
+  sb.write_char('\n')
+  // 原子数行
+  sb.write_string(n.to_string())
+  sb.write_char('\n')
+  // 原子行：resid %5d | resname %-5s | name %5s | id %5d | x y z %8.3f
+  for i = 0; i < n && i < coords.length(); i = i + 1 {
+    let a = self.atoms[i]
+    sb.write_string(gro_pad_left((a.resid + 1).to_string(), 5))
+    sb.write_string(gro_pad_right(a.resname, 5))
+    sb.write_string(gro_pad_left(a.name, 5))
+    sb.write_string(gro_pad_left((i + 1).to_string(), 5))
+    // Å → nm
+    sb.write_string(gro_fmt_8_3(coords[i][0] / 10.0))
+    sb.write_string(gro_fmt_8_3(coords[i][1] / 10.0))
+    sb.write_string(gro_fmt_8_3(coords[i][2] / 10.0))
+    sb.write_char('\n')
+  }
+  // 盒行（正交：v1.x v2.y v3.z，Å → nm）
+  sb.write_string(gro_fmt_8_3(self.box.v1.x / 10.0))
+  sb.write_string(gro_fmt_8_3(self.box.v2.y / 10.0))
+  sb.write_string(gro_fmt_8_3(self.box.v3.z / 10.0))
+  sb.write_char('\n')
+  sb.to_string()
+}

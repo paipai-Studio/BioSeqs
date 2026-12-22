@@ -68,9 +68,10 @@ test "omm_tinker_bond_energy" {
   let xyz = @src.omm_parse_tinker_xyz(
     "2\ntest\n1 O 0.0 0.0 0.0 1 2\n2 H 2.0 0.0 0.0 2 1\n",
   )
-  // implementation squares the raw distance component sum: r = 4.0, dr = 3.0
+  // r 为真实距离（#97 bug 清单修复：旧版直接用平方距离）
+  // r = 2.0, r0 = 1.0 -> dr = 1.0 -> E = 5.0 * 1.0
   let e = @src.omm_tinker_bond_energy(params, xyz)
-  assert_true(@moonbit.assert_num_close(e, 5.0 * 9.0, 1.0e-12))
+  assert_true(@moonbit.assert_num_close(e, 5.0, 1.0e-12))
   // equilibrium geometry gives zero energy regardless of convention
   let xyz0 = @src.omm_parse_tinker_xyz(
     "2\ntest\n1 O 0.0 0.0 0.0 1 2\n2 H 1.0 0.0 0.0 2 1\n",

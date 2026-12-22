@@ -76,15 +76,135 @@ fn mol_is_digit(c : UInt16) -> Bool {
 }
 
 ///|
+/// ASCII digit ('0'..'9') to its integer value (ring-closure numbers).
 fn mol_digit_value(c : UInt16) -> Int32 {
   (c - 48).to_int()
 }
 
 ///|
-/// Parse an element symbol starting at `i`; returns (symbol, aromatic, length).
-/// Lowercase letters are aromatic atoms (c/n/o/s/p); uppercase starts a normal
-/// element (1 or 2 letters), and a bracket `[...]` is handled inline by taking
-/// the first element symbol inside.
+/// Morgan circular fingerprint (`MorganGenerator` 对照): iterative atom
+/// invariants hashed per radius. Variants (第 27 项):
+///   - `use_chirality~` appends a potential-stereocenter marker to the
+///     initial invariant. Teaching-grade: the SMILES parser does not carry
+///     @/@@ tags into MolAtom, so only candidate stereocenters from
+///     `rdkit_find_potential_stereocenters` are marked — no R/S assignment.
+///   - `use_features~` replaces the element symbol with pharmacophore
+///     feature labels (FCFP variant, `FcfpFeature` from
+///     `rdkit_identify_features` via mol_to_smiles round-trip; an atom may
+///     carry multiple labels joined by '+', unfeatured atoms get "NONE").
+/// Defaults (both false) reproduce the legacy output bit-for-bit.
+pub fn morgan_fingerprint(
+  mol : Molecule,
+  radius : Int32,
+  use_chirality~ : Bool = false,
+  use_features~ : Bool = false,
+) -> Array[Int32] {
+  let n = mol.atoms.length()
+  if n == 0 {
+    return []
+  }
+
+  // 邻接表（邻居 + 键序）
+  let neighbors : Array[Array[(Int32, Int32)]] = Array(capacity=0)
+  for _k = 0; _k < n; _k = _k + 1 {
+    neighbors.push([])
+  }
+  for b in mol.bonds {
+    neighbors[b.from].push((b.to, b.order))
+    neighbors[b.to].push((b.from, b.order))
+  }
+
+  // feature 标签映射（use_features，FCFP 变体）
+  let feat_labels : Array[String] = Array::make(n, "NONE")
+  if use_features {
+    let features = rdkit_identify_features(mol_to_smiles(mol))
+    for (idx, feat) in features {
+      let label = match feat {
+        FcfpHBD => "HBD"
+        FcfpHBA => "HBA"
+        FcfpHydrophobic => "Hydrophobic"
+        FcfpAromatic => "Aromatic"
+        FcfpPos => "Pos"
+        FcfpNeg => "Neg"
+      }
+      let prev = feat_labels[idx]
+      feat_labels[idx] = if prev == "NONE" { label } else { prev + "+" + label }
+    }
+  }
+
+  // stereocenter 候选标记（use_chirality，教学级）
+  let chiral_set : Map[Int32, Bool] = Map([])
+  if use_chirality {
+    for idx in rdkit_find_potential_stereocenters(mol) {
+      chiral_set.set(idx, true)
+    }
+  }
+
+  // 初始 invariant 字符串
+  let mut atom_inv : Array[String] = Array(capacity=0)
+  for k = 0; k < n; k = k + 1 {
+    let a = mol.atoms[k]
+    let deg = neighbors[k].length()
+    let arom = if a.aromatic { "A" } else { "S" }
+    let head = if use_features { feat_labels[k] } else { a.symbol }
+    let mut inv = head +
+      "|" +
+      deg.to_string() +
+      "|" +
+      a.charge.to_string() +
+      "|" +
+      arom
+    if use_chirality && chiral_set.get(k) is Some(_) {
+      inv = inv + "|chiral"
+    }
+    atom_inv.push(inv)
+  }
+
+  let fingerprint : Array[Int32] = Array(capacity=0)
+  for k = 0; k < n; k = k + 1 {
+    fingerprint.push(mol_string_hash(atom_inv[k]))
+  }
+
+  let mut r = 0
+  while r < radius {
+    let new_inv : Array[String] = Array(capacity=0)
+    for k = 0; k < n; k = k + 1 {
+      let parts : Array[String] = Array(capacity=0)
+      for (nb, order) in neighbors[k] {
+        parts.push(order.to_string() + ":" + atom_inv[nb])
+      }
+      let sorted = mol_insertion_sort_strings(parts)
+      let sb = StringBuilder()
+      sb.write_string(atom_inv[k])
+      sb.write_char('(')
+      for p in sorted {
+        sb.write_string(p)
+        sb.write_char(',')
+      }
+      sb.write_char(')')
+      let sig = sb.to_string()
+      new_inv.push(sig)
+      fingerprint.push(mol_string_hash(sig))
+    }
+    atom_inv = new_inv
+    r = r + 1
+  }
+
+  fingerprint
+}
+
+///|
+/// Parse an element symbol starting at `i`; returns
+/// (symbol, aromatic, length, charge). Lowercase letters are aromatic
+/// atoms (c/n/o/s/p); uppercase starts a normal element (1 or 2
+/// letters). A bracket `[...]` atom is consumed whole: the element
+/// symbol inside is extracted (a lowercase symbol marks the atom
+/// aromatic, `[nH]` -> aromatic N), the +/- charge grammar is parsed
+/// ([N+], [O-], [N+2], [O--], [Fe+3]), and H counts, isotope digits,
+/// @ stereo flags and : atom classes are consumed. The returned
+/// length always spans the entire bracket group so ring-closure digits
+/// after a bracket atom attach to it (official SMILES bracket
+/// semantics).
 fn mol_is_valid_element(s : String) -> Bool {
   match s {
     "Cl" => true
@@ -122,13 +242,13 @@ fn mol_is_valid_element(s : String) -> Bool {
 }
 
 ///|
-fn mol_parse_element(s : String, i : Int32) -> (String, Bool, Int32) {
+fn mol_parse_element(s : String, i : Int32) -> (String, Bool, Int32, Int32) {
   let n = s.length()
   let c = s.unsafe_get(i)
   if mol_is_lower(c) {
     // 芳香原子（小写）
     let sym = mol_upper_symbol(c)
-    (sym, true, 1)
+    (sym, true, 1, 0)
   } else if mol_is_upper(c) {
     // 两字母元素（Cl/Br/Si...）— only if valid two-letter element
     if i + 1 < n && mol_is_lower(s.unsafe_get(i + 1)) {
@@ -137,38 +257,99 @@ fn mol_parse_element(s : String, i : Int32) -> (String, Bool, Int32) {
       sb.write_char(s.unsafe_get(i + 1).unsafe_to_char())
       let two = sb.to_string()
       if mol_is_valid_element(two) {
-        (two, false, 2)
+        (two, false, 2, 0)
       } else {
         let sb2 = StringBuilder()
         sb2.write_char(c.unsafe_to_char())
-        (sb2.to_string(), false, 1)
+        (sb2.to_string(), false, 1, 0)
       }
     } else {
       let sb = StringBuilder()
       sb.write_char(c.unsafe_to_char())
-      (sb.to_string(), false, 1)
+      (sb.to_string(), false, 1, 0)
     }
   } else if c.to_int() == 91 {
-    // '[' 括号内：提取第一个大写元素（2 字母）
+    // '[' — bracket atom: consume the entire [...] group
+    let mut end = n
     let mut k = i + 1
     while k < n && s.unsafe_get(k).to_int() != 93 {
-      if mol_is_upper(s.unsafe_get(k)) {
-        // 尝试两字母
-        if k + 1 < n && mol_is_lower(s.unsafe_get(k + 1)) {
-          let sb = StringBuilder()
-          sb.write_char(s.unsafe_get(k).unsafe_to_char())
-          sb.write_char(s.unsafe_get(k + 1).unsafe_to_char())
-          return (sb.to_string(), false, k + 2 - i)
-        }
-        let sb = StringBuilder()
-        sb.write_char(s.unsafe_get(k).unsafe_to_char())
-        return (sb.to_string(), false, k + 1 - i)
-      }
       k = k + 1
     }
-    ("C", false, 1)
+    if k < n {
+      end = k
+    }
+    // element symbol: first uppercase letter (two-letter element
+    // preferred) or first lowercase letter (aromatic)
+    let mut sym = ""
+    let mut aromatic = false
+    let mut m = i + 1
+    while m < end {
+      let mc = s.unsafe_get(m)
+      if mol_is_upper(mc) {
+        if m + 1 < end && mol_is_lower(s.unsafe_get(m + 1)) {
+          let sb = StringBuilder()
+          sb.write_char(s.unsafe_get(m).unsafe_to_char())
+          sb.write_char(s.unsafe_get(m + 1).unsafe_to_char())
+          let two = sb.to_string()
+          if mol_is_valid_element(two) {
+            sym = two
+            m = m + 2
+          } else {
+            let sb2 = StringBuilder()
+            sb2.write_char(s.unsafe_get(m).unsafe_to_char())
+            sym = sb2.to_string()
+            m = m + 1
+          }
+        } else {
+          let sb = StringBuilder()
+          sb.write_char(s.unsafe_get(m).unsafe_to_char())
+          sym = sb.to_string()
+          m = m + 1
+        }
+        break
+      }
+      if mol_is_lower(mc) {
+        sym = mol_upper_symbol(mc)
+        aromatic = true
+        m = m + 1
+        break
+      }
+      m = m + 1
+    }
+    // charge: a +/- sign optionally followed by a digit count ([N+2])
+    // or repeated signs ([O--], [N++]); other characters (H counts,
+    // isotopes, @, :) are consumed
+    let mut charge = 0
+    while m < end {
+      let mc = s.unsafe_get(m).to_int()
+      if mc == 43 || mc == 45 {
+        let sign : Int32 = if mc == 43 { 1 } else { -1 }
+        charge = sign
+        m = m + 1
+        if m < end && mol_is_digit(s.unsafe_get(m)) {
+          charge = sign * mol_digit_value(s.unsafe_get(m))
+          m = m + 1
+        } else {
+          while m < end {
+            let nc = s.unsafe_get(m).to_int()
+            if nc == 43 || nc == 45 {
+              charge += sign
+              m = m + 1
+            } else {
+              break
+            }
+          }
+        }
+        break
+      }
+      m = m + 1
+    }
+    if sym == "" {
+      sym = "C"
+    }
+    (sym, aromatic, end + 1 - i, charge)
   } else {
-    ("C", false, 1)
+    ("C", false, 1, 0)
   }
 }
 
@@ -196,9 +377,9 @@ pub fn parse_smiles(smiles : String) -> Molecule {
     let c = smiles.unsafe_get(i)
     let ci = c.to_int()
     if mol_is_upper(c) || mol_is_lower(c) || ci == 91 {
-      let (symbol, aromatic, len) = mol_parse_element(smiles, i)
+      let (symbol, aromatic, len, atom_charge) = mol_parse_element(smiles, i)
       let atom_idx = atoms.length()
-      atoms.push(MolAtom::{ symbol, charge: 0, aromatic, })
+      atoms.push(MolAtom::{ symbol, charge: atom_charge, aromatic, })
       if prev >= 0 {
         bonds.push(MolBond::{ from: prev, to: atom_idx, order: pending_order, })
       }
@@ -215,6 +396,15 @@ pub fn parse_smiles(smiles : String) -> Molecule {
         prev = branch_stack[branch_stack.length() - 1]
         let _ = branch_stack.pop()
       }
+      i = i + 1
+    } else if ci == 46 {
+      // '.': fragment separator — the chain, any open branch/ring
+      // state ends here (official SMILES fragment scoping: ring
+      // closure digits never span a dot)
+      prev = -1
+      pending_order = 1
+      ring.clear()
+      branch_stack.clear()
       i = i + 1
     } else if ci == 61 {
       // =
@@ -302,72 +492,6 @@ fn mol_str_gt(a : String, b : String) -> Bool {
     i = i + 1
   }
   na > nb
-}
-
-///|
-/// Morgan (circular / ECFP) fingerprint.
-///
-/// Returns the multiset of environment hashes: one hash per atom at every
-/// radius from 0 up to `radius`. Identical molecular graphs yield identical
-/// multisets; different (sub)structures diverge as the radius grows.
-pub fn morgan_fingerprint(mol : Molecule, radius : Int32) -> Array[Int32] {
-  let n = mol.atoms.length()
-  if n == 0 {
-    return []
-  }
-
-  // 邻接表（邻居 + 键序）
-  let neighbors : Array[Array[(Int32, Int32)]] = Array(capacity=0)
-  for _k = 0; _k < n; _k = _k + 1 {
-    neighbors.push([])
-  }
-  for b in mol.bonds {
-    neighbors[b.from].push((b.to, b.order))
-    neighbors[b.to].push((b.from, b.order))
-  }
-
-  // 初始 invariant 字符串
-  let mut atom_inv : Array[String] = Array(capacity=0)
-  for k = 0; k < n; k = k + 1 {
-    let a = mol.atoms[k]
-    let deg = neighbors[k].length()
-    let arom = if a.aromatic { "A" } else { "S" }
-    atom_inv.push(
-      a.symbol + "|" + deg.to_string() + "|" + a.charge.to_string() + "|" + arom,
-    )
-  }
-
-  let fingerprint : Array[Int32] = Array(capacity=0)
-  for k = 0; k < n; k = k + 1 {
-    fingerprint.push(mol_string_hash(atom_inv[k]))
-  }
-
-  let mut r = 0
-  while r < radius {
-    let new_inv : Array[String] = Array(capacity=0)
-    for k = 0; k < n; k = k + 1 {
-      let parts : Array[String] = Array(capacity=0)
-      for (nb, order) in neighbors[k] {
-        parts.push(order.to_string() + ":" + atom_inv[nb])
-      }
-      let sorted = mol_insertion_sort_strings(parts)
-      let sb = StringBuilder()
-      sb.write_string(atom_inv[k])
-      sb.write_char('(')
-      for p in sorted {
-        sb.write_string(p)
-        sb.write_char(',')
-      }
-      sb.write_char(')')
-      let sig = sb.to_string()
-      new_inv.push(sig)
-      fingerprint.push(mol_string_hash(sig))
-    }
-    atom_inv = new_inv
-    r = r + 1
-  }
-
-  fingerprint
 }
 
 // ============================================================================
@@ -889,9 +1013,16 @@ fn mol_smiles_dfs(
       }
     }
   }
-  // Visit first child inline, rest as branches
+  // Visit first child inline, rest as branches. Children visited by
+  // an earlier sibling's recursion (closures in cyclic molecules) are
+  // skipped entirely — the empty branches they would otherwise
+  // produce render as invalid "()" in the SMILES output.
+  let mut emitted = 0
   for i = 0; i < unvisited.length(); i = i + 1 {
-    if i > 0 {
+    if visited[unvisited[i]] {
+      continue
+    }
+    if emitted > 0 {
       result.write_string("(")
     }
     mol_smiles_dfs(
@@ -904,9 +1035,10 @@ fn mol_smiles_dfs(
       ring_map,
       result,
     )
-    if i > 0 {
+    if emitted > 0 {
       result.write_string(")")
     }
+    emitted += 1
   }
 }
 

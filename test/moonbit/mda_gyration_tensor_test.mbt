@@ -121,6 +121,38 @@ test "mda_gyration_tensor_offdiagonal_symmetric" {
 }
 
 ///|
+/// Issue（#97 bug 清单"特征值符号反"）回归锚：张量 = vvᵀ（v=(1,2,3)）
+/// 秩 1 → 特征值精确 [14, 0, 0]（trace 14）。三次方程 y³ + 3p₂y − p₃ = 0
+/// 三角解 cos3θ = p₃/(2s³)：p₁ = II − off² = 0、p₂ = det = 0、
+/// p₃ = 2q³ = 2·(14/3)³、s = sqrt(−p₂_val) = 14/3 → φ = 1.0 → θ = 0 →
+/// λ = q + 2s·{1, cos(2π/3), cos(4π/3)} = {14, 0, 0}。旧版 φ 分母带
+/// 负号使非退化特征值整体漂移（本例 e₁ ≈ 10.84 ≠ 14；diag(1,4,9)
+/// 手算旧版得 8.33/5.33/0.33 而非 9/4/1）。
+test "mda_gyration_tensor_rank1_eigenvalues_official" {
+  let gt = @src.mda_gyration_tensor([[1.0, 2.0, 3.0], [-1.0, -2.0, -3.0]])
+  assert_true(@moonbit.assert_num_close(gt.eigenvalues[0], 14.0, 1.0e-9))
+  assert_true(@moonbit.assert_num_close(gt.eigenvalues[1], 0.0, 1.0e-9))
+  assert_true(@moonbit.assert_num_close(gt.eigenvalues[2], 0.0, 1.0e-9))
+  // 对角张量 diag(1,4,9) 手算锚：非退化三角解逐位命中。坐标用
+  // ±(√3,0,0)/±(0,2√3,0)/±(0,0,3√3) 六原子（COM 在原点、各轴二阶矩
+  // ⟨x²⟩=1/⟨y²⟩=4/⟨z²⟩=9）——注意 diag 输入不能直接给 3 原子
+  // (1,0,0)/(0,4,0)/(0,0,9)：函数先减 COM，张量并非 diag(1,4,9)。
+  let s3 = 3.0.sqrt()
+  let gt2 = @src.mda_gyration_tensor([
+    [s3, 0.0, 0.0],
+    [-s3, 0.0, 0.0],
+    [0.0, 2.0 * s3, 0.0],
+    [0.0, -2.0 * s3, 0.0],
+    [0.0, 0.0, 3.0 * s3],
+    [0.0, 0.0, -3.0 * s3],
+  ])
+  assert_true(@moonbit.assert_num_close(gt2.eigenvalues[0], 9.0, 1.0e-9))
+  assert_true(@moonbit.assert_num_close(gt2.eigenvalues[1], 4.0, 1.0e-9))
+  assert_true(@moonbit.assert_num_close(gt2.eigenvalues[2], 1.0, 1.0e-9))
+  assert_true(@moonbit.assert_num_close(gt2.rg, 14.0.sqrt(), 1.0e-9))
+}
+
+///|
 test "mda_shape_descriptors_match_tensor" {
   let s2 = 2.0.sqrt()
   let coords = [

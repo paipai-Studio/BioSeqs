@@ -29,6 +29,20 @@ fn atomic_mr(symbol : String, aromatic : Bool) -> Double {
 }
 
 ///|
+/// Per-atom Crippen mr contributions (第 26 项，VSA 数据栈)：atom
+/// contributions only — bond corrections (double/triple) are NOT
+/// attributed to atoms, so `Σ contributions ≤ rdkit_molar_refractivity`
+/// (the difference is the bond correction).
+pub fn mol_atom_mr_contribs(mol : Molecule) -> Array[Double] {
+  let out = Array::make(mol.atoms.length(), 0.0)
+  for i = 0; i < mol.atoms.length(); i = i + 1 {
+    let a = mol.atoms[i]
+    out[i] = atomic_mr(a.symbol, a.aromatic)
+  }
+  out
+}
+
+///|
 /// Compute molar refractivity (MR) for a molecule.
 /// Uses atomic contribution method (Crippen-style).
 pub fn rdkit_molar_refractivity(mol : Molecule) -> Double {

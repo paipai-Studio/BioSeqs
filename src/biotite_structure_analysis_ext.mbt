@@ -225,11 +225,26 @@ pub fn create_atom_names(array : AtomArray) -> AtomArray {
 }
 
 ///|
+/// Structural homolog superimposition — legacy convenience wrapper kept for
+/// the historical API; it delegates to the official-semantics
+/// `superimpose_homologs` (the official superimpose.py provides no
+/// structural-variant on main — only the sequence-aligned variant).
 pub fn superimpose_structural_homologs(
   atoms1 : Array[AtomCoordinate],
   atoms2 : Array[AtomCoordinate],
-  threshold_sigma~ : Double = 3.0,
+  min_anchors~ : Int32 = 3,
   max_iterations~ : Int32 = 10,
+  lower_quantile~ : Double = 0.25,
+  upper_quantile~ : Double = 0.75,
+  outlier_threshold~ : Double = 1.5,
 ) -> RobustSuperimpositionResult {
-  superimpose_homologs(atoms1, atoms2, threshold_sigma~, max_iterations~)
+  superimpose_homologs(
+    atoms1,
+    atoms2,
+    min_anchors~,
+    max_iterations~,
+    lower_quantile~,
+    upper_quantile~,
+    outlier_threshold~,
+  )
 }

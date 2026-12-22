@@ -393,3 +393,68 @@ pub fn universe_from_psf_dcd(psf_text : String, dcd_text : String) -> Universe {
   }
   Universe::new(atoms, trajectory=out_frames)
 }
+
+// ============================================================================
+// 第 30 项：capped_distance（MDAnalysis lib.distances.capped_distance 对照）
+// ============================================================================
+
+///|
+/// Capped distance-pair search (第 30 项)：all pairs (i, j) with
+/// `min_cutoff < d(i, j) ≤ max_cutoff`. `box~` = orthogonal box lengths
+/// `[lx, ly, lz]` — PBC minimum-image convention via
+/// `mda_sel_ext_min_image`. `same~` = true treats the two arrays as the
+/// same set (only i < j pairs, no self-pairs). Returns `(pairs,
+/// distances)` with pairs in lexicographic (i, j) order.
+/// Teaching-grade: O(n_a×n_b) brute-force with squared-distance early
+/// rejection — no cell-list optimization (kept as a stated gap).
+pub fn mda_capped_distance(
+  coords_a : Array[Array[Double]],
+  coords_b : Array[Array[Double]],
+  max_cutoff : Double,
+  min_cutoff~ : Double = 0.0,
+  box~ : Array[Double]? = None,
+  same~ : Bool = false,
+) -> (Array[(Int32, Int32)], Array[Double]) {
+  let pairs : Array[(Int32, Int32)] = Array(capacity=0)
+  let dists : Array[Double] = Array(capacity=0)
+  let max2 = max_cutoff * max_cutoff
+  let min2 = min_cutoff * min_cutoff
+  let na = coords_a.length()
+  let nb = coords_b.length()
+  let bx = match box {
+    Some(b) => if b.length() >= 3 { b[0] } else { 0.0 }
+    None => 0.0
+  }
+  let by = match box {
+    Some(b) => if b.length() >= 3 { b[1] } else { 0.0 }
+    None => 0.0
+  }
+  let bz = match box {
+    Some(b) => if b.length() >= 3 { b[2] } else { 0.0 }
+    None => 0.0
+  }
+  for i = 0; i < na; i = i + 1 {
+    let j0 = if same { i + 1 } else { 0 }
+    for j = j0; j < nb; j = j + 1 {
+      let mut dx = coords_b[j][0] - coords_a[i][0]
+      let mut dy = coords_b[j][1] - coords_a[i][1]
+      let mut dz = coords_b[j][2] - coords_a[i][2]
+      if bx > 0.0 {
+        dx = mda_sel_ext_min_image(dx, bx)
+      }
+      if by > 0.0 {
+        dy = mda_sel_ext_min_image(dy, by)
+      }
+      if bz > 0.0 {
+        dz = mda_sel_ext_min_image(dz, bz)
+      }
+      let d2 = dx * dx + dy * dy + dz * dz
+      if d2 > max2 || d2 <= min2 {
+        continue
+      }
+      pairs.push((i, j))
+      dists.push(d2.sqrt())
+    }
+  }
+  (pairs, dists)
+}

@@ -389,3 +389,210 @@ pub fn caps_sample_enzymes() -> Array[RestrictionEnzyme] {
   }
   result
 }
+
+// ---------------------------------------------------------------------------
+// 片段长度多态性 (PCR-RFLP 预测) 与 dCAPS (引物引入位点模拟)
+// ---------------------------------------------------------------------------
+
+///|
+/// 单条序列的 PCR-RFLP 片段长度剖面.
+pub(all) struct CapsFragmentProfile {
+  /// 序列在比对中的下标.
+  seq_index : Int32
+  /// PCR 区间内切点 (序列坐标升序, 1-based).
+  cut_positions : Array[Int32]
+  /// 片段长度列表 (含首尾边界).
+  fragments : Array[Int32]
+  /// 与其他序列的剖面存在差异.
+  mut polymorphic : Bool
+}
+
+///|
+/// PCR-RFLP 片段长度预测: 以 [amp_start, amp_end] 为扩增区间,
+/// 每序列收集 dcuts 中该序列被切 (cuts_in 含该下标) 的切点
+/// (dcut.start 已折算为对齐/序列坐标), 片段长度 = 相邻切点差含边界.
+/// `polymorphic` 标记剖面与其他任一序列不同的序列.
+pub fn CapsMap::fragment_profiles(
+  self : CapsMap,
+  amp_start~ : Int32 = 1,
+  amp_end~ : Int32 = -1,
+) -> Array[CapsFragmentProfile] {
+  let end = if amp_end < 0 { self.length() } else { amp_end }
+  let seqs = self.sequences()
+  let n_seq = seqs.length()
+  // 切点收集: 直接对每序列 × 每酶重算**全部**切点 (共有切点也参与剖面 —
+  // 仅取 dcuts 会丢失非差异切点导致片段剖面错误)
+  let cuts : Array[Array[Int32]] = Array::make(n_seq.to_int(), [])
+  let mut i = 0
+  while i < n_seq {
+    cuts[i] = []
+    i = i + 1
+  }
+  for e in self.enzymes() {
+    i = 0
+    while i < n_seq {
+      for pos in find_cut_sites(seqs[i], e) {
+        if pos >= amp_start && pos <= end {
+          cuts[i].push(pos)
+        }
+      }
+      i = i + 1
+    }
+  }
+  let out : Array[CapsFragmentProfile] = []
+  i = 0
+  while i < n_seq {
+    // 升序去重
+    let sorted_cuts = cuts[i].copy()
+    sorted_cuts.sort_by(fn(a, b) {
+      if a < b {
+        -1
+      } else if a > b {
+        1
+      } else {
+        0
+      }
+    })
+    let unique : Array[Int32] = []
+    for c in sorted_cuts {
+      if !unique.contains(c) {
+        unique.push(c)
+      }
+    }
+    let frags : Array[Int32] = []
+    let mut prev = amp_start
+    for c in unique {
+      if c > prev {
+        frags.push(c - prev)
+      }
+      prev = c
+    }
+    if end >= prev {
+      frags.push(end - prev + 1)
+    }
+    out.push(CapsFragmentProfile::{
+      seq_index: i,
+      cut_positions: unique,
+      fragments: frags,
+      polymorphic: false,
+    })
+    i = i + 1
+  }
+  // 多态标记: 与 index 0 剖面不同的序列
+  if out.length() >= 2 {
+    let base = out[0].fragments
+    let base_len = base.length()
+    let mut i2 = 1
+    while i2 < out.length() {
+      let f = out[i2].fragments
+      let mut same = f.length() == base_len
+      if same {
+        let mut k = 0
+        while k < base_len {
+          if f[k] != base[k] {
+            same = false
+            break
+          }
+          k = k + 1
+        }
+      }
+      if !same {
+        out[i2].polymorphic = true
+        out[0].polymorphic = true
+      }
+      i2 = i2 + 1
+    }
+  }
+  out
+}
+
+///|
+/// 一个 dCAPS 候选: 引入 SNP 后酶切位点被创建或破坏.
+pub(all) struct CapsDcapsHit {
+  /// 酶名.
+  enzyme : String
+  /// 识别序列 (IUPAC).
+  recognition : String
+  /// "created" (突变后可切) / "destroyed" (突变后失切).
+  effect : String
+  /// 差异切点 (1-based, 突变后序列坐标).
+  cut_pos : Int32
+}
+
+///|
+/// dCAPS 默认酶集 (常用 8 酶).
+fn caps_default_enzymes() -> Array[RestrictionEnzyme] {
+  let names = [
+    "EcoRI", "BamHI", "HindIII", "XhoI", "PstI", "SmaI", "KpnI", "NcoI",
+  ]
+  let out : Array[RestrictionEnzyme] = []
+  for n in names {
+    match get_enzyme_by_name(n) {
+      Some(e) => out.push(e)
+      None => ()
+    }
+  }
+  out
+}
+
+///|
+/// dCAPS 扫描: 在 `snp_pos` (1-based) 引入 `mut_base` 突变后,
+/// 对比各酶在野生型/突变型序列中的切点, 输出 created / destroyed 差异.
+/// `enzymes~` 为 None 时使用常用 8 酶集.
+pub fn caps_dcaps_scan(
+  wt_seq : String,
+  snp_pos~ : Int32,
+  mut_base~ : String,
+  enzymes~ : Array[String]? = None,
+) -> Array[CapsDcapsHit] raise SeqError {
+  if snp_pos < 1 || snp_pos > wt_seq.length() {
+    raise SeqError("snp_pos out of range")
+  }
+  if mut_base.length() != 1 {
+    raise SeqError("mut_base must be a single residue")
+  }
+  let enzyme_list : Array[RestrictionEnzyme] = match enzymes {
+    Some(names) => {
+      let out : Array[RestrictionEnzyme] = []
+      for n in names {
+        match get_enzyme_by_name(n) {
+          Some(e) => out.push(e)
+          None => ()
+        }
+      }
+      out
+    }
+    None => caps_default_enzymes()
+  }
+  let mut_idx = snp_pos - 1
+  let mutated = wt_seq[0:mut_idx].to_owned() +
+    mut_base +
+    wt_seq[mut_idx + 1:wt_seq.length()].to_owned()
+  let out : Array[CapsDcapsHit] = []
+  for e in enzyme_list {
+    let wt_cuts = find_cut_sites(wt_seq, e)
+    let mut_cuts = find_cut_sites(mutated, e)
+    // 差异切点 (created: mut 有 wt 无; destroyed: wt 有 mut 无)
+    for c in mut_cuts {
+      if !wt_cuts.contains(c) {
+        out.push(CapsDcapsHit::{
+          enzyme: e.name,
+          recognition: e.recognition_site,
+          effect: "created",
+          cut_pos: c,
+        })
+      }
+    }
+    for c in wt_cuts {
+      if !mut_cuts.contains(c) {
+        out.push(CapsDcapsHit::{
+          enzyme: e.name,
+          recognition: e.recognition_site,
+          effect: "destroyed",
+          cut_pos: c,
+        })
+      }
+    }
+  }
+  out
+}

@@ -118,7 +118,8 @@ pub fn omm_charmm_bond_energy(
       let dx = coords[i].0 - coords[j].0
       let dy = coords[i].1 - coords[j].1
       let dz = coords[i].2 - coords[j].2
-      let r = omm_ch_abs(dx * dx + dy * dy + dz * dz)
+      // r 是真实距离（#97 bug 清单：旧版直接用平方距离，键长误差被放大）
+      let r = (dx * dx + dy * dy + dz * dz).sqrt()
       let dr = r - r0
       energy = energy + k * dr * dr
     }
@@ -140,7 +141,8 @@ pub fn omm_charmm_elec_energy(
       let dx = coords[i].0 - coords[j].0
       let dy = coords[i].1 - coords[j].1
       let dz = coords[i].2 - coords[j].2
-      let r = omm_ch_abs(dx * dx + dy * dy + dz * dz)
+      // 库仑项用真实距离 r（旧版用平方距离）
+      let r = (dx * dx + dy * dy + dz * dz).sqrt()
       if r > cutoff || r < 0.0000000001 {
         continue
       }
@@ -204,15 +206,6 @@ pub fn omm_parse_charmm_params(
     }
   }
   (bond_params, angle_params)
-}
-
-///|
-fn omm_ch_abs(x : Double) -> Double {
-  if x < 0.0 {
-    -x
-  } else {
-    x
-  }
 }
 
 ///|

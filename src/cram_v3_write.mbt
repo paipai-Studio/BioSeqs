@@ -770,7 +770,6 @@ pub fn bam_to_cram_v3(
         let kinds : Map[String, Int32] = Map([])
         let tl_vals = StringBuilder()
         let rg_vals = StringBuilder()
-        let mut need_rg = false
         // A single distinct RG id lets the RG series use a constant
         // single-symbol HUFFMAN code with no external block (samtools does
         // the same for constant int series); several ids need an EXTERNAL
@@ -894,7 +893,6 @@ pub fn bam_to_cram_v3(
           } else if rg_first != rg_id {
             rg_multi = true
           }
-          need_rg = true
           v3_itf8(rg_vals, rg_id)
           v3_itf8(tl_vals, tl_values[ri])
           for tag in rec.tags {

@@ -551,3 +551,55 @@ fn bf_default_header(n : Int32) -> Array[String] {
   }
   out
 }
+
+// ================================================================
+// 7. is_chrom_dtype (official bioframe.core.specs.is_chrom_dtype)
+// ================================================================
+
+///|
+/// Bioframe equivalent: `is_chrom_dtype` (core.specs) — dtype-identifier form.
+///
+/// Official semantics: returns True if dtype is any of the allowed bioframe
+/// chrom dtypes — `is_string_dtype`, `is_object_dtype`, or `CategoricalDtype`
+/// (per `_verify_column_dtypes`: "must be object, string, or categorical").
+///
+/// Layering note: `bf_is_chrom_dtype` (bioframe_compat.mbt) already provides
+/// the *name-level* teaching approximation of the official function (accepts
+/// any non-empty chromosome name without whitespace/control characters).
+/// This function instead maps the official *dtype-class* check onto dtype
+/// identifier strings, since MoonBit has no dtype system: prefix/equality
+/// tests cover the object family ('O'/'object'), the string family
+/// ('str'/'string'/'string[pyarrow]'/'unicode'/'bytes' plus the numpy
+/// single-letter forms 'U10'/'S10'), and the categorical family
+/// ('category'/'categorical'/'CategoricalDtype').  The 'U'/'S' single-letter
+/// forms require a trailing digit so numeric prefixes like 'uint8' are not
+/// confused with the unicode/bytes forms.
+pub fn bf_is_chrom_dtype_identifier(dtype : String) -> Bool {
+  let lower = dtype.to_lower()
+  // object family (official is_object_dtype; 'O' is the numpy str form)
+  if lower == "object" || lower == "o" {
+    return true
+  }
+  // string family (official is_string_dtype)
+  if lower.has_prefix("str") {
+    return true
+  }
+  if lower.has_prefix("unicode") || lower.has_prefix("bytes") {
+    return true
+  }
+  // numpy single-letter unicode/bytes forms: 'U{n}' / 'S{n}' — the trailing
+  // digit distinguishes them from numeric prefixes like 'uint8'
+  if lower.length() > 1 {
+    let c1 = lower.unsafe_get(1).to_int()
+    if c1 >= '0'.to_int() && c1 <= '9'.to_int() {
+      if lower.has_prefix("u") || lower.has_prefix("s") {
+        return true
+      }
+    }
+  }
+  // categorical family (official CategoricalDtype instances)
+  if lower.has_prefix("categor") {
+    return true
+  }
+  false
+}

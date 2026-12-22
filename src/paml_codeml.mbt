@@ -2548,3 +2548,40 @@ pub fn codeml_example_results_text() -> String {
   "Bayes Empirical Bayes (BEB) analysis\n" +
   " 42 K 0.997** 5.200 +- 1.100\n"
 }
+
+///|
+/// Chi2.txt 条目——codeml 官方 Chi2.txt 输出文件的一行模型比较：
+/// statistic = 2Δℓ（对数似然比统计量）、df = 自由度、p_value = χ² 右尾概率。
+pub(all) struct CodemlChi2Entry {
+  statistic : Double
+  df : Int32
+  p_value : Double
+}
+
+///|
+/// Chi2.txt 解析结果——嵌套模型比较汇总（M1a/M2a、M7/M8 等，
+/// codeml_likelihood_ratio 的文件级对照）。
+pub(all) struct CodemlChi2 {
+  entries : Array[CodemlChi2Entry]
+}
+
+///|
+/// Chi2.txt 解析（codeml 官方输出文件：每模型比较一行 "2Δℓ df P" 三个
+/// 数字）。非数字行（标题/空行/表格头）与数字数 < 3 的行容错跳过；
+/// df 由第二列数值截断为整数（官方文件 df 为整数列）。
+pub fn codeml_chi2_parse(text : String) -> CodemlChi2 {
+  let entries : Array[CodemlChi2Entry] = []
+  let lines = codeml_lines(text)
+  for line in lines {
+    let trimmed = codeml_trim(line)
+    if trimmed.length() == 0 {
+      continue
+    }
+    let nums = codeml_scan_numbers(trimmed)
+    if nums.length() < 3 {
+      continue
+    }
+    entries.push({ statistic: nums[0], df: nums[1].to_int(), p_value: nums[2], })
+  }
+  CodemlChi2::{ entries, }
+}

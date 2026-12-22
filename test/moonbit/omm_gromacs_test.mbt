@@ -91,11 +91,11 @@ test "omm gromacs gro parse multiple atoms" {
 }
 
 ///|
-test "omm gromacs bond energy at stretched pair" {
-  // implementation compares squared distance: E = 0.5*k*(r^2 - r0)^2
-  // r=2 -> r^2=4 = r0 -> zero energy
+test "omm gromacs bond energy zero at equilibrium distance" {
+  // r 为真实距离（#97 bug 清单修复：旧版直接用平方距离）
+  // bond at r = r0 = 2.0 -> zero energy
   let top = @src.omm_parse_gromacs_top(
-    "[ atoms ]\n1 C 1 SOL OW 1 0.0 16.0\n2 C 1 SOL HW 1 0.4 1.0\n[ bonds ]\n1 2 1 300.0 4.0\n",
+    "[ atoms ]\n1 C 1 SOL OW 1 0.0 16.0\n2 C 1 SOL HW 1 0.4 1.0\n[ bonds ]\n1 2 1 300.0 2.0\n",
   )
   let e = @src.omm_gromacs_bond_energy(top, [(0.0, 0.0, 0.0), (2.0, 0.0, 0.0)])
   assert_true(@moonbit.assert_num_close(e, 0.0, 1.0e-12))
@@ -103,12 +103,12 @@ test "omm gromacs bond energy at stretched pair" {
 
 ///|
 test "omm gromacs bond energy nonzero displacement" {
-  // r=2, r0=1.5 -> r^2=4, dr=2.5, E = 0.5*300*6.25 = 937.5
+  // r=2, r0=1.5 -> dr=0.5 -> E = 0.5*300*0.25 = 37.5
   let top = @src.omm_parse_gromacs_top(
     "[ atoms ]\n1 C 1 SOL OW 1 0.0 16.0\n2 C 1 SOL HW 1 0.4 1.0\n[ bonds ]\n1 2 1 300.0 1.5\n",
   )
   let e = @src.omm_gromacs_bond_energy(top, [(0.0, 0.0, 0.0), (2.0, 0.0, 0.0)])
-  assert_true(@moonbit.assert_num_close(e, 937.5, 1.0e-9))
+  assert_true(@moonbit.assert_num_close(e, 37.5, 1.0e-9))
 }
 
 ///|

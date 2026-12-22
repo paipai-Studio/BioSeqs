@@ -175,3 +175,139 @@ test "bf_frac_mapped: ignores N and handles missing chromosome" {
   assert_true((out[1] - 0.0).abs() < 0.000001)
   assert_true(out[2] != out[2])
 }
+
+// ---- bf_pair_by_distance ----------------------------------------------------
+
+///|
+test "bf_pair_by_distance: midpoints open interval pairing" {
+  let intervals = [
+    n2_interval("chr1", 0, 100),
+    n2_interval("chr1", 200, 300),
+    n2_interval("chr1", 500, 600),
+  ]
+  // midpoints 50 / 250 / 550; d(A,B)=200 in (100,300) -> pair,
+  // d(B,C)=300 hits the strict upper bound -> excluded.
+  match @src.bf_pair_by_distance(intervals, 100, 300) {
+    Some(pairs) => {
+      assert_eq(pairs.length(), 1)
+      assert_eq(pairs[0].left.start, 0)
+      assert_eq(pairs[0].right.start, 200)
+      assert_eq(pairs[0].index_1, 0)
+      assert_eq(pairs[0].index_2, 1)
+      assert_eq(pairs[0].intervening, 0)
+    }
+    None => assert_true(false)
+  }
+}
+
+///|
+test "bf_pair_by_distance: endpoints mode uses inter-interval gap" {
+  let intervals = [n2_interval("chr1", 0, 100), n2_interval("chr1", 200, 300)]
+  // gap = start_B - end_A = 200 - 100 = 100; strict bounds exclude d=100.
+  match @src.bf_pair_by_distance(intervals, 100, 300, relative_to="endpoints") {
+    Some(pairs) => assert_eq(pairs.length(), 0)
+    None => assert_true(false)
+  }
+  match @src.bf_pair_by_distance(intervals, 50, 150, relative_to="endpoints") {
+    Some(pairs) => {
+      assert_eq(pairs.length(), 1)
+      assert_eq(pairs[0].left.end, 100)
+      assert_eq(pairs[0].right.start, 200)
+    }
+    None => assert_true(false)
+  }
+}
+
+///|
+test "bf_pair_by_distance: intervening window filters on original index" {
+  let intervals = [
+    n2_interval("chr1", 0, 100),
+    n2_interval("chr1", 200, 300),
+    n2_interval("chr1", 400, 500),
+    n2_interval("chr1", 600, 700),
+  ]
+  // midpoints 50/250/450/650; with max_sep=400: d(0,2)=400 and d(1,3)=400
+  // both strict-fail the upper bound; with max_sep=500 both pair with
+  // intervening = |index_1 - index_2| - 1 = 1 on the original order.
+  match @src.bf_pair_by_distance(intervals, 50, 400, min_intervening=1) {
+    Some(pairs) => assert_eq(pairs.length(), 0)
+    None => assert_true(false)
+  }
+  match @src.bf_pair_by_distance(intervals, 50, 500, min_intervening=1) {
+    Some(pairs) => {
+      assert_eq(pairs.length(), 2)
+      assert_eq(pairs[0].index_1, 0)
+      assert_eq(pairs[0].index_2, 2)
+      assert_eq(pairs[0].intervening, 1)
+      assert_eq(pairs[1].index_1, 1)
+      assert_eq(pairs[1].index_2, 3)
+    }
+    None => assert_true(false)
+  }
+}
+
+///|
+test "bf_pair_by_distance: cross-chromosome pairs are excluded" {
+  let intervals = [n2_interval("chr1", 0, 100), n2_interval("chr2", 200, 300)]
+  match @src.bf_pair_by_distance(intervals, 10, 1000) {
+    Some(pairs) => assert_eq(pairs.length(), 0)
+    None => assert_true(false)
+  }
+}
+
+///|
+test "bf_pair_by_distance: keep_order sorts by original index pair" {
+  let intervals = [
+    n2_interval("chr1", 200, 300),
+    n2_interval("chr1", 400, 500),
+    n2_interval("chr1", 0, 100),
+  ]
+  // sorted: (0,100) orig-idx 2, (200,300) orig-idx 0, (400,500) orig-idx 1;
+  // midpoints 50/250/450; pairs (2,0) d=200 and (0,1) d=200; the default
+  // enumeration emits (2,0) first, keep_order re-sorts to (0,1) then (2,0).
+  match @src.bf_pair_by_distance(intervals, 50, 300) {
+    Some(pairs) => {
+      assert_eq(pairs.length(), 2)
+      assert_eq(pairs[0].index_1, 2)
+      assert_eq(pairs[0].index_2, 0)
+      assert_eq(pairs[1].index_1, 0)
+      assert_eq(pairs[1].index_2, 1)
+    }
+    None => assert_true(false)
+  }
+  match @src.bf_pair_by_distance(intervals, 50, 300, keep_order=true) {
+    Some(pairs) => {
+      assert_eq(pairs.length(), 2)
+      assert_eq(pairs[0].index_1, 0)
+      assert_eq(pairs[0].index_2, 1)
+      assert_eq(pairs[1].index_1, 2)
+      assert_eq(pairs[1].index_2, 0)
+    }
+    None => assert_true(false)
+  }
+}
+
+///|
+test "bf_pair_by_distance: parameter validation returns None" {
+  let intervals = [n2_interval("chr1", 0, 100)]
+  let none_cases = [
+    @src.bf_pair_by_distance(intervals, 200, 200),
+    @src.bf_pair_by_distance(intervals, 300, 200),
+    @src.bf_pair_by_distance(intervals, -5, 200),
+    @src.bf_pair_by_distance(intervals, 10, 200, relative_to="foo"),
+    @src.bf_pair_by_distance(intervals, 10, 200, min_intervening=-1),
+    @src.bf_pair_by_distance(
+      intervals,
+      10,
+      200,
+      min_intervening=2,
+      max_intervening=1,
+    ),
+  ]
+  for case in none_cases {
+    match case {
+      Some(_) => assert_true(false)
+      None => assert_true(true)
+    }
+  }
+}

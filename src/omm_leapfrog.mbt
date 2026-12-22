@@ -17,8 +17,14 @@ pub fn omm_leapfrog_step(
   dt : Double,
 ) -> (Array[Array[Double]], Array[Array[Double]]) {
   let n = positions.length()
-  let x_new : Array[Array[Double]] = Array::make(n, [0.0, 0.0, 0.0])
-  let v_new : Array[Array[Double]] = Array::make(n, [0.0, 0.0, 0.0])
+  // 行独立分配：Array::make(n, [0,0,0]) 会让全部粒子共享同一行数组，
+  // 写入 x_new[i] 时互相污染（多粒子积分坐标塌缩——issue #111）
+  let x_new : Array[Array[Double]] = []
+  let v_new : Array[Array[Double]] = []
+  for i = 0; i < n; i = i + 1 {
+    x_new.push(Array::make(3, 0.0))
+    v_new.push(Array::make(3, 0.0))
+  }
   for i = 0; i < n; i = i + 1 {
     for d = 0; d < 3; d = d + 1 {
       // v(t+dt/2) = v(t-dt/2) + dt * F/m
@@ -40,7 +46,11 @@ pub fn omm_leapfrog_to_full_velocity(
   dt : Double,
 ) -> Array[Array[Double]] {
   let n = velocities_half.length()
-  let v_full : Array[Array[Double]] = Array::make(n, [0.0, 0.0, 0.0])
+  // 行独立分配（issue #111：共享行会让所有粒子速度互相污染）
+  let v_full : Array[Array[Double]] = []
+  for i = 0; i < n; i = i + 1 {
+    v_full.push(Array::make(3, 0.0))
+  }
   for i = 0; i < n; i = i + 1 {
     for d = 0; d < 3; d = d + 1 {
       v_full[i][d] = velocities_half[i][d] + 0.5 * dt * forces[i][d] / masses[i]
@@ -67,7 +77,11 @@ pub fn omm_leapfrog_simulate(
   let mut pos = initial_positions
   // Initial half-step velocity: v(dt/2) = v(0) + 0.5*dt*F(0)/m
   let f0 = force_fn(pos)
-  let mut vel_half : Array[Array[Double]] = Array::make(n, [0.0, 0.0, 0.0])
+  // 行独立分配（issue #111）
+  let mut vel_half : Array[Array[Double]] = []
+  for i = 0; i < n; i = i + 1 {
+    vel_half.push(Array::make(3, 0.0))
+  }
   for i = 0; i < n; i = i + 1 {
     for d = 0; d < 3; d = d + 1 {
       vel_half[i][d] = initial_velocities[i][d] +

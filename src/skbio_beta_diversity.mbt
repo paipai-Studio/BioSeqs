@@ -126,13 +126,23 @@ pub fn skbio_gower(
 
 ///|
 /// Beta diversity metric type.
-pub enum SkbioBetaMetric {
+pub(all) enum SkbioBetaMetric {
   SkbioBrayCurtis
   SkbioJaccard
   SkbioCanberra
   SkbioEuclidean
   SkbioManhattan
   SkbioChebyshev
+  // 第 23 项：二元相似系数族 + 数量型补齐
+  SkbioDice
+  SkbioMatching
+  SkbioHamming
+  SkbioRussellRao
+  SkbioSokalMichener
+  SkbioSokalSneath
+  SkbioHellinger
+  SkbioCosine
+  SkbioCorrelation
 }
 
 ///|
@@ -157,6 +167,15 @@ pub fn skbio_beta_diversity(
           SkbioEuclidean => skbio_euclidean(samples[i], samples[j])
           SkbioManhattan => skbio_manhattan(samples[i], samples[j])
           SkbioChebyshev => skbio_chebyshev(samples[i], samples[j])
+          SkbioDice => skbio_dice(samples[i], samples[j])
+          SkbioMatching => skbio_matching(samples[i], samples[j])
+          SkbioHamming => skbio_hamming(samples[i], samples[j])
+          SkbioRussellRao => skbio_russellrao(samples[i], samples[j])
+          SkbioSokalMichener => skbio_sokalmichener(samples[i], samples[j])
+          SkbioSokalSneath => skbio_sokalsneath(samples[i], samples[j])
+          SkbioHellinger => skbio_hellinger(samples[i], samples[j])
+          SkbioCosine => skbio_cosine_dist(samples[i], samples[j])
+          SkbioCorrelation => skbio_correlation_dist(samples[i], samples[j])
         }
         row.push(d)
       }
@@ -173,6 +192,15 @@ pub fn skbio_beta_dummy() -> Unit {
   ignore(SkbioEuclidean)
   ignore(SkbioManhattan)
   ignore(SkbioChebyshev)
+  ignore(SkbioDice)
+  ignore(SkbioMatching)
+  ignore(SkbioHamming)
+  ignore(SkbioRussellRao)
+  ignore(SkbioSokalMichener)
+  ignore(SkbioSokalSneath)
+  ignore(SkbioHellinger)
+  ignore(SkbioCosine)
+  ignore(SkbioCorrelation)
 }
 
 // ============================================================================
@@ -341,4 +369,189 @@ pub fn skbio_isubsample(
     out.push(skbio_subsample_counts(samples[i], dp, seed + i))
   }
   out
+}
+
+// ============================================================================
+// 第 23 项：beta 二元相似系数族 + 数量型补齐（scikit-bio distance 对照）。
+// 公式按文献标准形式实现（环境离线无 scikit-bio 源码，诚实声明教学级）：
+//   dice 2a/(2a+b+c)、matching (a+d)/n、hamming (b+c)/n、russellrao a/n、
+//   sokalmichener 2(a+d)/(2(a+d)+b+c)、sokalsneath(I) a/(a+2b+2c)、
+//   hellinger sqrt(Σ(√p₁−√p₂)²)/2、cosine 1−cos、correlation 1−Pearson。
+// 变体多/置信不足的 rogerstanimoto/kulsinski/yule 等保留缺口声明。
+// ============================================================================
+
+///|
+/// Binary contingency counts over the common (min-length) prefix:
+/// `(a, b, c, d)` where a = both present, b = only `a` present, c = only
+/// `b` present, d = both absent (count > 0 means present).
+fn skbio_binary_abcd(
+  a : Array[Double],
+  b : Array[Double],
+) -> (Int32, Int32, Int32, Int32) {
+  let n = if a.length() < b.length() { a.length() } else { b.length() }
+  let mut ca = 0
+  let mut cb = 0
+  let mut cc = 0
+  let mut cd = 0
+  for i = 0; i < n; i = i + 1 {
+    let pa = a[i] > 0.0
+    let pb = b[i] > 0.0
+    if pa && pb {
+      ca = ca + 1
+    } else if pa {
+      cb = cb + 1
+    } else if pb {
+      cc = cc + 1
+    } else {
+      cd = cd + 1
+    }
+  }
+  (ca, cb, cc, cd)
+}
+
+///|
+/// Sørensen–Dice distance (`dice`): 1 − 2a/(2a+b+c) over the binarized
+/// vectors (count > 0). All-empty pair (2a+b+c = 0) → NaN.
+pub fn skbio_dice(a : Array[Double], b : Array[Double]) -> Double {
+  let (ca, cb, cc, _) = skbio_binary_abcd(a, b)
+  let denom = 2.0 * ca.to_double() + cb.to_double() + cc.to_double()
+  if denom <= 0.0 {
+    return skbio_alpha_nan()
+  }
+  1.0 - 2.0 * ca.to_double() / denom
+}
+
+///|
+/// Simple matching distance (`matching`): 1 − (a+d)/n. n = 0 → NaN.
+pub fn skbio_matching(a : Array[Double], b : Array[Double]) -> Double {
+  let n = if a.length() < b.length() { a.length() } else { b.length() }
+  if n == 0 {
+    return skbio_alpha_nan()
+  }
+  let (ca, _, _, cd) = skbio_binary_abcd(a, b)
+  1.0 - (ca + cd).to_double() / n.to_double()
+}
+
+///|
+/// Hamming distance on binarized vectors (`hamming`): (b+c)/n — the
+/// fraction of mismatching presences/absences (= 1 − matching). n = 0 →
+/// NaN. (Distinct from `skbio_hamming_distance`, the string-sequence
+/// variant.)
+pub fn skbio_hamming(a : Array[Double], b : Array[Double]) -> Double {
+  let n = if a.length() < b.length() { a.length() } else { b.length() }
+  if n == 0 {
+    return skbio_alpha_nan()
+  }
+  let (_, cb, cc, _) = skbio_binary_abcd(a, b)
+  (cb + cc).to_double() / n.to_double()
+}
+
+///|
+/// Russell–Rao distance (`russellrao`): 1 − a/n — only joint presences are
+/// rewarded, joint absences (d) count against. n = 0 → NaN.
+pub fn skbio_russellrao(a : Array[Double], b : Array[Double]) -> Double {
+  let n = if a.length() < b.length() { a.length() } else { b.length() }
+  if n == 0 {
+    return skbio_alpha_nan()
+  }
+  let (ca, _, _, _) = skbio_binary_abcd(a, b)
+  1.0 - ca.to_double() / n.to_double()
+}
+
+///|
+/// Sokal–Michener distance (`sokalmichener`): 1 − 2(a+d)/(2(a+d)+b+c)
+/// (double-weighted simple matching). Denominator 0 → NaN.
+pub fn skbio_sokalmichener(a : Array[Double], b : Array[Double]) -> Double {
+  let (ca, cb, cc, cd) = skbio_binary_abcd(a, b)
+  let denom = 2.0 * (ca + cd).to_double() + cb.to_double() + cc.to_double()
+  if denom <= 0.0 {
+    return skbio_alpha_nan()
+  }
+  1.0 - 2.0 * (ca + cd).to_double() / denom
+}
+
+///|
+/// Sokal–Sneath distance (`sokalsneath`, the I variant): 1 − a/(a+2b+2c).
+/// No joint presences (a = 0) → distance 1 (fully dissimilar).
+pub fn skbio_sokalsneath(a : Array[Double], b : Array[Double]) -> Double {
+  let (ca, cb, cc, _) = skbio_binary_abcd(a, b)
+  let denom = ca.to_double() + 2.0 * (cb.to_double() + cc.to_double())
+  if denom <= 0.0 {
+    return skbio_alpha_nan()
+  }
+  1.0 - ca.to_double() / denom
+}
+
+///|
+/// Hellinger distance (`hellinger`): sqrt(Σ(√p₁ᵢ − √p₂ᵢ)²) / 2 on the
+/// L1-normalized relative abundances (scipy.spatial.distance.hellinger
+/// convention). Zero-abundance sample → NaN.
+pub fn skbio_hellinger(a : Array[Double], b : Array[Double]) -> Double {
+  let n = if a.length() < b.length() { a.length() } else { b.length() }
+  let mut sa = 0.0
+  let mut sb = 0.0
+  for i = 0; i < n; i = i + 1 {
+    sa = sa + a[i]
+    sb = sb + b[i]
+  }
+  if sa <= 0.0 || sb <= 0.0 {
+    return skbio_alpha_nan()
+  }
+  let mut ss = 0.0
+  for i = 0; i < n; i = i + 1 {
+    let d = (a[i] / sa).sqrt() - (b[i] / sb).sqrt()
+    ss = ss + d * d
+  }
+  ss.sqrt() / 2.0
+}
+
+///|
+/// Cosine distance (`cosine`): 1 − Σuᵢvᵢ/(‖u‖·‖v‖). Zero-norm vector →
+/// NaN.
+pub fn skbio_cosine_dist(a : Array[Double], b : Array[Double]) -> Double {
+  let n = if a.length() < b.length() { a.length() } else { b.length() }
+  let mut dot = 0.0
+  let mut na = 0.0
+  let mut nb = 0.0
+  for i = 0; i < n; i = i + 1 {
+    dot = dot + a[i] * b[i]
+    na = na + a[i] * a[i]
+    nb = nb + b[i] * b[i]
+  }
+  if na <= 0.0 || nb <= 0.0 {
+    return skbio_alpha_nan()
+  }
+  1.0 - dot / (na * nb).sqrt()
+}
+
+///|
+/// Correlation distance (`correlation`): 1 − Pearson(u, v) (mean-centered
+/// cosine). Zero-variance vector → NaN.
+pub fn skbio_correlation_dist(a : Array[Double], b : Array[Double]) -> Double {
+  let n = if a.length() < b.length() { a.length() } else { b.length() }
+  if n == 0 {
+    return skbio_alpha_nan()
+  }
+  let mut ma = 0.0
+  let mut mb = 0.0
+  for i = 0; i < n; i = i + 1 {
+    ma = ma + a[i]
+    mb = mb + b[i]
+  }
+  let mu_a = ma / n.to_double()
+  let mu_b = mb / n.to_double()
+  let mut cov = 0.0
+  let mut va = 0.0
+  let mut vb = 0.0
+  for i = 0; i < n; i = i + 1 {
+    let da = a[i] - mu_a
+    let db = b[i] - mu_b
+    cov = cov + da * db
+    va = va + da * da
+    vb = vb + db * db
+  }
+  if va <= 0.0 || vb <= 0.0 {
+    return skbio_alpha_nan()
+  }
+  1.0 - cov / (va * vb).sqrt()
 }

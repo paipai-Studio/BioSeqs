@@ -130,3 +130,112 @@ test "skbio_permdisp_median_statistic" {
   assert_eq(r.num_groups, 2)
   assert_true(r.p_value > 0.0 && r.p_value <= 1.0)
 }
+
+// ============================================================
+// 第 25 项：DistanceMatrix phylip 风格 I/O
+// ============================================================
+
+///|
+test "skbio_dm_to_text_format" {
+  let dm = [[0.0, 1.0, 2.0], [1.0, 0.0, 3.0], [2.0, 3.0, 0.0]]
+  let text = @src.skbio_dm_to_text(dm, ["a", "b", "c"])
+  // 首行样本数 + 每行全对称行（定长 6 位小数）
+  assert_true(text.has_prefix("3\n"))
+  assert_true(text.contains("a\t0.000000\t1.000000\t2.000000\n"))
+  assert_true(text.contains("b\t1.000000\t0.000000\t3.000000\n"))
+  assert_true(text.contains("c\t2.000000\t3.000000\t0.000000\n"))
+  // precision=2 → 两位小数
+  let text2 = @src.skbio_dm_to_text(dm, ["a", "b", "c"], precision=2)
+  assert_true(text2.contains("a\t0.00\t1.00\t2.00\n"))
+  // names 长度不匹配 → 空串哨兵
+  assert_eq(@src.skbio_dm_to_text(dm, ["a", "b"]), "")
+  // 空矩阵 → 空串
+  let empty : Array[Array[Double]] = []
+  assert_eq(@src.skbio_dm_to_text(empty, []), "")
+}
+
+///|
+test "skbio_dm_roundtrip" {
+  let dm = [[0.0, 1.0, 2.0], [1.0, 0.0, 3.0], [2.0, 3.0, 0.0]]
+  let text = @src.skbio_dm_to_text(dm, ["a", "b", "c"])
+  let (names, m) = @src.skbio_dm_from_text(text)
+  assert_eq(names.length(), 3)
+  assert_eq(names[0], "a")
+  assert_eq(names[2], "c")
+  for i = 0; i < 3; i = i + 1 {
+    for j = 0; j < 3; j = j + 1 {
+      assert_true(@moonbit.assert_num_close(m[i][j], dm[i][j], 1.0e-12))
+    }
+  }
+  // 空格分隔同样可解析（phylip 多空白惯例）
+  let (names2, m2) = @src.skbio_dm_from_text(
+    "3\na 0.0 1.0 2.0\nb 1.0 0.0 3.0\nc 2.0 3.0 0.0\n",
+  )
+  assert_eq(names2.length(), 3)
+  assert_true(@moonbit.assert_num_close(m2[1][2], 3.0, 1.0e-12))
+  // 结构错误哨兵：行数不足
+  let (n3, m3) = @src.skbio_dm_from_text("3\na 0.0 1.0 2.0\n")
+  assert_eq(n3.length(), 0)
+  assert_eq(m3.length(), 0)
+  // 坏值哨兵
+  let (n4, m4) = @src.skbio_dm_from_text("2\na 0.0 1.0\nb 1.0 xx\n")
+  assert_eq(n4.length(), 0)
+  assert_eq(m4.length(), 0)
+}
+
+// ============================================================
+// 第 42 项：DistanceMatrix 类形态（scikit-bio DistanceMatrix 对照）
+// ============================================================
+
+///|
+test "skbio_distance_matrix_new_validation" {
+  let m = [[0.0, 1.0, 2.0], [1.0, 0.0, 3.0], [2.0, 3.0, 0.0]]
+  // 合法构造
+  let dm = @src.skbio_distance_matrix_new(["a", "b", "c"], m).unwrap()
+  assert_eq(dm.n(), 3)
+  // 名字重复 → None
+  assert_true(@src.skbio_distance_matrix_new(["a", "a", "c"], m) is None)
+  // 非方阵（行数 ≠ ids）→ None
+  assert_true(@src.skbio_distance_matrix_new(["a", "b"], m) is None)
+  // 行长度 ≠ n → None（行 1 列 vs ids 2）
+  let bad = [[0.0], [0.0]]
+  assert_true(@src.skbio_distance_matrix_new(["a", "b"], bad) is None)
+  // 空 ids → None
+  let empty : Array[Array[Double]] = []
+  assert_true(@src.skbio_distance_matrix_new([], empty) is None)
+}
+
+///|
+test "skbio_distance_matrix_get_anchors" {
+  let m = [[0.0, 1.0, 2.0], [1.0, 0.0, 3.0], [2.0, 3.0, 0.0]]
+  let dm = @src.skbio_distance_matrix_new(["a", "b", "c"], m).unwrap()
+  // index 取值
+  assert_true(@moonbit.assert_num_close(dm.get(0, 1).unwrap(), 1.0, 1.0e-12))
+  assert_true(@moonbit.assert_num_close(dm.get(2, 1).unwrap(), 3.0, 1.0e-12))
+  // 越界 → None
+  assert_true(dm.get(0, 9) is None)
+  assert_true(dm.get(-1, 0) is None)
+  // index_of
+  assert_eq(dm.index_of("b").unwrap(), 1)
+  assert_true(dm.index_of("z") is None)
+  // name 取值
+  assert_true(
+    @moonbit.assert_num_close(dm.get_by_names("c", "a").unwrap(), 2.0, 1.0e-12),
+  )
+  assert_true(dm.get_by_names("a", "z") is None)
+}
+
+///|
+test "skbio_distance_matrix_condensed" {
+  // n=3 → condensed [d01, d02, d12] 行序（长度 3）
+  let m = [[0.0, 1.0, 2.0], [1.0, 0.0, 3.0], [2.0, 3.0, 0.0]]
+  let dm = @src.skbio_distance_matrix_new(["a", "b", "c"], m).unwrap()
+  let c = dm.condensed()
+  assert_eq(c.length(), 3)
+  assert_true(@moonbit.assert_num_close(c[0], 1.0, 1.0e-12))
+  assert_true(@moonbit.assert_num_close(c[1], 2.0, 1.0e-12))
+  assert_true(@moonbit.assert_num_close(c[2], 3.0, 1.0e-12))
+  // n=1 → condensed 空
+  let dm1 = @src.skbio_distance_matrix_new(["solo"], [[0.0]]).unwrap()
+  assert_eq(dm1.condensed().length(), 0)
+}

@@ -326,3 +326,57 @@ test "skbio_pwmantel_bounds" {
   assert_true(r.corr_coeff >= -1.0 && r.corr_coeff <= 1.0)
   assert_true(r.p_value > 0.0 && r.p_value <= 1.0)
 }
+
+// ============================================================
+// 第 25 项：OrdinationResults 多段文本
+// ============================================================
+
+///|
+test "skbio_pcoa_to_text_sections" {
+  // 3 点等距线段 DM → PCoA 一维结构：eigvals ≈ [2,0,0]，prop ≈ [1,0,0]，
+  // 样本第一维 = [-1,0,1]（符号不定，反相约束）
+  let dm = [[0.0, 1.0, 2.0], [1.0, 0.0, 1.0], [2.0, 1.0, 0.0]]
+  let result = @src.skbio_pcoa(dm)
+  let text = @src.skbio_pcoa_to_text(result, ["s1", "s2", "s3"], dims=2)
+  // 三段标题
+  assert_true(text.contains("samples\t3\t2"))
+  assert_true(text.contains("Eigvals\t3"))
+  assert_true(text.contains("Proportion explained\t3"))
+  // 行结构：s1/s2/s3 各 2 列坐标
+  assert_true(
+    text.contains("s1\t") && text.contains("s2\t") && text.contains("s3\t"),
+  )
+  // 首特征值 ≈ 2（文本级锚点）
+  assert_true(text.contains("2.000000"))
+  // prop[0] ≈ 1
+  assert_true(text.contains("1.000000"))
+  // names 长度不匹配 → 空串哨兵
+  assert_eq(@src.skbio_pcoa_to_text(result, ["s1", "s2"]), "")
+  // dims=0 → 全部维度（3 列）
+  let text_all = @src.skbio_pcoa_to_text(result, ["s1", "s2", "s3"], dims=0)
+  assert_true(text_all.contains("samples\t3\t3"))
+}
+
+///|
+test "skbio_pcoa_to_text_anchor_math" {
+  // 数值锚点（非文本）：3 点线段 [-1,0,1] 嵌入
+  let dm = [[0.0, 1.0, 2.0], [1.0, 0.0, 1.0], [2.0, 1.0, 0.0]]
+  let result = @src.skbio_pcoa(dm)
+  // 首特征值 = Σt² = 2
+  assert_true(@moonbit.assert_num_close(result.eigvals[0], 2.0, 1.0e-6))
+  assert_true(result.eigvals[1] < 1.0e-9)
+  assert_true(result.eigvals[2] < 1.0e-9)
+  // prop[0] = 1
+  assert_true(
+    @moonbit.assert_num_close(result.proportion_explained[0], 1.0, 1.0e-9),
+  )
+  // 第一维样本坐标 = t（|x|=1, 0 反相；符号不定）
+  let c0 = result.samples[0][0]
+  let c1 = result.samples[1][0]
+  let c2 = result.samples[2][0]
+  assert_true(@moonbit.assert_num_close(c1.abs(), 0.0, 1.0e-9))
+  assert_true(@moonbit.assert_num_close(c0.abs(), 1.0, 1.0e-6))
+  assert_true(@moonbit.assert_num_close(c2.abs(), 1.0, 1.0e-6))
+  // 反相
+  assert_true(c0 * c2 < 0.0)
+}

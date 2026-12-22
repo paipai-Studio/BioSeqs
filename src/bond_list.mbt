@@ -7,12 +7,16 @@
 
 ///|
 /// Bond type classification.
-pub enum BondType {
+#derive(Eq, Debug)
+pub(all) enum BondType {
   Single
   Double
   Triple
   Quadruple
   Aromatic
+  AromaticSingle
+  AromaticDouble
+  AromaticTriple
   Any // unspecified
 }
 
@@ -50,6 +54,9 @@ pub fn BondType::to_string(self : BondType) -> String {
     BondType::Triple => "TRIPLE"
     BondType::Quadruple => "QUADRUPLE"
     BondType::Aromatic => "AROMATIC"
+    BondType::AromaticSingle => "AROMATIC_SINGLE"
+    BondType::AromaticDouble => "AROMATIC_DOUBLE"
+    BondType::AromaticTriple => "AROMATIC_TRIPLE"
     BondType::Any => "ANY"
   }
 }

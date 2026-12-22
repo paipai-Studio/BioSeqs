@@ -254,3 +254,139 @@ pub fn bf_validate_or_raise(
     raise BfValidationError(errors[0])
   }
 }
+
+///|
+/// Bioframe equivalent: `is_cataloged`.
+///
+/// Tests if all region names in `view_region_names` (the values of a
+/// bedframe's `df_view_col` column, default 'view_region') are present
+/// in the view's `view_name_col` (the `name` field of each `BfViewRegion`).
+///
+/// Does not check that view region names are unique (matches official
+/// `is_cataloged` Notes). Empty `view_region_names` is vacuously true.
+///
+/// MoonBit mapping: the official `df[df_view_col]` column is passed as a
+/// separate `Array[String]` because `BedInterval` has no view_region field.
+pub fn bf_is_cataloged(
+  view_region_names : Array[String],
+  view : BfViewFrame,
+) -> Bool {
+  let name_map : Map[String, Bool] = Map([])
+  for vr in view.regions {
+    name_map[vr.name] = true
+  }
+  for name in view_region_names {
+    let found = match name_map.get(name) {
+      None => false
+      Some(_) => true
+    }
+    if !found {
+      return false
+    }
+  }
+  true
+}
+
+///|
+/// Bioframe equivalent: `is_cataloged(..., raise_errors=True)`.
+///
+/// Raises `BfValidationError` on the first region name that is not
+/// cataloged in the view.
+pub fn bf_is_cataloged_or_raise(
+  view_region_names : Array[String],
+  view : BfViewFrame,
+) -> Unit raise BfValidationError {
+  let name_map : Map[String, Bool] = Map([])
+  for vr in view.regions {
+    name_map[vr.name] = true
+  }
+  for name in view_region_names {
+    let found = match name_map.get(name) {
+      None => false
+      Some(_) => true
+    }
+    if !found {
+      raise BfValidationError("region '" + name + "' is not cataloged in view")
+    }
+  }
+}
+
+///|
+/// Bioframe equivalent: `is_viewframe`.
+///
+/// Checks that a viewframe is valid. This includes:
+/// - every region satisfies the bedframe requirements (non-empty chrom,
+///   non-negative start, end >= start)
+/// - every region has a non-empty name (the `view_name_col` column)
+/// - names in the view are unique
+/// - intervals are non-overlapping (within the same chromosome)
+///
+/// Empty viewframes are vacuously true. The overlap predicate matches
+/// `bf_is_overlapping` (`a.start < b.end && b.start < a.end`).
+pub fn bf_is_viewframe(view : BfViewFrame) -> Bool {
+  let names : Map[String, Bool] = Map([])
+  for vr in view.regions {
+    if vr.name.length() == 0 || vr.chrom.length() == 0 {
+      return false
+    }
+    if vr.start < 0 || vr.end < vr.start {
+      return false
+    }
+    match names.get(vr.name) {
+      None => names[vr.name] = true
+      Some(_) => return false
+    }
+  }
+  let regions = view.regions
+  for i = 0; i < regions.length(); i = i + 1 {
+    for j = i + 1; j < regions.length(); j = j + 1 {
+      let a = regions[i]
+      let b = regions[j]
+      if a.chrom == b.chrom && a.start < b.end && b.start < a.end {
+        return false
+      }
+    }
+  }
+  true
+}
+
+///|
+/// Bioframe equivalent: `is_viewframe(..., raise_errors=True)`.
+///
+/// Raises `BfValidationError` on the first violated viewframe property.
+pub fn bf_is_viewframe_or_raise(
+  view : BfViewFrame,
+) -> Unit raise BfValidationError {
+  let names : Map[String, Bool] = Map([])
+  for vr in view.regions {
+    if vr.name.length() == 0 {
+      raise BfValidationError("empty region name")
+    }
+    if vr.chrom.length() == 0 {
+      raise BfValidationError("empty chromosome in region '" + vr.name + "'")
+    }
+    if vr.start < 0 {
+      raise BfValidationError("start < 0 in region '" + vr.name + "'")
+    }
+    if vr.end < vr.start {
+      raise BfValidationError("end < start in region '" + vr.name + "'")
+    }
+    match names.get(vr.name) {
+      None => names[vr.name] = true
+      Some(_) =>
+        raise BfValidationError("duplicate view name '" + vr.name + "'")
+    }
+  }
+  let regions = view.regions
+  for i = 0; i < regions.length(); i = i + 1 {
+    for j = i + 1; j < regions.length(); j = j + 1 {
+      let a = regions[i]
+      let b = regions[j]
+      if a.chrom == b.chrom && a.start < b.end && b.start < a.end {
+        raise BfValidationError(
+          "overlapping regions '" + a.name + "' and '" + b.name + "'",
+        )
+      }
+    }
+  }
+}

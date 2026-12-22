@@ -364,9 +364,16 @@ pub fn pdb_parse_double_fast(s : StringView) -> Double {
   let zero = '0'.to_int()
   let mut i = 0
 
-  if s.unsafe_get(0).to_int() == 45 {
+  // skip leading blanks before the sign check — PDB numeric columns are
+  // right-aligned, so a negative value is written as "  -0.581" and the
+  // minus sign sits after the blanks; a sign check at index 0 only would
+  // swallow it and flip the coordinate sign
+  while i < n && s.unsafe_get(i).to_int() == 32 {
+    i = i + 1
+  }
+  if i < n && s.unsafe_get(i).to_int() == 45 {
     is_negative = true
-    i = 1
+    i = i + 1
   }
 
   while i < n {
@@ -507,20 +514,22 @@ fn write_atom_line(atom : Atom, is_hetatm : Bool, serial : Int32) -> String {
   buf.write_string(serial_str)
   buf.write_char(' ')
 
+  let resseq_str = pad_left(atom.resseq.to_string(), 4, ' ')
+
   let name_str = pad_right(atom.name, 4, ' ')
   buf.write_string(name_str)
 
-  buf.write_char(' ')
+  // 标准 PDB 列布局: 17 altloc / 18-20 resname / 21 空 / 22 chainid /
+  // 23-26 resseq / 27 icode / 28-30 空 / 31-38 x
   buf.write_char(' ')
 
   let resname_str = pad_right(atom.resname, 3, ' ')
   buf.write_string(resname_str)
+
   buf.write_char(' ')
 
   buf.write_char(atom.chainid)
-  buf.write_char(' ')
 
-  let resseq_str = pad_left(atom.resseq.to_string(), 4, ' ')
   buf.write_string(resseq_str)
 
   buf.write_char(' ')
@@ -541,7 +550,7 @@ fn write_atom_line(atom : Atom, is_hetatm : Bool, serial : Int32) -> String {
   let bfactor_str = format_double(atom.bfactor, 6, 2)
   buf.write_string(bfactor_str)
 
-  buf.write_string("      ")
+  buf.write_string("          ")
 
   let elem_str = pad_right(atom.element, 2, ' ')
   buf.write_string(elem_str)

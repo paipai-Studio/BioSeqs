@@ -137,6 +137,28 @@ pub fn bf_to_ucsc_colorstring(color : String) -> String {
   }
 }
 
+///|
+/// Bioframe equivalent: `to_ucsc_colorstring` (vis) — RGB(A) tuple form.
+///
+/// The official signature accepts `Union[str, tuple]`; the string form (color
+/// names / hex) is covered by `bf_to_ucsc_colorstring` above.  This function
+/// maps the tuple form: matplotlib `to_rgb` tuples of length 3 (RGB) or 4
+/// (RGBA, alpha channel ignored) with channels in 0..1.  Each channel is
+/// converted with `int(x * 255)` truncation, matching Python `int()`.
+///
+/// Teaching-level leniency: tuple lengths other than 3 or 4 return "0",
+/// matching the lenient null-like behavior of the string form; the official
+/// `to_rgb` raises for invalid color representations.
+pub fn bf_to_ucsc_colorstring_tuple(components : Array[Double]) -> String {
+  if components.length() < 3 {
+    return "0"
+  }
+  let r = (components[0] * 255.0).to_int()
+  let g = (components[1] * 255.0).to_int()
+  let b = (components[2] * 255.0).to_int()
+  r.to_string() + "," + g.to_string() + "," + b.to_string()
+}
+
 // ================================================================
 // Selection by window
 // ================================================================

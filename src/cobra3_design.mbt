@@ -493,7 +493,9 @@ pub fn cobra3_minimal_cut_sets(
 ///
 /// 与 `cobra3_minimal_cut_sets`（组合枚举 + 重复 FBA）并存：枚举版能列出
 /// 全部 ≤ max_size 的极小割集，本函数按最小基数优先逐个返回但不搜索组合。
-/// 边界：对偶/Farkas 变量上界取 `big_m`，若真实证书超出该范围会漏解。
+/// 对偶/Farkas 证书变量的上界取 `big_m`：每轮求解后检测证书变量是否触顶
+///（|x| ≥ big_m·(1−1e−6)），触顶则放大 10 倍重解（最多 5 轮），未触顶轮
+/// 的结果即为不受证书截断影响的完整结果。
 pub fn cobra3_minimal_cut_sets_milp(
   model : Cobra3Model,
   threshold~ : Double = 0.01,
@@ -502,10 +504,51 @@ pub fn cobra3_minimal_cut_sets_milp(
   max_nodes~ : Int32 = 4000,
   big_m~ : Double = 1.0e6,
 ) -> Array[Cobra3McsResult] {
+  // big_m 迭代放大：证书变量上界取 big_m，真实证书超出该范围会漏解或
+  // 退而给出更大的割集。每轮求解后检测证书变量触顶（|x| ≥ big_m·(1−1e−6)），
+  // 触顶则放大 10 倍重解（最多 5 轮）；各轮结果按最小基数取最优——放大
+  // 不再改善（size 持平）或未触顶即停。λ/α 等与目标无关变量的合法顶格
+  // 误报只会触发一次重解后因 size 持平而停，不改变默认单轮行为。
+  let mut best : Array[Cobra3McsResult] = Array(capacity=0)
+  let mut best_size = -1
+  let mut cap = big_m
+  for _attempt in 0..<5 {
+    let (res, hit) = cobra3_mcs_milp_run(
+      model, threshold, exclude, max_solutions, max_nodes, cap,
+    )
+    if res.length() > 0 {
+      let sz = res[0].size
+      if best_size < 0 || sz < best_size {
+        best = res
+        best_size = sz
+      } else if hit {
+        break
+      }
+    }
+    if !hit {
+      break
+    }
+    cap = cap * 10.0
+  }
+  best
+}
+
+///|
+/// `cobra3_minimal_cut_sets_milp` 的单轮主体（big_m 固定），返回结果与
+/// 证书变量是否触顶。
+fn cobra3_mcs_milp_run(
+  model : Cobra3Model,
+  threshold : Double,
+  exclude : Array[String],
+  max_solutions : Int32,
+  max_nodes : Int32,
+  big_m : Double,
+) -> (Array[Cobra3McsResult], Bool) {
   let out : Array[Cobra3McsResult] = Array(capacity=0)
+  let mut hit_cap = false
   let base = cobra3_model_optimize(model)
   if !(base.status is Optimal) || base.objective_value <= threshold {
-    return out
+    return (out, hit_cap)
   }
   let n = model.reactions.length()
   let s = cobra3_model_stoichiometric_matrix(model)
@@ -608,6 +651,22 @@ pub fn cobra3_minimal_cut_sets_milp(
   while out.length() < max_solutions && round <= n {
     round = round + 1
     let sol = cobra3_solve_milp(cons, cobj, vlb, vub, ints, max_nodes~)
+    // 证书变量触顶检测：λ(m, free) 与 α/β/a/b(n, [0,big_m]) 的界是 big_m，
+    // 触顶说明真实证书可能被截断（外层放大 10 倍重解）
+    let cap_t = big_m * (1.0 - 1.0e-6)
+    for k in 0..<m {
+      if sol.x[lam0 + k].abs() >= cap_t {
+        hit_cap = true
+      }
+    }
+    for j in 0..<n {
+      if sol.x[alpha0 + j] >= cap_t ||
+        sol.x[beta0 + j] >= cap_t ||
+        sol.x[a0 + j] >= cap_t ||
+        sol.x[b0 + j] >= cap_t {
+        hit_cap = true
+      }
+    }
     let ok = match sol.status {
       Cobra3Status::Optimal | Cobra3Status::Feasible => true
       _ => false
@@ -659,7 +718,7 @@ pub fn cobra3_minimal_cut_sets_milp(
       sense: Cobra3Sense::LessEqual,
     })
   }
-  out
+  (out, hit_cap)
 }
 
 ///|
@@ -905,6 +964,396 @@ pub fn cobra3_sample_chains(
   let out : Array[Array[Array[Double]]] = Array(capacity=n_chains)
   for k in 0..<n_chains {
     out.push(cobra3_sample(model, n_samples~, seed=seed + k * 7919, warmup~))
+  }
+  out
+}
+
+///|
+/// 官方 `cobra.sampling.core.step` 教学版（通量空间，无 fwd/rev 变量拆分）：
+/// 沿 delta 在 (1−bounds_tol)·bounds 缓冲下计算每分量可行步长，官方语义
+/// 为 alpha 集合的正侧最小/负侧最大（空侧填 0）；`fraction` 给定时取线性
+/// 插值（warmup 起步收缩 0.95），否则均匀随机。delta 来自两个可行点之差，
+/// 天然满足等式约束（S·delta = 0），无需另加等式限制。区间异常返回 None
+/// 触发重置（官方在 step 内递归重试）。
+fn cobra3_optgp_step(
+  prev : Array[Double],
+  delta : Array[Double],
+  lb : Array[Double],
+  ub : Array[Double],
+  fraction : Double?,
+  state : Array[Int32],
+  bounds_tol : Double,
+  epsilon : Double,
+) -> Array[Double]? {
+  let n = delta.length()
+  let mut any = false
+  let alphas : Array[Double] = Array(capacity=2 * n)
+  for j in 0..<n {
+    let d = delta[j]
+    if d.abs() <= epsilon {
+      continue
+    }
+    let lo = (1.0 - bounds_tol) * lb[j]
+    let hi = (1.0 - bounds_tol) * ub[j]
+    alphas.push((lo - prev[j]) / d)
+    alphas.push((hi - prev[j]) / d)
+    any = true
+  }
+  if !any {
+    return None
+  }
+  let mut pos_min = 1.0e18
+  let mut neg_max = -1.0e18
+  let mut has_pos = false
+  let mut has_neg = false
+  for a in alphas {
+    if a > 0.0 {
+      if a < pos_min {
+        pos_min = a
+      }
+      has_pos = true
+    } else {
+      if a > neg_max {
+        neg_max = a
+      }
+      has_neg = true
+    }
+  }
+  // 官方：空侧填 0（alpha ∈ [0, min(pos)] 或 [max(neg), 0]）
+  let lo = if has_neg { neg_max } else { 0.0 }
+  let hi = if has_pos { pos_min } else { 0.0 }
+  if hi < lo {
+    return None
+  }
+  let alpha = match fraction {
+    Some(f) => lo + f * (hi - lo)
+    None => {
+      state[0] = cobra3_lcg_next(state[0])
+      let u = state[0].to_double() / 2147483647.0
+      lo + u * (hi - lo)
+    }
+  }
+  let p : Array[Double] = Array(capacity=n)
+  for j in 0..<n {
+    p.push(prev[j] + alpha * delta[j])
+  }
+  // 官方：数值不稳定导致 bounds 违反时触发重置
+  for j in 0..<n {
+    if p[j] < lb[j] - bounds_tol || p[j] > ub[j] + bounds_tol {
+      return None
+    }
+  }
+  Some(p)
+}
+
+///|
+/// 官方 `OptGPSampler.generate_fva_warmup` 教学版：对每个反应做一次最小化
+/// 与一次最大化 LP（fixed 反应 ub−lb < tol 与不可行反应跳过），LP 解作为
+/// warmup 点；再按官方 `_is_redundant` 的相关系数判据（|corr| > 1−tol，
+/// 中心化余弦；零方差行视为不相关保留）去除冗余搜索方向；n_warmup == 2
+/// 时按官方 `warmup.T·[0.25, 0.25]` 追加第三个方向。warmup 少于 2 个方向
+///（通量锥退化为单点/单线，官方 raise ValueError）返回空。
+pub fn cobra3_optgp_warmup(
+  model : Cobra3Model,
+  epsilon~ : Double = 1.0e-9,
+) -> Array[Array[Double]] {
+  let out : Array[Array[Double]] = Array(capacity=0)
+  let n = model.reactions.length()
+  if n == 0 {
+    return out
+  }
+  let cons = cobra3_steady_state_constraints(model)
+  let lb = cobra3_model_lower_bounds(model)
+  let ub = cobra3_model_upper_bounds(model)
+  for j in 0..<n {
+    if ub[j] - lb[j] < epsilon {
+      continue
+    }
+    for sense in 0..<2 {
+      let c : Array[Double] = Array::make(n, 0.0)
+      c[j] = if sense == 0 { 1.0 } else { -1.0 }
+      let sol = cobra3_solve_lp(cons, c, lb, ub)
+      if !(sol.status is Optimal) {
+        continue
+      }
+      let row : Array[Double] = Array(capacity=n)
+      for k in 0..<n {
+        row.push(sol.x[k])
+      }
+      out.push(row)
+    }
+  }
+  // 冗余方向去除：中心化余弦相关，|corr| > 1−1e−6 视为冗余（对齐官方
+  // _is_redundant 的 corrcoef + tril 判据：与更小编号行相关者删除）
+  let keep : Array[Bool] = Array::make(out.length(), true)
+  let cutoff = 1.0 - 1.0e-6
+  for i in 0..<out.length() {
+    for k in 0..<i {
+      if !keep[i] || !keep[k] {
+        continue
+      }
+      let (mi, si) = cobra3_optgp_mean_std(out[i])
+      let (mk, sk) = cobra3_optgp_mean_std(out[k])
+      if si < epsilon || sk < epsilon {
+        continue
+      }
+      let mut cov = 0.0
+      for j in 0..<n {
+        cov = cov + (out[i][j] - mi) * (out[k][j] - mk)
+      }
+      let corr = (cov / (si * sk)).abs()
+      if corr > cutoff {
+        keep[i] = false
+        break
+      }
+    }
+  }
+  let kept : Array[Array[Double]] = Array(capacity=out.length())
+  for i in 0..<out.length() {
+    if keep[i] {
+      kept.push(out[i])
+    }
+  }
+  // 官方：只剩 2 个方向时追加 0.25·w0 + 0.25·w1
+  if kept.length() == 2 {
+    let extra : Array[Double] = Array(capacity=n)
+    for j in 0..<n {
+      extra.push(0.25 * kept[0][j] + 0.25 * kept[1][j])
+    }
+    kept.push(extra)
+  }
+  if kept.length() < 2 {
+    return Array(capacity=0)
+  }
+  kept
+}
+
+///|
+fn cobra3_optgp_mean_std(row : Array[Double]) -> (Double, Double) {
+  let n = row.length()
+  let mut sum = 0.0
+  for v in row {
+    sum = sum + v
+  }
+  let mean = sum / n.to_double()
+  let mut vsum = 0.0
+  for v in row {
+    vsum = vsum + (v - mean) * (v - mean)
+  }
+  let std = @math.pow(vsum / n.to_double(), 0.5)
+  (mean, std)
+}
+
+///|
+/// 官方 `cobra.sampling.OptGPSampler`（Megchelenbrink et al. 2014）教学版
+/// 单链采样：FVA warmup 点集 + artificial centering——每步 delta = 随机
+/// warmup 点 − 运行中心 center，中心按官方公式
+/// `center = n·center/(n+1) + prev/(n+1)` 增量更新；`thinning` 间隔记录
+/// 样本（官方默认 100）；初始点从随机 warmup 方向起步并按官方 0.95 系数
+/// 收缩到 center；越界或区间异常时按官方语义重置到 center 与随机 warmup
+/// 方向（retries 计数，单步重试 > 100 终止返回已得样本）。
+/// 官方多进程并行链的教学对应物是 `cobra3_sample_chains`（独立 seed 多链，
+/// MoonBit 无进程 API）。warmup 退化（锥单点/单线）返回空。
+pub fn cobra3_optgp_sample(
+  model : Cobra3Model,
+  n_samples~ : Int32 = 1000,
+  thinning~ : Int32 = 100,
+  seed~ : Int32 = 42,
+) -> Array[Array[Double]] {
+  let out : Array[Array[Double]] = Array(capacity=0)
+  let n = model.reactions.length()
+  if n == 0 || n_samples <= 0 || thinning <= 0 {
+    return out
+  }
+  let warmup = cobra3_optgp_warmup(model)
+  let nw = warmup.length()
+  if nw < 2 {
+    return out
+  }
+  // center = warmup 均值（官方 __init__：warmup.mean(axis=0)）
+  let center : Array[Double] = Array::make(n, 0.0)
+  for row in warmup {
+    for j in 0..<n {
+      center[j] = center[j] + row[j]
+    }
+  }
+  for j in 0..<n {
+    center[j] = center[j] / nw.to_double()
+  }
+  let lb = cobra3_model_lower_bounds(model)
+  let ub = cobra3_model_upper_bounds(model)
+  let state : Array[Int32] = [seed]
+  let bounds_tol = 1.0e-6
+  let epsilon = 1.0e-9
+  // 官方 _sample_chain：prev = warmup[pi]，先按 0.95 收缩到 center
+  let mut retries = 0
+  let mut prev : Array[Double] = Array(capacity=n)
+  {
+    state[0] = cobra3_lcg_next(state[0])
+    let pi = state[0] % nw
+    for j in 0..<n {
+      prev.push(warmup[pi][j])
+    }
+  }
+  let mut init_tries = 0
+  let mut init_ok = false
+  while init_tries < 100 {
+    let delta : Array[Double] = Array(capacity=n)
+    state[0] = cobra3_lcg_next(state[0])
+    let pi = state[0] % nw
+    for j in 0..<n {
+      delta.push(warmup[pi][j] - center[j])
+    }
+    match
+      cobra3_optgp_step(
+        center,
+        delta,
+        lb,
+        ub,
+        Some(0.95),
+        state,
+        bounds_tol,
+        epsilon,
+      ) {
+      Some(p) => {
+        prev = p
+        init_ok = true
+        break
+      }
+      None => {
+        retries = retries + 1
+        init_tries = init_tries + 1
+      }
+    }
+  }
+  if !init_ok {
+    return out
+  }
+  // 主循环：thinning·n_samples 步（官方 i = 1..thinning·n）
+  let mut n_local = 1
+  let total = thinning * n_samples
+  let mut step_idx = 0
+  while step_idx < total {
+    step_idx = step_idx + 1
+    let mut tries = 0
+    let mut p : Array[Double]? = None
+    while tries < 100 {
+      let delta : Array[Double] = Array(capacity=n)
+      state[0] = cobra3_lcg_next(state[0])
+      let pi = state[0] % nw
+      for j in 0..<n {
+        delta.push(warmup[pi][j] - center[j])
+      }
+      match
+        cobra3_optgp_step(prev, delta, lb, ub, None, state, bounds_tol, epsilon) {
+        Some(np) => {
+          p = Some(np)
+          break
+        }
+        None => {
+          // 官方：重置到 center + 随机 warmup 方向，retries 计数
+          retries = retries + 1
+          tries = tries + 1
+          let d2 : Array[Double] = Array(capacity=n)
+          state[0] = cobra3_lcg_next(state[0])
+          let pi2 = state[0] % nw
+          for j in 0..<n {
+            d2.push(warmup[pi2][j] - center[j])
+          }
+          match
+            cobra3_optgp_step(
+              center,
+              d2,
+              lb,
+              ub,
+              None,
+              state,
+              bounds_tol,
+              epsilon,
+            ) {
+            Some(np2) => prev = np2
+            None => ()
+          }
+        }
+      }
+    }
+    match p {
+      Some(np) => prev = np
+      None => break // 单步重试超限（官方 RuntimeError），返回已得样本
+    }
+    if step_idx % thinning == 0 && out.length() < n_samples {
+      let row : Array[Double] = Array(capacity=n)
+      for j in 0..<n {
+        row.push(prev[j])
+      }
+      out.push(row)
+    }
+    // 官方 center 更新：n·center/(n+1) + prev/(n+1)
+    for j in 0..<n {
+      center[j] = n_local.to_double() * center[j] / (n_local + 1).to_double() +
+        prev[j] / (n_local + 1).to_double()
+    }
+    n_local = n_local + 1
+  }
+  let _ = retries
+  out
+}
+
+///|
+/// 官方 `HRSampler.validate` 教学版：每个样本返回校验码——"v" 表示等式
+/// 与上下界均可行，否则按官方顺序拼接违反码 "l"（下界）、"u"（上界）、
+/// "e"（等式约束 S·v = 0）。
+pub fn cobra3_sample_validate(
+  model : Cobra3Model,
+  samples : Array[Array[Double]],
+  tolerance~ : Double = 1.0e-6,
+) -> Array[String] {
+  let out : Array[String] = Array(capacity=samples.length())
+  let n = model.reactions.length()
+  let s = cobra3_model_stoichiometric_matrix(model)
+  let m = s.length()
+  let lb = cobra3_model_lower_bounds(model)
+  let ub = cobra3_model_upper_bounds(model)
+  for row in samples {
+    if row.length() != n {
+      out.push("")
+      continue
+    }
+    let mut lb_bad = false
+    let mut ub_bad = false
+    for j in 0..<n {
+      if row[j] < lb[j] - tolerance {
+        lb_bad = true
+      }
+      if row[j] > ub[j] + tolerance {
+        ub_bad = true
+      }
+    }
+    let mut eq_bad = false
+    for i in 0..<m {
+      let mut dot = 0.0
+      for j in 0..<n {
+        dot = dot + s[i][j] * row[j]
+      }
+      if dot.abs() > tolerance {
+        eq_bad = true
+      }
+    }
+    if !lb_bad && !ub_bad && !eq_bad {
+      out.push("v")
+      continue
+    }
+    let mut code = ""
+    if lb_bad {
+      code = code + "l"
+    }
+    if ub_bad {
+      code = code + "u"
+    }
+    if eq_bad {
+      code = code + "e"
+    }
+    out.push(code)
   }
   out
 }

@@ -387,3 +387,346 @@ pub fn scvi_get_marginal_ll(
   }
   total_ll
 }
+
+// ================================================================
+// mlxSCVI (official scvi.model.mlxSCVI — MLX backend variant)
+// ================================================================
+
+///|
+/// MLX-backend SCVI configuration — the MoonBit mapping of the official
+/// `scvi.model.mlxSCVI(adata, n_hidden=128, n_latent=10, dropout_rate=0.1,
+/// gene_likelihood='nb')` constructor.  MoonBit has neither the MLX nor the
+/// PyTorch framework: the VAE math is shared with `ScVIModel` (the MLX
+/// backend runs the same encoder/decoder/NB likelihood), and the backend
+/// difference is modeled as a backend tag plus the official
+/// method-availability differences (`get_normalized_expression` and
+/// `differential_abundance` are "Not implemented for this model class" in
+/// the official MLX variant).
+pub struct MlxScviConfig {
+  /// Number of nodes per hidden layer (official n_hidden=128).
+  n_hidden : Int32
+  /// Dimensionality of the latent space (official n_latent=10).
+  n_latent : Int32
+  /// Dropout rate, recorded but not modeled (official dropout_rate=0.1).
+  dropout_rate : Double
+  /// Gene likelihood: "nb" (official default) or "poisson" — the MLX
+  /// variant does not offer "zinb" (unlike the PyTorch ScVIConfig default).
+  gene_likelihood : String
+}
+
+///|
+/// MLX-backend SCVI model wrapping the shared VAE math.  The official
+/// `device` attribute notes "MLX automatically handles device placement",
+/// so device selection is unified (see `scvi_mlx_device`).
+pub struct MlxScviModel {
+  config : MlxScviConfig
+  /// Shared VAE math — identical encoder/decoder to the PyTorch-backed
+  /// ScVIModel (same seed-42 deterministic initialization).
+  inner : ScVIModel
+}
+
+///|
+/// Construct an MLX-backend SCVI model with the official default parameters
+/// (n_hidden=128, n_latent=10, dropout_rate=0.1, gene_likelihood='nb').
+/// Returns None when gene_likelihood is not "nb" or "poisson" (the official
+/// Literal['nb', 'poisson'] restriction).
+pub fn scvi_mlx_init_model(
+  n_genes : Int32,
+  n_batch~ : Int32 = 1,
+  n_hidden~ : Int32 = 128,
+  n_latent~ : Int32 = 10,
+  dropout_rate~ : Double = 0.1,
+  gene_likelihood~ : String = "nb",
+) -> MlxScviModel? {
+  if gene_likelihood != "nb" && gene_likelihood != "poisson" {
+    return None
+  }
+  let config : ScVIConfig = {
+    n_hidden,
+    n_latent,
+    n_layers: 1,
+    dropout_rate,
+    dispersion: "gene",
+    gene_likelihood,
+    latent_distribution: "normal",
+    learning_rate: 0.001,
+    max_epochs: 100,
+  }
+  let inner = scvi_init_model(n_genes, n_batch, config)
+  Some({
+    config: { n_hidden, n_latent, dropout_rate, gene_likelihood, },
+    inner,
+  })
+}
+
+///|
+/// Switch the backend of an existing ScVIModel to MLX — the weights (and
+/// therefore all deterministic downstream math) are shared, matching the
+/// official claim that the MLX variant implements the same single-cell
+/// variational inference model on a different framework.
+pub fn scvi_mlx_from_scvi(
+  inner : ScVIModel,
+  dropout_rate~ : Double = 0.1,
+  gene_likelihood~ : String = "nb",
+) -> MlxScviModel? {
+  if gene_likelihood != "nb" && gene_likelihood != "poisson" {
+    return None
+  }
+  Some({
+    config: {
+      n_hidden: inner.config.n_hidden,
+      n_latent: inner.config.n_latent,
+      dropout_rate,
+      gene_likelihood,
+    },
+    inner,
+  })
+}
+
+///|
+/// Get the latent representation for each cell (official
+/// `get_latent_representation(..., give_mean=True, ...)`): the posterior
+/// mean via the encoder.  Takes one cell's expression vector; the returned
+/// vector has length `n_latent`.  The official `give_mean=False` posterior
+/// sampling path is not modeled at teaching level.
+pub fn scvi_mlx_get_latent_representation(
+  model : MlxScviModel,
+  x : Array[Double],
+) -> Array[Double] {
+  let (mu, _log_var) = scvi_encode(model.inner, x)
+  mu
+}
+
+///|
+/// Official `get_normalized_expression` is "Not implemented for this model
+/// class" (raises NotImplementedError) — mapped to None here.
+pub fn scvi_mlx_get_normalized_expression(
+  model : MlxScviModel,
+) -> Array[Array[Double]]? {
+  let _ = model
+  None
+}
+
+///|
+/// Official `differential_abundance` is "Not implemented for this model
+/// class" (raises NotImplementedError) — mapped to None here.
+pub fn scvi_mlx_differential_abundance(model : MlxScviModel) -> Array[Double]? {
+  let _ = model
+  None
+}
+
+///|
+/// Official `device` attribute: "MLX automatically handles device placement"
+/// — the MoonBit teaching mapping reports the unified device identifier.
+pub fn scvi_mlx_device(model : MlxScviModel) -> String {
+  let _ = model
+  "mlx-unified"
+}
+
+///|
+/// Backend tag: "mlx" (vs the PyTorch-backed ScVIModel).
+pub fn scvi_mlx_backend(model : MlxScviModel) -> String {
+  let _ = model
+  "mlx"
+}
+
+// ================================================================
+// JointEmbeddingSCVI (official scvi.external.JointEmbeddingSCVI)
+// ================================================================
+
+///|
+/// JointEmbeddingSCVI configuration — the official constructor parameters
+/// beyond the shared VAE math (Svensson, 2026: binomial thinning + CCO).
+/// The official model augments standard SCVI training with a
+/// cross-correlation objective (CCO) loss encouraging the embedding of a
+/// thinned view of the counts to match the embedding of the original data,
+/// promoting robustness to count dropout in low-count cells.  Note the
+/// naming collision with the pre-existing multi-modal `JointEmbeddingModel`
+/// (scvi_joint_vivs.mbt), which integrates several modalities instead —
+/// this implementation maps the official single-modal thinning/CCO model.
+pub struct JointEmbScviConfig {
+  /// Weight for the CCO loss (official joint_embedding_weight=100.0).
+  joint_embedding_weight : Double
+  /// Off-diagonal penalty in the CCO loss (official lambda_off_diag=0.01).
+  lambda_off_diag : Double
+  /// Minimum target library size for thinning (official min_library_size=10.0).
+  min_library_size : Double
+  /// Weight for reconstruction loss (official reconstruction_weight=1.0).
+  reconstruction_weight : Double
+  /// VICReg-style variance regularization weight (official variance_weight=0.0).
+  variance_weight : Double
+  /// Whether the joint embedding loss is used (official use_joint_embedding=True;
+  /// False trains as standard SCVI).
+  use_joint_embedding : Bool
+}
+
+///|
+/// JointEmbeddingSCVI model wrapping the shared VAE math (same seed-42
+/// deterministic initialization as ScVIModel).
+pub struct JointEmbScviModel {
+  config : JointEmbScviConfig
+  /// Shared VAE math — identical encoder/decoder to ScVIModel.
+  inner : ScVIModel
+}
+
+///|
+/// Construct a JointEmbeddingSCVI model with the official default parameters
+/// (joint_embedding_weight=100.0, lambda_off_diag=0.01, min_library_size=10.0,
+/// reconstruction_weight=1.0, variance_weight=0.0, use_joint_embedding=True).
+/// Returns None when gene_likelihood is not one of the official
+/// Literal['zinb', 'nb', 'poisson', 'normal'].
+pub fn scvi_joint_embedding_init(
+  n_genes : Int32,
+  n_batch~ : Int32 = 1,
+  joint_embedding_weight~ : Double = 100.0,
+  lambda_off_diag~ : Double = 0.01,
+  min_library_size~ : Double = 10.0,
+  reconstruction_weight~ : Double = 1.0,
+  variance_weight~ : Double = 0.0,
+  use_joint_embedding~ : Bool = true,
+  gene_likelihood~ : String = "zinb",
+) -> JointEmbScviModel? {
+  if gene_likelihood != "zinb" &&
+    gene_likelihood != "nb" &&
+    gene_likelihood != "poisson" &&
+    gene_likelihood != "normal" {
+    return None
+  }
+  let config : ScVIConfig = {
+    n_hidden: 128,
+    n_latent: 10,
+    n_layers: 1,
+    dropout_rate: 0.1,
+    dispersion: "gene",
+    gene_likelihood,
+    latent_distribution: "normal",
+    learning_rate: 0.001,
+    max_epochs: 100,
+  }
+  let inner = scvi_init_model(n_genes, n_batch, config)
+  Some({
+    config: {
+      joint_embedding_weight,
+      lambda_off_diag,
+      min_library_size,
+      reconstruction_weight,
+      variance_weight,
+      use_joint_embedding,
+    },
+    inner,
+  })
+}
+
+///|
+/// Thinning ratio for a cell with the given observed library size — the
+/// teaching-level deterministic mapping of the official dynamically sampled
+/// thinning probabilities (sampled log-uniformly between min_library_size
+/// and the observed library size): the ratio targets the minimum library
+/// size.  Returns 1.0 (no thinning) when the observed size is at or below
+/// the minimum or non-positive.
+pub fn scvi_joint_embedding_thinning_ratio(
+  observed_lib_size : Double,
+  min_library_size~ : Double = 10.0,
+) -> Double {
+  if observed_lib_size <= 0.0 || observed_lib_size <= min_library_size {
+    return 1.0
+  }
+  min_library_size / observed_lib_size
+}
+
+///|
+/// Expected binomial thinning of counts by the given ratio — the
+/// teaching-level expectation of the official Binomial sampling (each count
+/// independently thinned with probability `ratio`).
+pub fn scvi_joint_embedding_thin_counts(
+  counts : Array[Double],
+  ratio : Double,
+) -> Array[Double] {
+  let out = Array(capacity=counts.length())
+  for v in counts {
+    out.push(v * ratio)
+  }
+  out
+}
+
+///|
+/// Teaching-level CCO (cross-correlation objective) loss: the diagonal term
+/// is the mean squared difference between the original and thinned-view
+/// embeddings (embedding matching), plus `lambda_off_diag` times the mean
+/// absolute off-diagonal cross-product (the official penalizes
+/// off-diagonal entries of the cross-correlation matrix).  For a single
+/// latent dimension there is no off-diagonal term.
+pub fn scvi_joint_embedding_cco_loss(
+  z_orig : Array[Double],
+  z_thinned : Array[Double],
+  lambda_off_diag~ : Double = 0.01,
+) -> Double {
+  let n = if z_orig.length() < z_thinned.length() {
+    z_orig.length()
+  } else {
+    z_thinned.length()
+  }
+  if n == 0 {
+    return 0.0
+  }
+  let mut diag = 0.0
+  for i in 0..<n {
+    let d = z_orig[i] - z_thinned[i]
+    diag += d * d
+  }
+  diag /= n.to_double()
+  if n == 1 {
+    return diag
+  }
+  let mut off = 0.0
+  for i in 0..<n {
+    for j in 0..<n {
+      if i != j {
+        off += (z_orig[i] * z_thinned[j]).abs()
+      }
+    }
+  }
+  off /= (n * (n - 1)).to_double()
+  diag + lambda_off_diag * off
+}
+
+///|
+/// Thinned view of a cell's counts: the thinning ratio is derived from the
+/// observed library size and `min_library_size` in the model config.
+pub fn scvi_joint_embedding_thinned_view(
+  model : JointEmbScviModel,
+  counts : Array[Double],
+) -> Array[Double] {
+  let mut lib = 0.0
+  for v in counts {
+    lib += v
+  }
+  let ratio = scvi_joint_embedding_thinning_ratio(
+    lib,
+    min_library_size=model.config.min_library_size,
+  )
+  scvi_joint_embedding_thin_counts(counts, ratio)
+}
+
+///|
+/// Compute both embeddings for CCO training — the original and the thinned
+/// view (official `JointEmbeddingVAE` forward with the augmented view).
+pub fn scvi_joint_embedding_cco_pair(
+  model : JointEmbScviModel,
+  counts : Array[Double],
+) -> (Array[Double], Array[Double]) {
+  let z_orig = scvi_encode(model.inner, counts).0
+  let thinned = scvi_joint_embedding_thinned_view(model, counts)
+  let z_thinned = scvi_encode(model.inner, thinned).0
+  (z_orig, z_thinned)
+}
+
+///|
+/// Latent representation (posterior mean) — shared VAE math with
+/// ScVIModel.
+pub fn scvi_joint_embedding_get_latent_representation(
+  model : JointEmbScviModel,
+  x : Array[Double],
+) -> Array[Double] {
+  scvi_encode(model.inner, x).0
+}

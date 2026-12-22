@@ -84,3 +84,26 @@ test "anndata_copy_is_deep" {
   assert_eq(ad.x[0][0], 1.0)
   assert_eq(cp.x[0][0], 99.0)
 }
+
+///|
+/// parse_int_string lone-sign regression anchor (R18 hardening): a
+/// blank-prefixed lone minus is not a number — obs_vector must return
+/// None (not column 0). Before the fix parse_int_string collapsed to
+/// Some(0) → find_var_index returned 0 → X[:,0].
+test "anndata_obs_vector_lone_minus_is_none" {
+  let x = [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]
+  let ad = @src.AnnData::new(x, ["c1", "c2"], ["g1", "g2", "g3"])
+  let none_for_lone_minus = match ad.obs_vector("  -") {
+    None => true
+    Some(_) => false
+  }
+  assert_true(none_for_lone_minus)
+  // positive blank-prefixed integer still resolves to that column
+  let col1 = match ad.obs_vector("  1") {
+    Some(col) => col
+    None => abort("blank-prefixed integer 1 must resolve to column 1")
+  }
+  assert_eq(col1.length(), 2)
+  assert_true(@moonbit.assert_num_close(col1[0], 2.0, 1.0e-9))
+  assert_true(@moonbit.assert_num_close(col1[1], 5.0, 1.0e-9))
+}

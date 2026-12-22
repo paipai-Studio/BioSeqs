@@ -161,6 +161,8 @@ fn biotite_nucleotide_match_atoms(
 }
 
 ///|
+/// 教学简化版（按原子名精确匹配 + 首现参考坐标）。官方语义版（Olson2001
+/// 标准参考帧 + RMSD 最佳匹配 + 逐候选收紧）见 `biotite_map_nucleotide`。
 pub fn map_nucleotide(
   residue : AtomArray,
   min_atoms_per_base~ : Int32 = 3,
@@ -252,6 +254,8 @@ fn AtomArray::biotite_residue_has_atom(
 }
 
 ///|
+/// 教学简化版（仅 N/O 原子距离判定）。官方 DSSR 语义版（五准则 + 标准碱基
+/// 参考帧映射 + unique 去重）见 `AtomArray::biotite_base_pairs`。
 pub fn AtomArray::base_pairs(
   self : AtomArray,
   max_distance~ : Double = 15.0,
@@ -497,6 +501,8 @@ fn AtomArray::biotite_pair_edges(
 }
 
 ///|
+/// 教学简化版（距离近似 hydrogen bond 的边分类）。官方 Leontis-Westhof
+/// 语义版见 `biotite_base_pairs_edge`。
 pub fn base_pairs_edge(
   atom_array : AtomArray,
   base_pairs : Array[(Int32, Int32)],
@@ -549,6 +555,8 @@ fn AtomArray::biotite_glycosidic_orientation(
 }
 
 ///|
+/// 教学简化版（二面角 Syn/Anti 判定）。官方 CIS/TRANS 语义版见
+/// `biotite_base_pairs_glycosidic_bond`。
 pub fn base_pairs_glycosidic_bond(
   atom_array : AtomArray,
   base_pairs : Array[(Int32, Int32)],
@@ -605,6 +613,8 @@ fn AtomArray::biotite_base_pair_is_cis(
 }
 
 ///|
+/// 教学简化版（边分类 + cis/trans 组合判定）。官方语义版见
+/// `biotite_base_pairs_edge` + `biotite_base_pairs_glycosidic_bond`。
 pub fn base_pairs_edge_cis_trans(
   atom_array : AtomArray,
   base_pairs : Array[(Int32, Int32)],

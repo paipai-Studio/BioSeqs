@@ -171,3 +171,59 @@ pub fn rdkit_unique_environments(mol : Molecule) -> Int32 {
   }
   unique.length()
 }
+
+///|
+/// `rdkit.Chem.MolFragmentToSmiles` teaching port: canonical SMILES of
+/// the subgraph induced by `atoms_to_use` (bonds with both endpoints
+/// in the subset are kept). The official canonical ranking is not
+/// reproduced — the project's own canonical ordering (Morgan
+/// invariants) is used instead, documented. Returns None when an
+/// index is out of range; an empty selection yields the empty string.
+pub fn rdkit_mol_fragment_to_smiles(
+  mol : Molecule,
+  atoms_to_use : Array[Int32],
+) -> String? {
+  let n = mol.num_atoms()
+  let keep = Array::make(n, false)
+  for idx in atoms_to_use {
+    if idx < 0 || idx >= n {
+      return None
+    }
+    keep[idx] = true
+  }
+  let symbols : Array[String] = []
+  let charges : Array[Int32] = []
+  let aromatics : Array[Bool] = []
+  let remap : Array[Int32] = Array::make(n, -1)
+  for i = 0; i < n; i = i + 1 {
+    if keep[i] {
+      remap[i] = symbols.length()
+      symbols.push(mol.atoms[i].symbol)
+      charges.push(mol.atoms[i].charge)
+      aromatics.push(mol.atoms[i].aromatic)
+    }
+  }
+  if symbols.length() == 0 {
+    return Some("")
+  }
+  let bonds : Array[MolBond] = []
+  for b in mol.bonds {
+    if keep[b.from] && keep[b.to] {
+      bonds.push(MolBond::{
+        from: remap[b.from],
+        to: remap[b.to],
+        order: b.order,
+      })
+    }
+  }
+  let atoms : Array[MolAtom] = []
+  for i = 0; i < symbols.length(); i = i + 1 {
+    atoms.push(MolAtom::{
+      symbol: symbols[i],
+      charge: charges[i],
+      aromatic: aromatics[i],
+    })
+  }
+  let fragment = Molecule::{ atoms, bonds, }
+  Some(rdkit_canonical_smiles(fragment))
+}

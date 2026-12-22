@@ -21,24 +21,23 @@ test "omm charmm psf parse extracts atoms and bonds" {
 
 ///|
 test "omm charmm bond energy at stretched pair" {
-  // implementation uses r as squared distance: E = k * (r^2 - r0)^2
-  // r=2 -> r^2=4, r0=1.5 -> E = 200 * 2.5^2 = 1250
+  // r 为真实距离（#97 bug 清单修复：旧版直接用平方距离）
+  // r=2, r0=1.5 -> dr=0.5 -> E = 200 * 0.25 = 50
   let params = @src.omm_parse_psf(
     "PSF\n\n2 !NATOM\n1 A 1 ALA CA C 0.0 12.0\n2 A 1 ALA CB C 0.0 12.0\n\n1 !NBOND\n1 2\n",
   )
   let e = @src.omm_charmm_bond_energy(params, [(0.0, 0.0, 0.0), (2.0, 0.0, 0.0)])
-  assert_true(@moonbit.assert_num_close(e, 1250.0, 1.0e-9))
+  assert_true(@moonbit.assert_num_close(e, 50.0, 1.0e-9))
 }
 
 ///|
-test "omm charmm bond energy zero when squared distance equals r0" {
-  // parser fixes r0=1.5 ; r = sqrt(1.5) -> r^2 = 1.5 = r0 -> zero energy
+test "omm charmm bond energy zero when distance equals r0" {
+  // parser fixes r0=1.5 ; bond at x=1.5 -> r = r0 -> zero energy
   let params = @src.omm_parse_psf(
     "PSF\n\n2 !NATOM\n1 A 1 ALA CA C 0.0 12.0\n2 A 1 ALA CB C 0.0 12.0\n\n1 !NBOND\n1 2\n",
   )
   let r0 = params.bonds[0].3
-  let r = @math.pow(r0, 0.5)
-  let e = @src.omm_charmm_bond_energy(params, [(0.0, 0.0, 0.0), (r, 0.0, 0.0)])
+  let e = @src.omm_charmm_bond_energy(params, [(0.0, 0.0, 0.0), (r0, 0.0, 0.0)])
   assert_true(@moonbit.assert_num_close(e, 0.0, 1.0e-9))
 }
 
@@ -48,8 +47,8 @@ test "omm charmm elec energy opposite charges attract" {
     "PSF\n\n2 !NATOM\n1 A 1 ALA CA C 1.0 12.0\n2 A 1 ALA CB C -1.0 12.0\n",
   )
   let e = @src.omm_charmm_elec_energy(params, [(0.0, 0.0, 0.0), (2.0, 0.0, 0.0)])
-  // implementation uses squared distance as r: r^2 = 4 here
-  assert_true(@moonbit.assert_num_close(e, -138.935485 / 4.0, 1.0e-9))
+  // Coulomb 1/r with the true distance r=2
+  assert_true(@moonbit.assert_num_close(e, -138.935485 / 2.0, 1.0e-9))
 }
 
 ///|

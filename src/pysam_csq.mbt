@@ -460,16 +460,6 @@ fn csq_bcftools_word(cons : String) -> String {
 }
 
 ///|
-/// Strip the `p.` prefix from a protein-change string.
-fn csq_strip_p(prot : String) -> String {
-  if prot.has_prefix("p.") {
-    prot[2:prot.length()].to_owned()
-  } else {
-    prot
-  }
-}
-
-///|
 /// One variant projected onto the CDS of a haplotype group.
 priv struct CsqApplied {
   cds_start : Int32
@@ -592,7 +582,7 @@ fn csq_haplotype_effect(
     return Some(("frameshift", prot, variants_str))
   }
   let (alt_prot, alt_stopped) = csq_translate_full(mutated)
-  let (cons, prot) = csq_protein_change(
+  let (cons, _) = csq_protein_change(
     model.ref_prot,
     alt_prot,
     model.ref_stopped,
@@ -602,7 +592,7 @@ fn csq_haplotype_effect(
   if has_indel {
     cons2 = cons2 + "&inframe_altering"
   }
-  let prot2 = csq_joint_prot(model, used, cons2, alt_prot, alt_stopped)
+  let prot2 = csq_joint_prot(model, used, cons2, alt_prot)
   Some((cons2, prot2, variants_str))
 }
 
@@ -617,7 +607,6 @@ fn csq_joint_prot(
   used : Array[CsqApplied],
   cons : String,
   alt_prot : String,
-  alt_stopped : Bool,
 ) -> String {
   let mut c_min = -1
   let mut c_max = -1

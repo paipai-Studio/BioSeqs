@@ -327,11 +327,27 @@ pub fn TrackFeature::length(self : TrackFeature) -> Int32 {
 
 ///|
 /// Track: a track on the diagram containing track features.
+
+///|
+/// 曲线数据轨道 (Biopython GraphSet 对应: GC skew / AT 含量等逐位数值).
+pub(all) struct DiagramGraph {
+  /// (位置, 值) 数据点, 位置为基因组坐标.
+  points : Array[(Double, Double)]
+  /// 曲线颜色.
+  color : String
+  /// 是否填充曲线下方.
+  fill : Bool
+  /// 值域参考线 (0 或给定基线).
+  baseline : Double
+}
+
+///|
 pub struct Track {
   name : String
   features : Array[TrackFeature]
   is_labeled : Bool
   color_scheme : String
+  graph : DiagramGraph?
 }
 
 ///|
@@ -340,7 +356,7 @@ pub fn Track::new(
   is_labeled~ : Bool = true,
   color_scheme~ : String = "default",
 ) -> Track {
-  Track::{ name, features: [], is_labeled, color_scheme, }
+  Track::{ name, features: [], is_labeled, color_scheme, graph: None, }
 }
 
 ///|
@@ -381,6 +397,24 @@ pub fn Track::add_feature(self : Track, feature : TrackFeature) -> Track {
 ///|
 pub fn Track::set_is_labeled(self : Track, v : Bool) -> Track {
   Track::{ ..self, is_labeled: v, }
+}
+
+///|
+/// 设置曲线数据轨道 (GraphSet).
+pub fn Track::set_graph(self : Track, graph : DiagramGraph) -> Track {
+  Track::{
+    name: self.name,
+    features: self.features,
+    is_labeled: self.is_labeled,
+    color_scheme: self.color_scheme,
+    graph: Some(graph),
+  }
+}
+
+///|
+/// 曲线数据 (无则 None).
+pub fn Track::graph(self : Track) -> DiagramGraph? {
+  self.graph
 }
 
 ///|
@@ -468,6 +502,18 @@ pub fn Diagram::feature_count(self : Diagram) -> Int32 {
 ///|
 pub fn Diagram::with_style(self : Diagram, style : DiagramStyle) -> Diagram {
   Diagram::{ ..self, style, }
+}
+
+///|
+/// 嵌入一个外部构造的 Track 实例 (可含曲线数据与自定义颜色/形状的
+/// feature — 对应 Biopython 的 `diagram.draw(track)` 语义).
+pub fn Diagram::add_track_object(self : Diagram, track : Track) -> Diagram {
+  let new_tracks : Array[Track] = []
+  for t in self.tracks {
+    new_tracks.push(t)
+  }
+  new_tracks.push(track)
+  Diagram::{ ..self, tracks: new_tracks, }
 }
 
 ///|
@@ -567,6 +613,9 @@ pub fn Diagram::label_features_auto(
 
 ///|
 pub fn Diagram::to_svg(self : Diagram, width : Int32, height : Int32) -> String {
+  if self.style.circular() {
+    return gd_circular_svg(self, width, height)
+  }
   let len = self.length()
   if len == 0 {
     return ""
@@ -978,4 +1027,290 @@ pub fn gd_set_feature_color(
 /// Auto-label features larger than min_size that have no label.
 pub fn gd_label_features(diagram : Diagram, min_size : Int32) -> Diagram {
   diagram.label_features_auto(min_size)
+}
+
+// ---------------------------------------------------------------------------
+// GC 曲线 (Biopython GraphSet 对应: GC skew / GC 含量)
+// ---------------------------------------------------------------------------
+
+///|
+/// GC skew 滑窗曲线: 每窗口 (G-C)/(G+C), 无 G/C 的窗口为 0.
+/// 返回 (窗口中心基因组坐标, skew 值).
+pub fn gd_gc_skew(
+  seq : String,
+  window~ : Int32 = 200,
+  step~ : Int32 = 100,
+) -> Array[(Double, Double)] {
+  gd_gc_stat_curve(seq, window~, step~, true)
+}
+
+///|
+/// GC 含量滑窗曲线: 每窗口 GC 占比 [0,1].
+pub fn gd_gc_content(
+  seq : String,
+  window~ : Int32 = 200,
+  step~ : Int32 = 100,
+) -> Array[(Double, Double)] {
+  gd_gc_stat_curve(seq, window~, step~, false)
+}
+
+///|
+/// GC 统计曲线内核: skew=true 时输出 (G-C)/(G+C), 否则输出 GC 比例.
+fn gd_gc_stat_curve(
+  seq : String,
+  window~ : Int32,
+  step~ : Int32,
+  skew : Bool,
+) -> Array[(Double, Double)] {
+  let out : Array[(Double, Double)] = []
+  let n = seq.length()
+  if window <= 0 || step <= 0 || n == 0 {
+    return out
+  }
+  let w = if window > n { n } else { window }
+  let st = if step > n { n } else { step }
+  let mut pos = 0
+  while pos < n {
+    let mut g = 0
+    let mut c = 0
+    let end = if pos + w < n { pos + w } else { n }
+    let mut k = pos
+    while k < end {
+      match seq.unsafe_get(k).unsafe_to_char().to_string() {
+        "G" => g = g + 1
+        "C" => c = c + 1
+        _ => ()
+      }
+      k = k + 1
+    }
+    let center = (pos + end).to_double() / 2.0
+    let value = if skew {
+      let denom = (g + c).to_double()
+      if denom > 0.0 {
+        (g - c).to_double() / denom
+      } else {
+        0.0
+      }
+    } else {
+      let span = end - pos
+      let denom = if span > 0 { span.to_double() } else { 1.0 }
+      (g + c).to_double() / denom
+    }
+    out.push((center, value))
+    pos = pos + st
+  }
+  out
+}
+
+///|
+/// 环形布局 SVG: DiagramStyle.circular() 为 true 时由 to_svg 分派到此.
+/// 轨道自外向内排列 (feature 弧段 stroke 环), 最外为刻度环, 曲线轨道以
+/// 极坐标折线绘制 (值归一化到带内).
+fn gd_circular_svg(sv : Diagram, width : Int32, height : Int32) -> String {
+  let sb = StringBuilder()
+  let cx = width.to_double() / 2.0
+  let cy = height.to_double() / 2.0
+  let r_max = width.to_double().min(height.to_double()) / 2.0 - 42.0
+  let len = sv.length().to_double()
+  if len <= 0.0 {
+    sb.write_string("</svg>\n")
+    return sb.to_string()
+  }
+  // 角度: start 位于 12 点方向, 顺时针
+  let angle = fn(pos : Double) -> Double {
+    -1.5707963267948966 + 6.283185307179586 * (pos - sv.start.to_double()) / len
+  }
+  let px = fn(angle : Double, radius : Double) -> Double {
+    cx + radius * @math.cos(angle)
+  }
+  let py = fn(angle : Double, radius : Double) -> Double {
+    cy + radius * @math.sin(angle)
+  }
+  // 刻度环 (外圈)
+  let ring_r = r_max + 6.0
+  sb.write_string(
+    "<circle cx=\"" +
+    cx.to_string() +
+    "\" cy=\"" +
+    cy.to_string() +
+    "\" r=\"" +
+    ring_r.to_string() +
+    "\" fill=\"none\" stroke=\"#666\" stroke-width=\"1\"/>\n",
+  )
+  let ticks = 8
+  let mut t = 0
+  while t < ticks {
+    let pos = sv.start.to_double() + len * t.to_double() / ticks.to_double()
+    let a = angle(pos)
+    let x1 = px(a, ring_r)
+    let y1 = py(a, ring_r)
+    let x2 = px(a, ring_r + 6.0)
+    let y2 = py(a, ring_r + 6.0)
+    sb.write_string(
+      "<line x1=\"" +
+      x1.to_string() +
+      "\" y1=\"" +
+      y1.to_string() +
+      "\" x2=\"" +
+      x2.to_string() +
+      "\" y2=\"" +
+      y2.to_string() +
+      "\" stroke=\"#666\" stroke-width=\"1\"/>\n" +
+      "<text x=\"" +
+      px(a, ring_r + 18.0).to_string() +
+      "\" y=\"" +
+      py(a, ring_r + 18.0).to_string() +
+      "\" font-size=\"10\" fill=\"#333\" text-anchor=\"middle\">" +
+      pos.to_int().to_string() +
+      "</text>\n",
+    )
+    t = t + 1
+  }
+  // 轨道带自外向内
+  let band = (r_max - 22.0) / sv.tracks.length().to_double().max(1.0)
+  let mut ti = 0
+  for track in sv.tracks {
+    let r_mid = r_max - 14.0 - (ti.to_double() + 0.5) * band
+    let half = band * 0.38
+    // 轨道名: 顶部带起点角度处
+    let a_name = angle(sv.start.to_double() + len / 2.0)
+    sb.write_string(
+      "<text x=\"" +
+      px(a_name, r_mid - half - 4.0).to_string() +
+      "\" y=\"" +
+      py(a_name, r_mid - half - 4.0).to_string() +
+      "\" font-size=\"10\" fill=\"#555\" text-anchor=\"middle\">" +
+      track.name +
+      "</text>\n",
+    )
+    // 曲线轨道
+    match track.graph {
+      Some(g) => {
+        let mut pts = ""
+        let mut first = true
+        for kv in g.points {
+          let a = angle(kv.0)
+          let v = kv.1 - g.baseline
+          let rr = r_mid + v * (half / 1.5)
+          if first {
+            first = false
+          } else {
+            pts = pts + " "
+          }
+          pts = pts + px(a, rr).to_string() + "," + py(a, rr).to_string()
+        }
+        if g.fill {
+          sb.write_string(
+            "<polygon points=\"" +
+            pts +
+            "\" fill=\"" +
+            g.color +
+            "\" fill-opacity=\"0.25\" stroke=\"none\"/>\n",
+          )
+        }
+        sb.write_string(
+          "<polyline points=\"" +
+          pts +
+          "\" fill=\"none\" stroke=\"" +
+          g.color +
+          "\" stroke-width=\"1.2\"/>\n",
+        )
+      }
+      None =>
+        // feature 弧段 (stroke 环)
+        for feat in track.features {
+          let a1 = angle(feat.start.to_double())
+          let a2 = angle(feat.end.to_double())
+          let x1 = px(a1, r_mid)
+          let y1 = py(a1, r_mid)
+          let x2 = px(a2, r_mid)
+          let y2 = py(a2, r_mid)
+          let span = a2 - a1
+          let large = if span > 3.141592653589793 { 1 } else { 0 }
+          sb.write_string(
+            "<path d=\"M " +
+            x1.to_string() +
+            " " +
+            y1.to_string() +
+            " A " +
+            r_mid.to_string() +
+            " " +
+            r_mid.to_string() +
+            " 0 " +
+            large.to_string() +
+            " 1 " +
+            x2.to_string() +
+            " " +
+            y2.to_string() +
+            "\" fill=\"none\" stroke=\"" +
+            feat.color +
+            "\" stroke-width=\"" +
+            (half * 2.0).to_string() +
+            "\"/>\n",
+          )
+          if feat.label.length() > 0 && track.is_labeled {
+            let a_mid = angle(
+              (feat.start.to_double() + feat.end.to_double()) / 2.0,
+            )
+            sb.write_string(
+              "<text x=\"" +
+              px(a_mid, r_mid + half + 3.0).to_string() +
+              "\" y=\"" +
+              py(a_mid, r_mid + half + 3.0).to_string() +
+              "\" font-size=\"9\" fill=\"#333\" text-anchor=\"middle\">" +
+              feat.label +
+              "</text>\n",
+            )
+          }
+        }
+    }
+    ti = ti + 1
+  }
+  // 图名
+  sb.write_string(
+    "<text x=\"" +
+    cx.to_string() +
+    "\" y=\"" +
+    cy.to_string() +
+    "\" font-size=\"12\" fill=\"#333\" text-anchor=\"middle\">" +
+    sv.name +
+    "</text>\n",
+  )
+  sb.to_string()
+}
+
+///|
+/// 环形布局下曲线轨道值归一化辅助 (供外部展示文本).
+pub fn DiagramGraph::value_range(self : DiagramGraph) -> (Double, Double) {
+  let mut lo = 1.0e30
+  let mut hi = -1.0e30
+  for kv in self.points {
+    if kv.1 < lo {
+      lo = kv.1
+    }
+    if kv.1 > hi {
+      hi = kv.1
+    }
+  }
+  if lo > hi {
+    (0.0, 0.0)
+  } else {
+    (lo, hi)
+  }
+}
+
+///|
+/// GC skew / GC 含量 / 曲线轨道的演示样例 (合成基因组).
+pub fn gd_demo_sequence(n : Int32) -> String {
+  let bases = "ACGT"
+  let out = StringBuilder()
+  let mut i = 0
+  while i < n {
+    // 简单交替偏置模拟 lead/lag strand skew
+    let bias = if i / 250 % 2 == 0 { 0 } else { 2 }
+    let c = bases.unsafe_get((i + bias) % 4).unsafe_to_char().to_string()
+    out.write_string(c)
+    i = i + 1
+  }
+  out.to_string()
 }

@@ -31,7 +31,7 @@ pub(all) struct Cobra3Gene {
 
 ///|
 /// 结构化基因-蛋白-反应关联表达式.
-pub enum Cobra3Gpr {
+pub(all) enum Cobra3Gpr {
   Gene(String)
   And(Array[Cobra3Gpr])
   Or(Array[Cobra3Gpr])
@@ -1086,6 +1086,115 @@ pub fn cobra3_to_fba_model_with_gpr(
   (cobra3_to_fba_model(model), gprs)
 }
 
+///|
+/// 由 fba_lite 平铺模型 + GPR sidecar（`cobra3_to_fba_model_with_gpr` 的
+/// 第二返回值）重建完整 Cobra3Model：每个反应的 GPR 字符串经
+/// `cobra3_gpr_parse` 解析回 AND/嵌套结构，使 to/from 往返不丢 GPR 语义。
+/// 解析失败或 sidecar 缺失的反应回退单层 OR（与 `cobra3_from_fba_model`
+/// 一致）；基因清单按解析后 GPR 的完整基因集收集（AND GPR 的基因不再
+/// 只剩 OR 列表）。
+pub fn cobra3_from_fba_model_with_gpr(
+  model : FbaModel,
+  gprs : Map[String, String],
+) -> Cobra3Model {
+  let mets : Array[Cobra3Metabolite] = Array(
+    capacity=model.metabolites.length(),
+  )
+  for met_id in model.metabolites {
+    let met = cobra3_metabolite_new(met_id)
+    let comp = cobra3_metabolite_compartment_from_id(met_id)
+    mets.push({
+      id: met.id,
+      name: met.name,
+      formula: met.formula,
+      charge: met.charge,
+      compartment: comp,
+      boundary: comp != "c",
+      annotation: met.annotation,
+    })
+  }
+  // 先解析 sidecar GPR：解析成功用解析结果（genes 取完整基因集），
+  // 失败/缺失回退单层 OR（genes 取平铺列表）
+  let parsed : Map[String, Cobra3Gpr?] = Map(
+    [],
+    capacity=model.reactions.length(),
+  )
+  for r in model.reactions {
+    let g : Cobra3Gpr? = match gprs.get(r.id) {
+      Some(text) =>
+        match cobra3_gpr_parse(text) {
+          Some(gpr) => Some(gpr)
+          None => None
+        }
+      None => None
+    }
+    parsed[r.id] = g
+  }
+  let genes : Array[Cobra3Gene] = Array(capacity=8)
+  let seen_genes : Map[String, Bool] = Map([], capacity=8)
+  for r in model.reactions {
+    let gene_list : Array[String] = match parsed[r.id] {
+      Some(gpr) => cobra3_gpr_genes(gpr)
+      None => r.genes
+    }
+    for g in gene_list {
+      if !seen_genes.contains(g) {
+        seen_genes[g] = true
+        genes.push(cobra3_gene_new(g))
+      }
+    }
+  }
+  let reactions : Array[Cobra3Reaction] = Array(
+    capacity=model.reactions.length(),
+  )
+  for j in 0..<model.reactions.length() {
+    let r = model.reactions[j]
+    let participants : Map[String, Double] = Map([], capacity=4)
+    for i in 0..<model.metabolites.length() {
+      let v = model.stoichiometry[i][j]
+      if v != 0.0 {
+        participants[model.metabolites[i]] = v
+      }
+    }
+    let nodes : Array[Cobra3Gpr] = Array(capacity=r.genes.length())
+    for g in r.genes {
+      nodes.push(Cobra3Gpr::Gene(g))
+    }
+    let gpr = match parsed[r.id] {
+      Some(g) => Some(g)
+      None =>
+        if nodes.length() == 0 {
+          None
+        } else {
+          Some(Cobra3Gpr::Or(nodes))
+        }
+    }
+    reactions.push({
+      id: r.id,
+      name: r.name,
+      metabolites: participants,
+      lower_bound: r.lower_bound,
+      upper_bound: r.upper_bound,
+      objective: r.objective,
+      subsystem: "",
+      gpr,
+      annotation: Map([], capacity=2),
+    })
+  }
+  let compartments : Map[String, String] = Map([], capacity=2)
+  compartments["c"] = "cytosol"
+  {
+    id: "model",
+    name: "model",
+    metabolites: mets,
+    genes,
+    reactions,
+    compartments,
+    annotation: Map([], capacity=2),
+    undo_stack: Array(capacity=0),
+  }
+}
+
 // ---------------------------------------------------------------------------
 // GPR：解析、求值、基因集、化简、输出
 // ---------------------------------------------------------------------------
@@ -1783,4 +1892,409 @@ pub fn cobra3_sort_doubles(arr : Array[Double]) -> Unit {
     }
     arr[j + 1] = key
   }
+}
+
+// ============================================================================
+// 第 38 项：knock_out 基因敲除（gene.knock_out() 对照——COBRApy
+// core.manipulation 高频工作流）
+// ============================================================================
+
+///|
+/// Knockout-conditional GPR evaluation：布尔评估 `node` 在 `knocked_gene`
+/// 失活假设下的活性——被敲基因 → false，其余基因 → true（保守评估：
+/// 非敲除基因假定 functional），And → 全真才真，Or → 任真即真。
+fn cobra3_gpr_eval_knockout(node : Cobra3Gpr, knocked_gene : String) -> Bool {
+  match node {
+    Cobra3Gpr::Gene(g) => g != knocked_gene
+    Cobra3Gpr::And(children) => {
+      let mut all = true
+      for ch in children {
+        if !cobra3_gpr_eval_knockout(ch, knocked_gene) {
+          all = false
+          break
+        }
+      }
+      all
+    }
+    Cobra3Gpr::Or(children) => {
+      let mut any = false
+      for ch in children {
+        if cobra3_gpr_eval_knockout(ch, knocked_gene) {
+          any = true
+          break
+        }
+      }
+      any
+    }
+  }
+}
+
+///|
+/// GPR 树是否引用 `gene`（不含该基因的反应不受 knock_out 影响）。
+fn cobra3_gpr_contains(node : Cobra3Gpr, gene : String) -> Bool {
+  match node {
+    Cobra3Gpr::Gene(g) => g == gene
+    Cobra3Gpr::And(children) => {
+      let mut found = false
+      for ch in children {
+        if cobra3_gpr_contains(ch, gene) {
+          found = true
+          break
+        }
+      }
+      found
+    }
+    Cobra3Gpr::Or(children) => {
+      let mut found = false
+      for ch in children {
+        if cobra3_gpr_contains(ch, gene) {
+          found = true
+          break
+        }
+      }
+      found
+    }
+  }
+}
+
+///|
+/// `gene.knock_out()` 对照（第 38 项，COBRApy core.manipulation 高频
+/// 工作流）：基因失活——(1) `genes` 中 `gene_id` 的 `functional` 置
+/// false；(2) 遍历 reactions：GPR 引用该基因且在敲除假设下评估为 false
+/// 的反应 → bounds 置 (0, 0)（可逆反应同关闭）；GPR 不含该基因或
+/// `Or` 分支仍活的反应不受影响。copy-on-write + snapshot/undo 历史
+/// （对齐 set_reaction_bounds 惯例）。返回 `(model, affected_ids)`
+/// ———受影响反应 id 列表。
+pub fn cobra3_model_knock_out_gene(
+  model : Cobra3Model,
+  gene_id : String,
+) -> (Cobra3Model, Array[String]) {
+  let snapshot = cobra3_model_snapshot(model)
+  // genes：functional 置 false（其余原样）
+  let genes : Array[Cobra3Gene] = Array(capacity=0)
+  for g in model.genes {
+    if g.id == gene_id {
+      genes.push({
+        id: g.id,
+        name: g.name,
+        annotation: g.annotation,
+        functional: false,
+      })
+    } else {
+      genes.push(g)
+    }
+  }
+  // reactions：GPR 含 gene 且敲除下 false → bounds (0, 0)
+  let affected : Array[String] = Array(capacity=0)
+  let reactions : Array[Cobra3Reaction] = Array(capacity=0)
+  for r in model.reactions {
+    match r.gpr {
+      Some(gpr) =>
+        if cobra3_gpr_contains(gpr, gene_id) &&
+          !cobra3_gpr_eval_knockout(gpr, gene_id) {
+          reactions.push({
+            id: r.id,
+            name: r.name,
+            metabolites: r.metabolites,
+            lower_bound: 0.0,
+            upper_bound: 0.0,
+            objective: r.objective,
+            subsystem: r.subsystem,
+            gpr: r.gpr,
+            annotation: r.annotation,
+          })
+          affected.push(r.id)
+        } else {
+          reactions.push(r)
+        }
+      None => reactions.push(r)
+    }
+  }
+  let next = {
+    id: model.id,
+    name: model.name,
+    metabolites: model.metabolites,
+    genes,
+    reactions,
+    compartments: model.compartments,
+    annotation: model.annotation,
+    undo_stack: model.undo_stack,
+  }
+  let out = cobra3_model_with_history(next, snapshot)
+  (out, affected)
+}
+
+// ============================================================================
+// 第 39 项：build_reaction_from_string（COBRApy build_reaction_from_string
+// 对照——化学计量式字符串解析建模输入）
+// ============================================================================
+
+///|
+/// Split at the reaction arrow, longest token first："<=>" → "<--" → "->"
+/// → "<-"。Returns `(left, arrow, right)`；arrow 为空串表示无方向符
+/// （非法输入，调用方返回原 model 教学级容错）。
+fn cobra3_split_arrow(s : String) -> (String, String, String)? {
+  let n = s.length()
+  for i = 0; i < n; i = i + 1 {
+    // 3 字符优先
+    if i + 3 <= n && s[i:i + 3] == "<=>" {
+      return Some((s[0:i].to_owned(), "<=>", s[i + 3:n].to_owned()))
+    }
+    if i + 3 <= n && s[i:i + 3] == "<--" {
+      return Some((s[0:i].to_owned(), "<--", s[i + 3:n].to_owned()))
+    }
+    // 2 字符
+    if i + 2 <= n && s[i:i + 2] == "->" {
+      return Some((s[0:i].to_owned(), "->", s[i + 2:n].to_owned()))
+    }
+    if i + 2 <= n && s[i:i + 2] == "<-" {
+      return Some((s[0:i].to_owned(), "<-", s[i + 2:n].to_owned()))
+    }
+  }
+  None
+}
+
+///|
+/// Trim whitespace on both ends.
+fn cobra3_str_trim(s : String) -> String {
+  let n = s.length()
+  let mut lo = 0
+  let mut hi = n
+  while lo < hi && s.unsafe_get(lo) == 32 {
+    lo = lo + 1
+  }
+  while hi > lo && s.unsafe_get(hi - 1) == 32 {
+    hi = hi - 1
+  }
+  s[lo:hi].to_owned()
+}
+
+///|
+/// Replace whitespace runs with underscores (COBRApy metabolite id
+/// convention: "acetyl coa" → "acetyl_coa"). Leading whitespace runs are
+/// dropped.
+fn cobra3_met_id_sanitize(s : String) -> String {
+  let sb = StringBuilder()
+  let mut prev_ws = false
+  let mut written = false
+  for i = 0; i < s.length(); i = i + 1 {
+    let c = s.unsafe_get(i)
+    if c == 32 || c == 9 {
+      if !prev_ws && written {
+        sb.write_char('_')
+      }
+      prev_ws = true
+    } else {
+      sb.write_char(c.unsafe_to_char())
+      prev_ws = false
+      written = true
+    }
+  }
+  sb.to_string()
+}
+
+///|
+/// Parse one stoichiometry token: `[coef ]name[[compartment]]`.
+/// Returns `(met_id, absolute_coefficient)` — met_id = `name_compartment`
+/// when a `[compartment]` suffix is present, whitespace runs sanitized to
+/// underscores; coefficient = 1.0 when absent. Returns None on empty
+/// token (teaching-grade tolerance).
+fn cobra3_parse_stoich_token(token : String) -> (String, Double)? {
+  let t = cobra3_str_trim(token)
+  if t.length() == 0 {
+    return None
+  }
+  // 系数前缀（数字/小数点开头）
+  let mut idx = 0
+  let coef_sb = StringBuilder()
+  let first = t.unsafe_get(0)
+  let has_coef = (first >= 48 && first <= 57) || first == 46
+  if has_coef {
+    while idx < t.length() {
+      let c = t.unsafe_get(idx)
+      if (c >= 48 && c <= 57) || c == 46 {
+        coef_sb.write_char(c.unsafe_to_char())
+        idx = idx + 1
+      } else {
+        break
+      }
+    }
+  }
+  let coef = if has_coef {
+    match parse_double(coef_sb.to_string()) {
+      Some(v) => v
+      None => 1.0
+    }
+  } else {
+    1.0
+  }
+  // 剩余 = 名称 + compartment 后缀
+  let rest = cobra3_str_trim(t[idx:t.length()].to_owned())
+  let rn = rest.length()
+  // 末尾 "[...]"
+  let mut name = rest
+  let mut comp = ""
+  if rn >= 2 && rest.unsafe_get(rn - 1) == 93 {
+    // 找配对 '['
+    let mut open = -1
+    for i = 0; i < rn - 1; i = i + 1 {
+      if rest.unsafe_get(i) == 91 {
+        open = i
+      }
+    }
+    if open >= 0 {
+      comp = rest[open + 1:rn - 1].to_owned()
+      name = rest[0:open].to_owned()
+    }
+  }
+  let name_clean = cobra3_met_id_sanitize(cobra3_str_trim(name))
+  let met_id = if comp != "" { name_clean + "_" + comp } else { name_clean }
+  if met_id.length() == 0 {
+    return None
+  }
+  Some((met_id, coef))
+}
+
+///|
+/// Split a side at '+' separators into parsed tokens（空 token 跳过——
+/// 教学级容错；系数符号由调用方按侧处理）。
+fn cobra3_parse_side(side : String) -> Array[(String, Double)] {
+  let out : Array[(String, Double)] = Array(capacity=0)
+  for token in side.split("+") {
+    match cobra3_parse_stoich_token(token.to_owned()) {
+      Some((met_id, coef)) => out.push((met_id, coef))
+      None => ()
+    }
+  }
+  out
+}
+
+///|
+/// `build_reaction_from_string` 对照（第 39 项，COBRApy
+/// build_reaction_from_string 建模输入高频）：解析化学计量式字符串
+/// `"2 glucose[c] + o2[c] -> 2 co2[c] + water[c]"`——
+///   - 方向符 longest-first："<=>" → reversible bounds (-1000, 1000)；
+///     "->" → (lower_bound~, upper_bound~) 默认 (0, 1000)；"<--" →
+///     (-1000, 0)；"<-" 同 "<--"；无方向符 → 原 model 不加（教学级容错）
+///   - token：`[系数 ]name[[compartment]]`——系数前缀（整数/小数，缺省
+///     1.0）、compartment 后缀 `[c]` → met_id = `name_compartment`、
+///     空格 → 下划线 sanitize（COBRApy 惯例）
+///   - metabolites 映射：底物负系数、产物正系数
+///   - metabolite 自动注册：`cobra3_model_add_metabolite` 幂等（已存在
+///     不重复）
+///   - `id~` 空 → 自动 "R_auto_\{n}"（n = 现有反应数 + 1）
+pub fn cobra3_build_reaction_from_string(
+  model : Cobra3Model,
+  reaction_string : String,
+  id~ : String = "",
+  lower_bound~ : Double = 0.0,
+  upper_bound~ : Double = 1000.0,
+) -> Cobra3Model {
+  let (left, arrow, right) = match cobra3_split_arrow(reaction_string) {
+    Some(triple) => triple
+    None => return model
+  }
+  // bounds by direction（COBRApy 默认：reversible -1000/1000）
+  let (lb, ub) = match arrow {
+    "<=>" => (-1000.0, 1000.0)
+    "<--" | "<-" => (-1000.0, 0.0)
+    _ => (lower_bound, upper_bound)
+  }
+  let left_tokens = cobra3_parse_side(left)
+  let right_tokens = cobra3_parse_side(right)
+  // metabolite 自动注册（幂等）
+  let mut out = model
+  for (met_id, _) in left_tokens {
+    out = cobra3_model_add_metabolite(out, cobra3_metabolite_new(met_id))
+  }
+  for (met_id, _) in right_tokens {
+    out = cobra3_model_add_metabolite(out, cobra3_metabolite_new(met_id))
+  }
+  // metabolites 映射：底物负、产物正
+  let stoich : Map[String, Double] = Map(
+    [],
+    capacity=left_tokens.length() + right_tokens.length(),
+  )
+  for (met_id, coef) in left_tokens {
+    let prev = match stoich.get(met_id) {
+      Some(v) => v
+      None => 0.0
+    }
+    stoich[met_id] = prev - coef
+  }
+  for (met_id, coef) in right_tokens {
+    let prev = match stoich.get(met_id) {
+      Some(v) => v
+      None => 0.0
+    }
+    stoich[met_id] = prev + coef
+  }
+  // id 自动生成
+  let rid = if id != "" {
+    id
+  } else {
+    "R_auto_" + (out.reactions.length() + 1).to_string()
+  }
+  let reaction = {
+    id: rid,
+    name: rid,
+    metabolites: stoich,
+    lower_bound: lb,
+    upper_bound: ub,
+    objective: 0.0,
+    subsystem: "",
+    gpr: None,
+    annotation: Map([], capacity=2),
+  }
+  cobra3_model_add_reaction(out, reaction)
+}
+
+// ============================================================================
+// 第 40 项：add_boundary（model.add_boundary 对照——exchange/sink/demand
+// 三类型边界反应；cobra_model2::add_exchange_reaction 的泛化，Cobra3Model
+// 新代域）
+// ============================================================================
+
+///|
+/// `model.add_boundary` 对照（第 40 项）：为 metabolite 创建单代谢物边界
+/// 反应——三类型教学级 bounds/prefix（COBRApy add_boundary 惯例近似）：
+///   - "exchange"：id "EX_<met>"，bounds (-1000, 1000)（双向交换）
+///   - "sink"：id "SK_<met>"，bounds (-1000, 1000)（可逆池需求）
+///   - "demand"：id "DM_<met>"，bounds (0, 1000)（单向需求）
+/// metabolites 映射 {met: -1.0}（消耗侧）；gpr None。未知 type 按
+/// exchange 处理（doc 声明）。id 已存在 → 原 model 返回（教学级容错，
+/// 不覆盖既有反应）。
+pub fn cobra3_model_add_boundary(
+  model : Cobra3Model,
+  metabolite : String,
+  kind~ : String = "exchange",
+) -> Cobra3Model {
+  let (prefix, lb, ub) = if kind == "sink" {
+    ("SK_", -1000.0, 1000.0)
+  } else if kind == "demand" {
+    ("DM_", 0.0, 1000.0)
+  } else {
+    ("EX_", -1000.0, 1000.0)
+  }
+  let rid = prefix + metabolite
+  if cobra3_model_reaction_index(model, rid) >= 0 {
+    return model
+  }
+  let snapshot = cobra3_model_snapshot(model)
+  let stoich : Map[String, Double] = Map([], capacity=2)
+  stoich[metabolite] = -1.0
+  let ann : Map[String, String] = Map([], capacity=2)
+  let reaction : Cobra3Reaction = {
+    id: rid,
+    name: kind + " for " + metabolite,
+    metabolites: stoich,
+    lower_bound: lb,
+    upper_bound: ub,
+    objective: 0.0,
+    subsystem: "",
+    gpr: None,
+    annotation: ann,
+  }
+  let next = cobra3_model_add_reaction(model, reaction)
+  cobra3_model_with_history(next, snapshot)
 }

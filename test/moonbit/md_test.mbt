@@ -322,3 +322,51 @@ test "md_simulate_nose_hoover_converges" {
   let mean = sum / (n - n / 2).to_double()
   assert_true(mean > 200.0 && mean < 450.0)
 }
+
+// ============================================================
+// 第 33 项：LJ 尾部校正（OpenMM LennardJonesDispersionForce 对照）
+// ============================================================
+
+///|
+test "md_lj_tail_energy_anchor" {
+  // 手算锚点: ε=1, σ=1, rc=2 → A=4, B=4
+  //   E_tail = 4/(3·2⁹) − 4/2³ = 4/1536 − 0.5 = −0.49739583
+  //   （负值 = 吸引尾部，rc > 2^(1/6)σ 惯例）
+  let pairs = [(0, 1, 1.0, 1.0)]
+  let e = @src.md_lj_tail_energy(pairs, 2.0)
+  assert_true(@moonbit.assert_num_close(e, -0.49739583, 1.0e-7))
+  // 逐对求和: 2 对 → 2 倍
+  let e2 = @src.md_lj_tail_energy([(0, 1, 1.0, 1.0), (1, 2, 1.0, 1.0)], 2.0)
+  assert_true(@moonbit.assert_num_close(e2, 2.0 * -0.49739583, 1.0e-7))
+  // 空对 → 0
+  let e0 = @src.md_lj_tail_energy([], 2.0)
+  assert_true(@moonbit.assert_num_close(e0, 0.0, 1.0e-12))
+}
+
+///|
+test "md_lj_tail_energy_scaling" {
+  // σ 缩放：σ=2, rc=2 → A = 4·2¹² = 16384、B = 4·2⁶ = 256
+  //   E = 16384/1536 − 256/8 = 10.66667 − 32 = −21.3333（尾部恒负，
+  //   (1/3)x⁹ − x³ 在 x = σ/rc ≤ 1 内无零点）
+  let e = @src.md_lj_tail_energy([(0, 1, 1.0, 2.0)], 2.0)
+  assert_true(@moonbit.assert_num_close(e, -21.3333333, 1.0e-6))
+  // ε 线性缩放
+  let e2 = @src.md_lj_tail_energy([(0, 1, 3.0, 1.0)], 2.0)
+  assert_true(@moonbit.assert_num_close(e2, 3.0 * -0.49739583, 1.0e-7))
+}
+
+///|
+test "md_lj_tail_pressure" {
+  // P_tail = 2·E_tail/(3·V): E=−0.49739583, V=1000 → −3.31597e-4
+  let pairs = [(0, 1, 1.0, 1.0)]
+  let p = @src.md_lj_tail_pressure_correction(pairs, 2.0, 1000.0)
+  assert_true(@moonbit.assert_num_close(p, -0.000331597, 1.0e-9))
+  // V ≤ 0 → 0 guard
+  assert_true(
+    @moonbit.assert_num_close(
+      @src.md_lj_tail_pressure_correction(pairs, 2.0, 0.0),
+      0.0,
+      1.0e-12,
+    ),
+  )
+}

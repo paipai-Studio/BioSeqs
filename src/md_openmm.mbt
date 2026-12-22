@@ -117,6 +117,51 @@ pub fn md_langevin_finish(
   v_new
 }
 
+///|
+/// Run a full BAOAB Langevin simulation loop（第 32 项）：每步组合
+/// `md_langevin_step`（B½ A½ O(h) A½，得新坐标与 v_after_O）与
+/// `md_langevin_finish`（最后 B½ kick）——力源为谐振子键
+/// (`md_bond_forces`，与 `md_simulate_brownian` 同惯例)。返回
+/// `(temps, final_positions, final_velocities)`——temps 为每步**实测**
+/// 温度 Σmv²/(3N·k_B)（kcal/mol→K 换算），与 brownian 版的占位 push
+/// 不同（BAOAB 速度分布热平衡精度的实证口径）。doc 声明：与
+/// `md_simulate_brownian` 返回 temps-only 的惯例不同。
+pub fn md_simulate_langevin(
+  positions : Array[Array[Double]],
+  velocities : Array[Array[Double]],
+  masses : Array[Double],
+  bonds : Array[(Int32, Int32, Double, Double)],
+  dt : Double,
+  temperature : Double,
+  friction : Double,
+  steps : Int32,
+) -> (Array[Double], Array[Array[Double]], Array[Array[Double]]) {
+  let n = positions.length()
+  let mut pos = positions
+  let mut vel = velocities
+  let mut forces = md_bond_forces(pos, bonds)
+  let temps : Array[Double] = Array(capacity=steps)
+  for _s = 0; _s < steps; _s = _s + 1 {
+    let (new_pos, v_after_o) = md_langevin_step(
+      pos, vel, forces, masses, dt, temperature, friction,
+    )
+    let new_forces = md_bond_forces(new_pos, bonds)
+    vel = md_langevin_finish(v_after_o, new_forces, masses, dt)
+    pos = new_pos
+    forces = new_forces
+    // 实测温度 Σmv²/(3N·k_B)（KE = ½Σmv²；3N 自由度 → T = 2KE/(3N·k_B)）
+    let mut ke = 0.0
+    for i = 0; i < n; i = i + 1 {
+      for d = 0; d < 3; d = d + 1 {
+        ke = ke + masses[i] * vel[i][d] * vel[i][d]
+      }
+    }
+    ke = ke * 0.5
+    temps.push(ke / (1.5 * n.to_double() * MD_KB))
+  }
+  (temps, pos, vel)
+}
+
 // ============================================================================
 // B. Brownian dynamics integrator (overdamped Langevin)
 // Ported from OpenMM BrownianIntegrator.

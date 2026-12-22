@@ -8,7 +8,7 @@
 
 ## 项目概述
 
-BioSeqs 是一个基于 **MoonBit** 语言开发的生物信息学工具库，复刻主流生物信息学库（Biopython、Bioconductor、scikit-bio、Scanpy、scikit-allel、SeqKit、DendroPy、gffutils 等）的核心功能，并实现高效的序列组装算法。项目当前版本：`0.1.16`。
+BioSeqs 是一个基于 **MoonBit** 语言开发的生物信息学工具库，复刻主流生物信息学库（Biopython、Bioconductor、scikit-bio、Scanpy、scikit-allel、SeqKit、DendroPy、gffutils 等）的核心功能，并实现高效的序列组装算法。项目当前版本：`0.1.17`。
 
 ## 目录
 
@@ -183,6 +183,7 @@ BioSeqs 是一个基于 **MoonBit** 语言开发的生物信息学工具库，�
 | **Dice + Selection** | `Bio.PDB.Dice` | PDB 结构切割（链/残基/原子/模型提取）、B 因子/occupancy 过滤、几何选择、结构统计、序列提取 |
 | **PDBList** | `Bio.PDB.PDBList` | PDB 结构下载管理、文件路径生成、过期 PDB 解析 |
 | **alphafold_db** | `Bio.PDB.alphafold_db` | AlphaFold 结构预测数据库客户端：预测列表 URL 构造（`/api/prediction/{accession}`）、预测 JSON 解析（entryId/cifUrl/pdbUrl/pdbId/uniprot 区间/版本）、mmCIF 文件名提取、可注入 fetch 传输 |
+| **alphafold_esm** | `Bio.PDB.alphafold_db` / biotite.database.afdb / ESMFold | **AlphaFold/ESMFold 预测结构集成**（原生 Biotite 缺失）：AFDB 文件服务模型拉取（`AF-{acc}-F{frag}-model_v{v}.pdb/.cif` URL 构造 + 可注入 fetch）、pLDDT 解析（B 因子列/`B_iso_or_equiv`，CA 踪迹）、AFDB 四档置信度分档（very high/confident/low/very low）与官方四色色板（#0053D6/#65CBF3/#FFDB13/#FF7D45）、pLDDT 摘要（均值+四档占比文本）与首个低置信残基定位、**PAE 矩阵解析**（裸矩阵 / AlphaFold result JSON `predicted_aligned_error`+`max_predicted_aligned_error` / ESMFold `pae` / AFDB `pae_matrix` 四种 JSON 形态，以及 mmCIF `_ma_qa_metric.local_pairwise_atom_pair` 循环文本扫描器与数据块解析）、逐位最大 PAE 与矩阵最大值、模型解析（PDB TITLE/mmCIF `_struct.title` 元数据 → AtomArray+pLDDT+PAE）、ESMFold/ESM Metagenomic Atlas 折叠 API 客户端（POST FASTA 序列→PDB 文本、端点可替换、400 残基与大小写校验）、**置信度着色 SVG 渲染**（pLDDT CA 投影官方四色+图例占比、PAE 蓝白黄热图+色条） |
 | **PDBMLParser** | `Bio.PDB.PDBMLParser` | PDBML(PDB XML) 结构解析：命名空间感知 XML 解析、头元数据（title/keywords/idcode/沉积日期/方法/分辨率）、残基 ID 解析（HETATM→H/W）、Model→Chain→Residue→Atom 层级构建（0 基 model ID） |
 | **ParsePDBHeader** | `Bio.PDB.ParsePDBHeader` | PDB 头部元数据解析（HEADER/TITLE/COMPOUND/SOURCE/REMARK/AUTH/DBREF） |
 | **SVDSuperimposer** | `Bio.PDB.SVDSuperimposer` | SVD 蛋白质结构叠合、旋转矩阵、平移向量、RMSD |
@@ -194,6 +195,7 @@ BioSeqs 是一个基于 **MoonBit** 语言开发的生物信息学工具库，�
 | **CEAligner** | `Bio.PDB.cealign` | CA/C4' 引导原子、AFP 路径搜索、CE Z-score、QCP 刚体叠合、全原子变换 |
 | **MAalign** | `Bio.PDB.MAalign` | 多蛋白质结构比对、Kabsch 算法迭代对齐、保守性分析 |
 | **StructureAlignment** | `Bio.PDB.StructureAlignment` | 多结构比对、动态规划、RMSD/TM-score、渐进式多结构比对 |
+| **结构聚类与检索 (TM-align)** | biotite.structure.compare / TM-align (Zhang & Skolnick 2005) | `structure_search.mbt`：结构相似性搜索与折叠聚类管道——**TM-align 迭代对应搜索**（三族种子：对角偏好 DP / gapless threading 双向全偏移 / 10 残基片段锚的 (i−j) 偏移假设聚合 top-k → 各自独立迭代：Kabsch 叠合 → 距离打分 s=1/(1+(d/d_cut)²) 的 NW 重对齐（4.5·d0 起每轮 ×0.85 收缩、下限 1.5·d0、gap 0.6）→ 多假设取双方向 TM 总和最优；片段锚假设使部分同源（共享片段+附加域）不被离群残基的 Kabsch 劫持拖入局部最优；输出双方向 TM-score（各自长度+d0 归一）/对齐 RMSD/残基映射/刚体变换/逐对距离）、**批量叠合与矩阵**（`tm_align_batch` refs×mobs 全对、`tm_similarity_matrix` 双向均值对称 TM 矩阵）、**折叠类型聚类**（`tm_fold_clusters` 距离 1−TM 的 average-linkage 阈值合并 → 簇 medoid 表征（簇内平均 TM 最高）+ mean_tm + labels）、**近邻检索**（`tm_neighbor_search` 以 query 归一 TM 降序 top-k，并列按库索引升序）、**AtomArray CA 级 API**（`ca_qpoints`/`tm_align_to`/矩阵/聚类/检索）、**SVG 三件套**（折叠聚类热图 蓝白红发散着色+簇块描边+色条、检索条形图+0.5 阈值虚线、对齐残基距离 profile+d0 参考线）；fixture 采样结构（α 螺旋/β 发夹 + 低频构象噪声与刚体扰动）；诚实声明：种子缺二级结构/序列同源（环置换/大重排命中率低于官方）、阈值调度与 gap 罚分为简化常数、高对称折叠的等价偏移解由多假设按 TM 裁决、筛查/教学级 |
 | **ResidueDepth** | `Bio.PDB.ResidueDepth` | 残基深度、晶体学 B 因子、溶剂可及性、埋藏度 |
 | **PSEA** | `Bio.PDB.PSEA` | 二级结构预测（CA-CA 距离、虚拟键角/二面角、H/E/C 三态→八态） |
 | **FragmentMapper** | `Bio.PDB.FragmentMapper` | DSSP 二级结构分类 (H/E/S/L/T/C)、片段分配/合并/过滤、覆盖率 |
@@ -672,12 +674,27 @@ BioSeqs 是一个基于 **MoonBit** 语言开发的生物信息学工具库，�
 | :--- | :--- | :--- |
 | `mdanalysis.mbt` | MDAnalysis | 距离阵列、RMSD/RMSF、RDF、MSD、氢键、接触分数、phi/psi 与 BAT 扭角、密度分布、介电、扩散/持久长度、PCA/TICA、准谐熵等 |
 | `mda_*`（19 个扩展） | MDAnalysis | 轨迹操作（merge/slice/wrap/unwrap/对齐/B-factor）、构象聚类、空腔检测、HOLE 孔道剖面、脂质序参数、leaflet finder、压力张量、水桥/驻留、盐桥/π 堆积/疏水接触、回转张量、距离矩阵时序/DCCM 等 |
+| `flexibility_analysis.mbt` | MDAnalysis rms.RMSF / pca + FEL 惯例 | 轨迹柔性分析三件套（B-factor 之外的柔性信息）：**逐帧真 Kabsch 对齐 RMSF**（修复 mda_rmsf 简化版无旋转偏差 → 逐原子/逐残基聚合 → 柔性段检测 mean+std 连续区段 → RMSF↔B-factor 交叉验证 Pearson/Spearman + 曲线 SVG 柔性段高亮）、**轨迹 PCA**（质心平移+可选旋转对齐 → 3N 协方差 linalg_jacobi → 特征值/方差比/投影轨迹/mode_vectors + cosine content 收敛判据（Hess 2002，>0.5 提示未收敛）+ 逐原子模式 mobility |v|² + PC1-PC2 散点 SVG 时间渐变）、**自由能景观 FEL**（两个集体变量——默认 PC1/PC2 或 Rg/端距等任意逐帧标量 → 2D 直方图 → F=−kBT·ln(P/Pmax)，kBT/kcal/mol/kJ/mol 单位、3×3 高斯平滑可选 → 局部极小 + ΔF 洪泛盆地 → FEL SVG（热图+marching squares 等值线+极小十字标注+色条））；AtomArray CA 级管道 `flex_ca_frames`/`flex_rmsf_traj`/`flex_pca_traj`/`flex_fel_traj`；诚实声明：单 pass fit-to-reference（fit-to-mean 差异 <1%）、3N Jacobi O((3N)³) 建议 ≤150 CA 且未考虑 PBC unwrapping、cosine content 归一化内积形式、直方图粗粒化景观非 KDE/自适应网格、盆地为阈值洪泛非 MEPT、等值线为教学级 marching squares（空洞断开）、筛查/教学级 |
 | `omm_*`（40 个模块） | OpenMM | AMBER/CHARMM/GROMACS/Tinker 力场解析、PME 静电（解析 k 空间 + FFT 网格 SPME）、RESPA 多时间步、SHAKE/SETTLE/RATTLE/LINCS 约束、REMD/HREMD 复制交换、伞形采样+WHAM、Metadynamics、SMD/REST2、aMD/GaMD 加速采样、自由能（TI/FEP/BAR/MBAR+soft-core）、隐式溶剂 GB/OBC、恒压器、L-BFGS/最速下降最小化、虚拟位点、Drude 振子、水模型、变步长积分器、Modeller/Simulation/State/checkpoint、XML 力场+内置 amber99sb、自定义力表达式、DCD/PDB 落盘报告器 |
 | 结构分析族 | Bio.PDB / Biotite / ProDy | PDB/mmCIF/MMTF/GRO/PDBQT 解析、DSSP、SASA（Shrake-Rupley/NACCESS/Lee-Richards）、四元数/Kabsch 叠合（含共面退化与刚性变换）、鲁棒叠合、CE/TM-score、弹性网络（ANM/GNM/RTB）、系综 PCA、氢键/二硫键/旋转异构体、碱基配对 cis/trans 与供受体/堆叠分类（含 I）、PDB/CIF assembly 笛卡尔展开与副本链重命名/往返/REMARK 350 写回、CCD 核苷酸原子表、PDB 原子命名（含 OXT）、SGraph 序列图/着色图/加权图/ASCII、BLOSUM/PAM E-value 查表、3D 原子/核酸螺旋/CLEPAPS/树状图/质粒图可视化 |
 
 MD 轨迹分析另提供与 MDAnalysis 的 Python 对拍基准：`test/python/mdanalysis_compare.sh`（距离矩阵/RMSD/RMSF/回转半径/质心/二面角等，容差 1e-4）。
 
 结构分析另提供独立 NumPy 对拍基准：`test/python/structure_compare.sh`（RDF、叠合 RMSD、Watson-Crick 碱基配对，容差 1e-4）。
+
+---
+
+## RDKit 化学信息学 API
+
+BioSeqs 的 `rdkit_*` 化学信息学层（RDKit master 官方语义对齐）：既有 30 余个 `rdkit_*` 模块覆盖 SMILES 解析与教学级 canonical（`rdkit.mbt`/`rdkit_canonical.mbt`）、BRICS/RECAP 分解、Butina 聚类、分子指纹（`rdkit_path_fp.mbt`/`rdkit_fp_identifiers.mbt`/`rdkit_vsa.mbt`）、描述符与拓扑指数（`rdkit_topo_indices.mbt`/`rdkit_desc_ext.mbt`）、药物过滤与 PAINS（`rdkit_drug_filters.mbt`/`rdkit_pains.mbt`）、Gasteiger 电荷、QED/SA score、分子标准化、R-group/MMP/反应枚举、3D 构象与叠合等；本批新增以下内容（官方源码核对：rdFMCS.cpp / hashfunctions.cpp + nmmolhash.h + mf.h / catch_tests.cpp / Gobbi_Pharm2D.py + SigFactory.py + Utils.py）：
+
+- **rdFMCS 多分子最大公共子结构** | `Chem.rdFMCS.FindMCS` | `rdkit_fmcs.mbt` 的 `rdkit_find_mcs`：默认 maximize_bonds=true、timeout_steps 步数预算（超时置 canceled 并返回当前最优）、atom_compare="elements"（elements/ring/examples/any 四种）、bond_compare="order"（order/single/any 三种）、ring_matches_ring_only/complete_rings_only 开关；实现为锚点对枚举 + 贪心 BFS 单射扩展（used 双侧封锁）+ Kertész 迭代剥离环判定；返回 RdkitMcsResult（num_atoms/num_bonds/canceled）。教学级声明：贪心搜索不保证全局最优、smartsString 模板串未输出
+- **MolHash 分子哈希** | `rdkit.Chem.MolHash` | `rdkit_molhash.mbt` 的 `rdkit_mol_hash`：官方 17 种 HashFunction 实现 14 种——CanonicalSmiles/MolFormula（Hill 体系）/AtomBondCounts/NetCharge/DegreeVector/SmallWorldIndexBR·BRL/ArthorSubstructureOrder/AnonymousGraph/ElementGraph/MurckoScaffold/ExtendedMurcko/Mesomer/RedoxPair/HetAtomTautomer·Protomer；锚值取自官方 catch_tests.cpp（om=C1CCCC(O)C1c1ccnc(OC)c1 → "15,16"/"B16R2L9"/"0,4,9,2"/"000f001001000c000300005f000000"/"C12H17NO2"）。教学级近似：季铵 N 的 MolFormula 推导 1 个 H（官方 15 个）、Canonical 类复用教学级 Morgan 排序（非官方 canonical ranking）、v2 tautomer 与 Regioisomer 未实现
+- **Gobbi 2D 药效团指纹** | `rdkit.Chem.Pharm2D` | `rdkit_pharm2d.mbt` 的 `rdkit_gobbi_pharm2d`：官方 Gobbi_Pharm2D.py 默认 signature——8 特征族（AG/AR/BG/HA/HD/LH/RR/X）、距离 bins [(2,3),(3,4),(4,5),(5,6),(6,7),(7,8),(8,100)]、2/3 点组合；bit 布局对齐 SigFactory（start 表 + CountUpTo 组合偏移 × nScaffolds + bin 索引，Python 仲裁 nScaff3=331、乙醇 sigSize=39972、bits=[161,189]）；`rdkit_pharm2d_order_triangle` 移植官方 Utils.py 的 OrderTriangle（含官方 doctest）与 GetPossibleScaffolds 三角不等式剪枝。教学级近似：HA 氢键受体的原子智能化为教学规则
+- **MolFragmentToSmiles 子结构 SMILES** | `rdkit.Chem.MolFragmentToSmiles` | `rdkit_canonical.mbt` 的 `rdkit_mol_fragment_to_smiles`：子图诱导规范输出（两端都在子集内的键保留）、越界索引返回 None、空选择返回空串。教学级声明：canonical 排序用项目自有 Morgan 序（氧优先）而非官方 canonical ranking
+- **USR/USRCAT 形状描述符** | `rdkit.Chem.rdMolDescriptors`（USRDescriptor.cpp） | `rdkit_usr.mbt` + `rdkit_3d_align.mbt`：官方 USR 12 维（Ballester & Richards 2007——参考点链 centroid → closest-to-centroid → farthest-from-centroid → farthest-from-farthest，每分布 (mean, std, cbrt-skewness) 三矩；本实现此前参考点序列与矩定义均有偏差，本轮按官方源码重写 `rdkit_usr_descriptors`）+ `rdkit_usrcat_descriptors`（官方 USRCAT 60 维 = 12×(4 SMARTS 组+1)：全原子 + hydrophobic/aromatic/acceptor/donor，药效团段复用全分子参考点；返回 atomIds 分组）+ `rdkit_usr_score`（官方 calcUSRScore：1/(1+Σ w_k·mean|Δ|) 曼哈顿差）。测试锚：3 原子直线几何 12 维经独立 Python 逐位仲裁。教学级声明：药效团分组用符号/邻域规则近似官方 SMARTS、原子数 <3 返回 None（官方 raise）
+- **rdScaffoldNetwork 骨架网络** | `rdkit.Chem.Scaffolds.rdScaffoldNetwork` | `rdkit_scaffold_network.mbt` 的 `rdkit_create_scaffold_network`/`rdkit_update_scaffold_network`：官方 ScaffoldNetwork.cpp 算法精确复刻——flatten→MurckoDecompose 剪枝（环原子 ∪ 环间最短路径 ∪ 双键相连终端原子，羰基 O 存活）→ Initialize/Generic/GenericBond 边 → 键切断 BFS（内置规则 = 环原子-任意非 dummy 非环单键、[:1] 环原子端为第一产物；异原子切断规则**替换**而非叠加内置规则）→ Fragment/RemoveAttachment 边；counts 逐次遇到 +1、molCounts 按分子触点 +1；官方 testScaffoldNetwork.py 全部数值锚逐位命中（12/13、7/7、9/8→12/13 增量、19/23、5/4、11/10、5/7）。教学级声明：切断规则用异原子元素表替代 reaction SMARTS、generic 芳 dummy 用专用符号区分 Generic/GenericBond、节点串为教学 canonical（同构同串保证去重）
+- **Murcko 扩展与 Bemis-Murcko 分解** | `rdkit.Chem.Scaffolds.MurckoScaffold` | `mol_scaffold.mbt` 追加：`murcko_scaffold_smiles`（官方 MurckoScaffoldSmiles 形态，Cc1ccccc1→c1ccccc1 官方 doctest 命中）、`murcko_make_scaffold_generic`（官方 MakeScaffoldGeneric——全原子改 C/键改单/去芳性电荷手性，苯与吡啶均 →C1CCCCC1 官方 doctest 命中）、`bemis_murcko_smiles`（Bemis & Murcko 1996 论文语义 framework + sidechain 分解）。教学级声明：官方 master 已移除 GetBemisMurckoSmiles（连带 ReplaceSidechains），按论文语义实现；教学 SMILES 解析器对环闭合于 bracket 原子（[NH2+]/[nH]）的分子暂不支持，相关官方 doctest 案例未纳入
 
 ---
 
@@ -820,11 +837,11 @@ MD 轨迹分析另提供与 MDAnalysis 的 Python 对拍基准：`test/python/md
 | **GWAS 可视化** | qqman / CMplot | `gwas_plot.mbt`：Manhattan（染色体交替着色散点、全基因组显著/suggestive 双线）、QQ plot（观测 vs 期望 -log10 p 分位数配对 + 置信带）、λGC 膨胀因子（χ²median/0.4549）与解读文案、内嵌 SVG 渲染（`gwas_manhattan_svg`/`gwas_qq_svg`）输出独立可打开 .svg |
 | **融合基因 caller** | STAR-Fusion / Arriba | `fusion.mbt`：SAM SA 标签 split-read 断点提取（pos + CIGAR M/D 段和近似断点）、(chromA, chromB) 有序对内断点邻近聚类（bp 容差）、支持读数阈值候选判定、同链 read-through 过滤、`fusion_write_tsv`/`fusion_write_bedpe` 输出与 bedpe.mbt 闭环 |
 | **FBA 代谢通量平衡** | cobrapy (cobra-lite) | `fba_lite.mbt`：化学计量模型（S 矩阵 + 反应上下界）、稳态约束 S·v=0 下最大化 biomass、两阶段单纯形 LP 求解（Bland 规则防循环、双向反应 v=base+x⁺−x⁻ 非负拆分）、`fba_knockout`/`fba_knockout_screen` 基因敲除表型筛查、模型 JSON 交换格式 IO |
-| **COBRApy 对象模型 v2** | cobrapy core（Model/Reaction/Metabolite/Gene） | `cobra3_core.mbt`：Metabolite（formula/charge/compartment/annotation）、Gene、结构化 GPR（And/Or/Gene 的解析/求值/化简/敲除语义）、Reaction（Map 计量/subsystem/annotation）、Model（by-id 索引、增删、快照撤销、medium、质量平衡、与 `fba_lite` 互转） |
+| **COBRApy 对象模型 v2** | cobrapy core（Model/Reaction/Metabolite/Gene） | `cobra3_core.mbt`：Metabolite（formula/charge/compartment/annotation）、Gene、结构化 GPR（And/Or/Gene 的解析/求值/化简/敲除语义）、Reaction（Map 计量/subsystem/annotation）、Model（by-id 索引、增删、快照撤销、medium、质量平衡、与 `fba_lite` 互转——`cobra3_from_fba_model_with_gpr` 经 GPR sidecar 往返保留 AND/嵌套结构，sidecar 缺失回退单层 OR） |
 | **精确对偶 LP / MILP / QP** | cobrapy + optlang（GLPK/Gurobi 接口语义） | `cobra3_solver.mbt`：两阶段单纯形（Phase-1 人工基清理 + Bland 规则）返回**精确对偶** shadow price/reduced cost；分支定界 MILP；增广拉格朗日 + 坐标下降 QP（MOMA L2） |
-| **通量分析与设计** | cobrapy `flux_analysis` | `cobra3_flux.mbt` / `cobra3_design.mbt`：FBA/pFBA/FVA（`fraction_of_optimum` 真正生效）/GPR 布尔敲除/linear+quadratic MOMA/ROOM（MILP）/geometric FBA（QP）、gapfill（MILP 最小补反应）/minimal_medium（MILP 最小开放交换）/production envelope/MCS-lite/通量采样（hit-and-run）+ sample_flux + R-hat/Geweke/ESS/FastCC/loopless-lite |
+| **通量分析与设计** | cobrapy `flux_analysis` | `cobra3_flux.mbt` / `cobra3_design.mbt`：FBA/pFBA/FVA（`fraction_of_optimum` 真正生效）/GPR 布尔敲除/linear+quadratic MOMA/ROOM（MILP）/geometric FBA（QP）、gapfill（MILP 最小补反应）/minimal_medium（MILP 最小开放交换）/production envelope/MCS-lite/通量采样（hit-and-run）+ sample_flux + R-hat/Geweke/ESS/FastCC/loopless-lite；MCS MILP 对偶/Farkas 双证书的 big_m 触顶迭代放大（各轮取最小基数最优、size 持平即停）；官方 OptGP 采样器对齐 `cobra3_optgp_sample`（FVA warmup 点集 + 冗余方向去除 + artificial centering 增量更新 + thinning 间隔 + 越界/卡住重置）与 `cobra3_sample_validate`（官方 v/l/u/e 校验码） |
 | **FBC v2 / JSON / YAML / TSV IO** | cobrapy `io.sbml` / `io.json` / `io.yaml` | `cobra3_sbml.mbt` / `cobra3_json.mbt`：SBML L3V2 + FBC v2（fluxBounds、geneProduct、GPR、objective、化学式/电荷）读写；模型 JSON/YAML/TSV 往返；JSON 递归解析器 |
-| **模型分析与生态扩展** | cobrapy `analysis` + iMAT/GIMME/CORDA/OptKnock 生态 | `cobra3_analysis.mbt` / `cobra3_eco.mbt`：通量耦合（fully/partial/directional）、相平面、模型/反应/代谢物摘要、敏感性、模型差异；EFM 枚举、iMAT、GIMME、CORDA-lite、GrowMatch-lite、OptKnock-lite、群落 FBA、热力学约束 FBA |
+| **模型分析与生态扩展** | cobrapy `analysis` + iMAT/GIMME/CORDA/OptKnock 生态 | `cobra3_analysis.mbt` / `cobra3_eco.mbt` / `cobra3_efm_dd.mbt`：通量耦合（fully/partial/directional）、相平面、模型/反应/代谢物摘要、敏感性、模型差异；EFM 枚举（基子集启发式 + `cobra3_elementary_flux_modes_dd` DD 极射线精确枚举：Fukuda-Prodon 双描述法逐行切割 + 组合邻接检验，对齐 efmtool 的方向锥语义）、iMAT、GIMME、CORDA-lite、GrowMatch-lite、OptKnock-lite（枚举 + 单层 MILP）、OptCouple（单层 MILP + `cobra3_optcouple_strict` 生长最优面严格判定）、群落 FBA、热力学约束 FBA |
 | **3D 基因组建模** | ShRec3D / 3DMax | `genome3d.mbt`：Hi-C 接触矩阵倒数变换距离（d=1/contact，零接触取 d_max）、经典 MDS（距离平方双中心化 B=−0.5·J·D²·J + Jacobi 特征分解取前 3 维 X=V·Λ^0.5）、应力质量评估（恢复距离与目标距离 Pearson 相关）、`Genome3dModel::to_pdb` ATOM 记录输出与结构栈（tm_score/cealign/dssp）闭环 |
 
 ### 单细胞 / NGS 预处理进阶（第五阶段 G1-G6）
@@ -868,7 +885,12 @@ MD 轨迹分析另提供与 MDAnalysis 的 Python 对拍基准：`test/python/md
 | **QTL-seq / BSA 混池分离定位** | QTL-seq / MutMap | `qtlseq.mbt`：双混池（突变体池 + 野生型池）VCF 逐双等位 SNP 位点 SNP-index（alt AD/(ref AD+alt AD)，FORMAT AD 解析含 vcf.mbt 整串拆分适配、深度过滤）、ΔSNP-index = mut − wt、滑动窗口聚合（固定网格 1-based 闭区间）、候选区间调用（\|ΔSNP-index\| ≥ 阈值的连续窗口合并、峰值方向标记 mutant/wt 富集）、MutMap 单池模式（wt_index 恒 0 即 mutant SNP-index 自身）、逐窗 TSV 与候选区间 BED（0-based 半开）与 JSON 导出 |
 | **circRNA 检测(反向剪接)** | find_circ / CIRI / CircExplorer | `circrna.mbt`：从 SAM split-read 检测环状 RNA——主定位 + 标准 SA 补充标签解析，BSJ（反向剪接）读段判定为 SA 定位整体位于主定位上游（读段跨 junction 后基因组坐标倒退，线性融合/剪接为正向不计）、circRNA 坐标 = [SA 起点, 主定位终点)（0-based 半开，BSJ 断点 = (主终点, SA 起点)）、同断点簇聚合为 BSJ 支持数、最小支持/最小环长过滤、链方向（主与 SA 链一致标链否则 "."）、secondary/supplementary 双计防护、find_circ 风格 TSV（circ_name 命名）与 JSON 导出；已知简化：不做 CIRI 穷举种子扩展（仅 SA split-read）、不区分 Alu 介导环 |
 | **蛋白-配体对接(Vina-lite 刚体)** | AutoDock Vina / rDock | `docking.mbt`：刚体对接（诚实定位：构象搜索为口袋内平移格点穷举 × 均匀欧拉角旋转网格 Z-Y-Z 矩阵，无可旋转键扭转；Vina 为遗传算法 + 柔性键）——口袋检测（参考中心邻域收集或 3Å 格点 8Å 邻域原子密度峰值）、打分 = LJ 12-6（元素参数表 σ/ε 组合规则）+ Coulomb（k_e = 332.0637，电荷可选）+ 硬冲突惩罚（r < 0.65σ 时 +100 模拟 repulsion，12Å 长程截断）、配体质心放置与能量升序 top-k 姿势排名、PDBQT 风格姿势输出与 JSON 导出；已知简化：打分为物理势而非 Vina 经验项（gauss/hydrophobic/hbond） |
+| **打分可视化 + 结合口袋检测(fpocket 类)** | fpocket / LIGSITE | `docking_pocket.mbt`：补齐 Vina-lite 缺失的打分可视化与 fpocket 类口袋检测——**打分分解**（`docking_score_breakdown` 与 `docking_score` 逐对同语义：LJ 吸引/排斥/静电/冲突四项 + 逐对贡献表 + 12Å 接触对数，守恒不变量 Σpair = total）、**逐残基归属**（`docking_score_per_residue` labels 平行数组 → 残基名/编号/净贡献/接触数，按残基排序）、**打分 SVG 三件套**（四项能量条形图、逐残基贡献发散着色 CA 投影图 蓝吸引→白→红排斥 + 色条图例、top-k 姿势能量谱折线）、**fpocket 类口袋检测**（`docking_detect_pockets`：每原子 kNN 池三元组四面体外接球 α 球（3×3 Cramer 求解 + 半径 1.2-7Å 过滤 + r−tol 空性判定 + 0.1Å 网格去重）→ 距离阈值 union-find 聚类 → 表征（质心中心、α 球并集格点体积、非极性 α 球占比、α 球 4Å 邻域残基归属、启发式排序分 volume×(1+nonpolar)、score 降序 rank））、**口袋叠加 SVG**（受体灰点 + 各口袋 α 球按排名着色描边圆 + 图例）；诚实声明：α 球为 kNN 局部近似（fpocket 用 Qhull 精确 Delaunay），排序分为启发式而非 fpocket SVM druggability，筛查/教学级 |
+| **序列设计 / 突变效应预测(ESM zero-shot)** | ESM-1v / ESM-2 (Meier et al. 2021) | `esm_design.mbt`：蛋白质语言模型驱动的突变效应预测与序列设计——**注入式 token 打分器**（`EsmTokenScorer.logits(seq, pos)` 返回 20 AA log-prob，0-based 位置；真实 ESM 推理由宿主提供，模块负责解析/聚合/可视化，离线可测）、**zero-shot 打分**（`esm_zero_shot_score` / `esm_marginal_scores`：Masked-Marginal（掩码前向，论文推荐默认）与 WildType-Marginal 双策略，分数 = log p(mut) − log p(wt)，位点越界/WT 不匹配/非标准残基校验）、**饱和突变扫描**（`esm_saturate`：全位点或子集 × 20 AA 枚举 → `EsmSaturationMatrix`（zero-shot 化行，WT 基线 0），`score_at`/`row`/`summarize` 逐位 best/worst/mean、`top_variants`/`bottom_variants` 排名、`esm_gain_variants`/`esm_deleterious_variants` 热区提取）、**BLOSUM62 代理打分器**（`esm_blosum_proxy_scorer`：BLOSUM half-bit 语义 logits，无 PLM 环境的管道验证，仅 WildTypeMarginal 下语义正确）、**SVG**（饱和矩阵热图 20 AA 行 × 位点列发散色标 红有害→白→蓝有利 + AA/位点标尺、单位点 profile 条形图 WT 标注）；诚实声明：模块不做真实 PLM 推理（打分分辨率与 ESM 无可比性），代理打分器非 PLM，筛查/教学级 |
 | **进化约束打分(GERP/phastCons-lite 计算端)** | GERP++ / phastCons / phyloP | `conservation_scores.mbt`：从 MSA 计算逐列约束打分（补全 genomic_scores.mbt"只存不算"的计算端）——GERP-lite 拒绝打分 RS = tree_length × (1 − H_obs/ln4)（熵代理，诚实声明：GERP++ 为中性树似然差；保守列满分、可变列趋零、gap/N 排除与 min_effective 过滤）、phastCons-lite 保守后验（发射对数似然比：conserved 中心模型 p_keep=0.95 vs 均匀中性，logistic 压缩 0-1）、两状态 Viterbi 解码保守区段（固定转移概率 + 逐位后验均值）、GenomicScores 容器写入闭环（`conservation_to_gscores` + score_at/range_score 检索）、TSV/JSON 导出 |
+| **Web/API 服务化(传输无关 HTTP)** | FastAPI / Flask 服务化惯例（原生 Biotite 缺失） | `web_api.mbt`：结构解析/比对/可视化封装成 HTTP 服务——**传输无关核心**（`web_parse_request` 原始请求文本解析（request line + headers trim + query URL 解码 UTF-8 感知 + body）、`web_render_response` 响应构造、`handle_raw` 字节进字节出为宿主接入点，真实 socket/WASM host 由宿主桥接，与注入式 fetch 客户端惯例互为镜像）、**BioApiServer 内存服务**（结构库 ID 引用 s1/s2... + 轨迹库 t1...、`register_route` 自定义端点、`/a/{id}/b` 通配路由 + 404/405 语义）、**解析域端点**（POST /api/structures 上传 PDB → 摘要 JSON（atoms/residues/chains/mean_bfactor）、GET 列表/单个、GET .../sequence FASTA、DELETE）、**比对域端点**（POST /api/align/tm?ref&mob TM-align JSON、GET /api/align/matrix?ids 批量 TM 矩阵、GET /api/search?query&k top-k 近邻、GET /api/clusters?cutoff 折叠聚类）、**可视化域端点**（GET /api/viz/{id}/ca.svg CA 投影、/api/viz/align.svg 对齐距离 profile、/api/clusters.svg 聚类热图、/api/search.svg 检索条形图，image/svg+xml）、**轨迹域端点**（POST /api/trajectories 多帧 PDB（`>>>>` 分隔）→ GET .../{id}/rmsf.svg / pca.json（含 cosine content）/ fel.svg，复用 flexibility_analysis）；错误统一 JSON {"error":...}；诚实声明：HTTP/1.1 教学级子集（无 chunked/gzip/TLS/并发/鉴权/持久化，内存态重启即失）、CA 提取与 TM-align O(n²) 教学级成本、多帧为自定义分隔格式、筛查/教学/原型级 |
+| **格式互操作: mmCIF 字典校验 + PDB 验证 + 查看器导出** | wwPDB validation / mmCIF dictionary / PyMOL / ChimeraX | `structure_interop.mbt`：格式与互操作三件套——**mmCIF 字典校验**（`sti_cif_validate_dictionary`/`sti_cif_validate_block`：教学级 mmCIF 词典白名单子集——loop 列数一致性、_atom_site 必填 item（group_PDB/id/type_symbol/label_atom_id/label_comp_id/Cartn_xyz/occupancy/B_iso 等 15 项）、数值/值域规则（occupancy ∈ [0,1]、B_iso ≥ 0、group_PDB ∈ {ATOM,HETATM}、非数值 error）、未知 category 警告 + issue 列表（error/warning 分级）与 wwPDB 风格文本报告）、**PDB 验证报告**（`sti_pdb_validate`：格式/完整性层 8 项检查——坐标有限性（NaN/超界）、occupancy 范围、B 因子范围（负 error/>500 警告）、元素字段、标准残基主链原子完整性（CA-only 轨迹自动跳过，含 N/C/O 才检查）、残基编号顺序、未知残基白名单、原子间距冲突复用 structure_validate.detect_clashes → `sti_pdb_report_text`）、**查看器脚本导出**（`sti_export_pymol`(.pml)/`sti_export_chimerax`(.cxc)：load/open + 样式枚举（Cartoon/Sticks/Surface/BallStick）+ 着色枚举（Spectrum/ByChain/ByElement/Single）+ 残基高亮（`sti_merge_resi_ranges` 连续区段自动合并 "5-7,12"）+ 对象名清洗 + 统计注释头）；诚实声明：mmCIF 词典为教学级白名单子集（非官方 mmcif.4.x 万余 item）、PDB 验证不含 RSRZ/进阶几何指标、冲突检测 O(n²) 建议 ≤2000 原子、导出命令为教学级近似映射、筛查/教学/原型级 |
+| **缓存与批量管线: 本地索引 + 断点续跑 + 并发下载** | BiocFileCache / snakemake 类管线惯例（原生 Biotite 缺失） | `structure_pipeline.mbt`：批量结构获取管线三件套——**注入式文件系统**（`StpFileSystem`：list_dir/read_file/write_file/file_size/file_mtime 回调集，宿主桥接真实 fs，`stp_mem_fs` 内存实现离线可测，与 fetch~ 注入惯例互为镜像）、**本地结构库索引**（`StpLocalStructureIndex.scan` 目录扫描：扩展名过滤 .pdb/.cif、文件名去扩展名得结构 ID、元数据（大小/mtime/ATOM 行计数，PDB 与 mmCIF 数据行通用）、**增量刷新**（mtime+size 变化重读、消失文件移除）→ `get`/`list`/`stats` 检索与 `load_file` 衔接 parse_pdb/parse_mmcif）、**断点续跑**（`StpBatchJournal`：任务状态机 pending/running/done/failed + attempts + error（TSV 明文持久化 `save_text`/`load_text` + fs 落盘恢复，error 内 tab/换行清洗，空 error 不覆盖历史失败原因），`pending` 恢复后跳过已完成项）、**并发下载**（`stp_batch_download`：wave 调度器每 wave `concurrency` 个任务交错推进 + journal 联动（跳过 done、`retry_failed` 失败重试、`journal_path` 每 wave 落盘断点）+ 逐任务 outcome 报告 done/failed/skipped）；诚实声明：MoonBit 无原生线程/async——并发为 wave 划分调度抽象（真并行取决于宿主注入 fetch 是否异步，调度语义确定性可测）、fs 注入无原子写/锁/路径安全（崩溃恢复依赖每 wave journal 落盘）、元数据仅数 ATOM/HETATM 行不解析 header、.gz 不在默认扫描范围、journal 为无版本 TSV、筛查/教学/原型级 |
 
 ## 架构设计
 
@@ -876,8 +898,8 @@ MD 轨迹分析另提供与 MDAnalysis 的 Python 对拍基准：`test/python/md
 
 ```
 IvanAXu/BioSeqs/
-├── moon.mod                          # 模块配置 (name="IvanAXu/BioSeqs", version=0.1.16)
-├── src/                              # 源代码（1350 个 .mbt 模块）
+├── moon.mod                          # 模块配置 (name="IvanAXu/BioSeqs", version=0.1.17)
+├── src/                              # 源代码（1439 个 .mbt 模块）
 │   ├── seq.mbt                       # Bio.Seq 序列对象
 │   ├── seqio.mbt / fasta_io.mbt / ... # 序列 I/O（30+ 种格式）
 │   ├── alignment.mbt / align_*.mbt   # 比对算法 + 20+ 种比对格式严格 API
@@ -897,11 +919,11 @@ IvanAXu/BioSeqs/
 │   ├── umi.mbt / codon_optimizer.mbt / read_simulator.mbt / variant_benchmark.mbt / phylo_clock.mbt / kraken_lite.mbt # 第五、六阶段: UMI/密码子优化/读段模拟/变异检出基准/分子钟/宏基因组丰度
 │   ├── phase_lite.mbt / assembly_graph.mbt / gvcf.mbt / pedigree_qc.mbt / gwas_regression.mbt # 第七阶段: VCF 定相 / 组装图简化与抛光 / gVCF 联合分型 / 家系一致性 QC / GWAS 回归闭环
 │   ├── mutect_lite.mbt / bam_postprocess.mbt / transcript_assembly.mbt / methylation_caller.mbt / foldx_lite.mbt / vg_lite.mbt # 第八阶段: 体细胞变异检出(Mutect2 LOD) / BAM 后处理(fixmate/markdup/BQSR) / 转录本组装(剪接图流) / 甲基化调用器(Bismark extractor) / 蛋白稳定性 ΔΔG(FoldX-lite) / 泛基因组变异图分型(vg-lite)
-│   ├── acmg.mbt / qtlseq.mbt / circrna.mbt / docking.mbt / conservation_scores.mbt # 第九阶段: ACMG 2015 临床致病性自动化分级 + ClinVar 摄取 / QTL-seq 混池分离定位(SNP-index) / circRNA 检测(反向剪接 BSJ) / 蛋白-配体刚体对接(Vina-lite) / 进化约束打分(GERP/phastCons-lite)
+│   ├── acmg.mbt / qtlseq.mbt / circrna.mbt / docking.mbt / docking_pocket.mbt / esm_design.mbt / conservation_scores.mbt / structure_search.mbt / flexibility_analysis.mbt / web_api.mbt / structure_interop.mbt / structure_pipeline.mbt # 第九阶段: ACMG 2015 临床致病性自动化分级 + ClinVar 摄取 / QTL-seq 混池分离定位(SNP-index) / circRNA 检测(反向剪接 BSJ) / 蛋白-配体刚体对接(Vina-lite) / 打分分解可视化+fpocket 类口袋检测 / ESM zero-shot 突变效应打分+饱和突变扫描 / 进化约束打分(GERP/phastCons-lite) / 结构聚类与检索(TM-align 批量叠合+折叠聚类+近邻搜索) / 轨迹柔性分析(对齐 RMSF+PCA+FEL 自由能景观) / Web/API 服务化(传输无关 HTTP+REST 端点) / 格式互操作(mmCIF 字典校验+PDB 验证+PyMOL/ChimeraX 导出) / 缓存与批量管线(本地结构库索引+断点续跑+并发下载)
 │   ├── hla_typing.mbt / sv_caller.mbt # 第十阶段 K 系列: HLA 分型(NGS 读取水平) / 长读长 SV 检测(CIGAR + SA tag)
 │   ├── statistics.mbt / kmeans.mbt / hmm.mbt / neural_network.mbt / ... # ML 与统计
 │   └── utils.mbt / data.mbt / ...    # 通用工具与常量
-├── examples/                         # 示例程序（564 个演示 demo）
+├── examples/                         # 示例程序（585 个演示 demo）
 │   ├── basic_seq/                    # 基础序列操作
 │   ├── seqcode_demo/ / seq_utils_demo/ # SeqUtils 序列工具（gc_fraction/GC123/nt_search/六框翻译/seq3/seq1）
 │   ├── codon_utils_demo/               # CodonUtils 密码子分析（NCBI 27 表/GC123/六框翻译/CAI/Nc Wright 1990/表元数据）
@@ -959,11 +981,11 @@ IvanAXu/BioSeqs/
 │   ├── umi_demo/ / codon_optimizer_demo/ / read_simulator_demo/ / variant_benchmark_demo/ / treetime_demo/ / kraken_lite_demo/ # 第五、六阶段（UMI/密码子优化/读段模拟/变异检出基准/分子钟/TreeTime/宏基因组丰度）
 │   ├── phase_demo/ / assembly_graph_demo/ / gvcf_demo/ / pedigree_qc_demo/ / gwas_regression_demo/ # 第七阶段（读段定相；组装图简化与抛光；gVCF 联合分型；家系一致性 QC；GWAS 回归闭环）
 │   ├── mutect_lite_demo/ / bam_postprocess_demo/ / transcript_assembly_demo/ / methylation_caller_demo/ / foldx_lite_demo/ / vg_lite_demo/ # 第八阶段（体细胞变异检出：LOD/过滤/TMB/VCF/突变签名闭环；BAM 后处理：fixmate/markdup/BQSR 链；转录本组装：junction/贪心流/GTF/FPKM 闭环；甲基化调用：转化读段→逐位点计数→bsseq 统计链闭环；蛋白稳定性：单点 ΔΔG→饱和扫描→文库排名闭环；变异图分型：VCF→图→路径→GT 闭环）
-│   ├── acmg_demo/ / qtlseq_demo/ / circrna_demo/ / docking_demo/ / conservation_demo/ # 第九阶段（临床变异解读：ClinVar 摄取→证据推导→五级分类→报告闭环；QTL-seq 定位：双池 SNP-index→ΔSNP-index 滑窗→候选区间 BED 闭环；circRNA 检测：BSJ split-read→聚合过滤→circRNA 记录闭环；蛋白对接：口袋检测→构象枚举→能量排名→姿势输出闭环；约束打分：MSA→GERP-lite→后验→保守区段→打分容器闭环）
+│   ├── acmg_demo/ / qtlseq_demo/ / circrna_demo/ / docking_demo/ / docking_pocket_demo/ / esm_design_demo/ / conservation_demo/ / structure_search_demo/ / flexibility_analysis_demo/ / web_api_demo/ / structure_interop_demo/ / structure_pipeline_demo/ # 第九阶段（临床变异解读：ClinVar 摄取→证据推导→五级分类→报告闭环；QTL-seq 定位：双池 SNP-index→ΔSNP-index 滑窗→候选区间 BED 闭环；circRNA 检测：BSJ split-read→聚合过滤→circRNA 记录闭环；蛋白对接：口袋检测→构象枚举→能量排名→姿势输出闭环；口袋+打分：打分分解→逐残基归属→α 球口袋→SVG 可视化闭环；序列设计：zero-shot 打分→饱和扫描→top/热区→SVG 闭环；约束打分：MSA→GERP-lite→后验→保守区段→打分容器闭环；结构检索：TM 批量矩阵→折叠聚类→近邻 top-k→SVG 闭环；柔性分析：对齐 RMSF→柔性段→B-factor 验证→PCA→FEL 双盆地→SVG 闭环；Web/API：上传→解析→比对→检索→SVG→轨迹→自定义端点闭环；互操作：mmCIF 校验→PDB 验证报告→.pml/.cxc 导出闭环；批量管线：下载→断点续跑→本地索引→增量刷新→加载闭环）
 │   ├── hla_typing_demo/ / sv_caller_demo/ # 第十阶段 K 系列（HLA 分型：参考序列库→读取比对→GL String 闭环；SV 检测：CIGAR/SA tag→DEL/INS/DUP/INV/BND→深度置信度闭环）
 │   └── ... （更多 examples/*_demo/）
 ├── test/
-│   ├── moonbit/                      # MoonBit 单元测试（986 个测试文件，18464 用例）
+│   ├── moonbit/                      # MoonBit 单元测试（1044 个测试文件，19249 用例）
 │   │   ├── bio_seq_test.mbt / seqio_wb_test.mbt / ...
 │   │   ├── alignment_test.mbt / pdb_test.mbt / phylo_test.mbt / ...
 │   │   ├── deseq2_test.mbt / rankprod_test.mbt / seurat_test.mbt / scran_test.mbt / ...
@@ -1000,7 +1022,7 @@ IvanAXu/BioSeqs/
 
 ```bash
 moon build                                              # ✅ 成功
-moon test                                               # ✅ 18464 个测试全部通过（test/moonbit 包）
+moon test                                               # ✅ 19249 个测试全部通过（test/moonbit 包）
 ```
 
 ---
@@ -1035,7 +1057,7 @@ moon test                                               # ✅ 18464 个测试全
 ```bash
 moon build                              # 构建项目（默认 wasm-gc）
 moon build --target native              # 指定后端构建
-moon test                               # 运行全部测试 (18464 个测试用例，test/moonbit 包)
+moon test                               # 运行全部测试 (19249 个测试用例，test/moonbit 包)
 moon test --target native               # 指定后端运行测试
 ```
 
@@ -1087,6 +1109,7 @@ GitHub Actions 的 `ubuntu-latest` runner 默认栈空间充足，仍建议在�
 |---|---|---|
 | structure.AtomArray/BondList | 完整 | Substructure 视图已提供（坐标写透父 AtomArray，可 filter/to_atom_array）；BondList 已用惰性 CSR 邻接（get_neighbors/are_bonded 为 O(degree)） |
 | structure.superimpose/sasa/filter/CellList | 完整 | 同序原子对叠合；SASA 需显式点数/探针 |
+| structure.rings / hbond / info.radii | 完整（R13 官方语义） | rings：find_aromatic_rings（芳香键子图 AROMATIC/AROMATIC_SINGLE/DOUBLE/TRIPLE 四型的最小环基——networkx minimum_cycle_basis 贪心 + GF(2) 边位集线性无关贪心）+ find_stacking_interactions（三条件：质心距²<6.5²、平面角 0/π₂ 容差 30°、lateral shift 档位组合）+ find_pi_cation_interactions（charge>0、距<5.0、法向-质心向量角 30°）+ PiStacking PARALLEL/PERPENDICULAR；hbond：Baker-Hubbard（D-H..A 角>120° 且 H..A 距≤2.5Å、BondList 双向 H 关联最高 donor 索引胜出、selection 三段分解+7 组合、AtomArray/Stack 双版 triplets+mask+hbond_frequency；periodic 不移植、无 BondList 距离回退不移植）；info.radii：vdw_radius_protor（ProtOr (元素,价态,H 数) 组表逐字含 BR 1.85 官方值、CCD 子集 20 标准氨基酸+HOH 键表〔RCSB chem_comp_bond，官方 setup_ccd.py 同源数据〕、元素 CCD+官方 _guess_element 回退、氢原子/未知原子/无 ProtOr 组→None）+ bond_type（(value_order,aromatic_flag) 七型映射双向查询）；BondType 补 AROMATIC_SINGLE/DOUBLE/TRIPLE 三变体 |
 | structure.annotate_sse / DSSP | 部分 | 已提供 Biotite 风格 `annotate_sse`（逐残基 a/b/c）；`AtomArray::annotate_sse` 保留 PseaResult(H/E/C)；DSSP 需 Chain |
 | structure.io pdb/mmcif/bcif/dcd/mol | 完整（内存） | PDB 已支持 CONECT 读写（按键对出现次数区分单/双/三键）；mmCIF 写回 _entry/_entity/_pdbx_poly_seq_scheme/_atom_site（含 auth_seq_id/asym/atom、ins_code）及 _cell/_symmetry；无文件句柄 |
 | structure.io mmtf / npz | 部分 | NPZ 读 STORED/DEFLATE/ZIP64（≤2GB）、写 DEFLATE（≤65505 字节真 LZ77+Huffman 压缩，更大或不可压缩回退 STORED），coords/注解/box 往返，Fortran 顺序重排、i8/u8 完整 64 位、hetero/ins_code/atom_id 往返；MMTF 支持 MessagePack 二进制读写（codec 1–5、RLE+delta、坐标 ×1000；写出对相同残基类型做 groupList 去重、bFactor/occupancy 列表写出并读回） |
@@ -1116,3 +1139,114 @@ BioSeqs 的 `bf_*` 区间层主要入口：
 - 兼容别名：`bf_to_bed`、`bf_to_ucsc_colorstring`、`bf_select_mask`/`bf_select_indices`/`bf_select_labels`、`bf_is_bedframe`/`bf_is_covering`/`bf_is_tiling`/`bf_is_chrom_dtype`、`bf_from_dict`/`bf_from_any`、`bf_overlap_intervals_outer`、`bf_parse_region`
 - 歧义提示：`bf_schema_candidates_for_width`、`bf_schema_width_ambiguous`
 - 性能门槛：`moon run cmd/bench --target native -- --gate`（Bioframe 阈值 FAIL 时非零退出，CI 已接入）
+
+## Squidpy 空间组学 API
+
+BioSeqs 的 `sq_*` 空间组学层主要入口（squidpy 1.8 官方语义教学级对齐）：
+
+- 空间邻域图：`sq_gr_spatial_neighbors`（`Knn(k)`/`Radius(r)`/`Delaunay` 三模式，`set_diag`/`with_distances`；Delaunay 为暴力空圆判定教学级）
+- 中心性：`sq_gr_degree_centrality`、`sq_gr_closeness_centrality`（Wasserman-Faust）、`sq_gr_betweenness_centrality`（Brandes）、`sq_gr_clustering_coefficient`、`sq_gr_centrality_scores`（per cluster 平均）
+- 邻域富集：`sq_gr_interaction_matrix`、`sq_gr_nhood_enrichment`（置换 z-score，LCG 确定性种子对齐官方 seed=42）
+- 共现：`sq_gr_co_occurrence`（`_find_min_max` 距离支撑 + `_occur_prob` 条件概率，除零/NaN 归 0；`SqCoInt(n)`/`SqCoVals([...])` 两种 interval）
+- Ripley：`sq_gr_ripley`（F/G/L 三模式，凸包面积 + PPP 拒绝采样 + `min(p, 1-p)` 折叠 p 值）
+- 空间自相关：`sq_gr_spatial_autocorr`（Moran's I / Geary's C，行归一化 `transformation`、Cliff & Ord 解析方差 `pval_norm`、置换 `pval_sim`/`pval_z_sim`/`var_sim`、`sq_gr_fdr_bh` 多重校正）
+- 图像：`sq_im_image`、`sq_im_calculate_image_features`（summary/histogram/texture 三族，GLCM Haralick 教学级）、`sq_im_segment`（阈值连通域分割，官方 Cellpose/StarDist 教学级近似声明）
+
+## Muon 多模态 API
+
+BioSeqs 的 `muon_*` 多模态层主要入口（muon main 官方源码对齐）：
+
+- 蛋白：`muon_dsb_normalize`（DSB：log+背景扣除+standardize+GMM 去噪（1-D 2 分量 EM 教学级）+isotype PCA 白化回归+分位截断）、`muon_clr`（seurat/stoeckius/standard 三 flavor，axis=0/1）
+- ATAC：`muon_atac_tfidf`（TF-IDF，log_tf/log_idf/log_tfidf 互斥校验，NaN→0）、`muon_atac_binarize`、`muon_atac_count_fragments`（10x fragments↔peak 重叠计数）、`muon_atac_fragment_lengths`、`muon_atac_nucleosome_signal`（mono/free 片段比）、`muon_atac_tss_enrichment`（±2000bp 中心/侧翼富集）
+- 多视图因子：`muon_mofa_fit`（MOFA 教学级确定性 EM：ARD 先验 + 每 view 噪声方差 + 方差解释率；官方 mofapy2 为 SVI，教学级声明）
+
+## cclib 量子化学解析 API
+
+BioSeqs 的 `cclib_*` 量子化学层主要入口（cclib master 官方语义对齐）：
+
+- 数据模型：`cclib_data_new`/`cclib_data_set_attributes`（natom 由 atomnos 派生）、`cclib_symbol`/`cclib_atomic_number`（Z 1..36）
+- 日志解析：`cclib_gaussian_parse`（SCF Done/Standard orientation/Mulliken/Frequencies/IR Inten/MO energies/Zero-point correction）、`cclib_orca_parse`（FINAL SINGLE POINT ENERGY/CARTESIAN COORDINATES/MULLIKEN POPULATIONS）、`cclib_psi4_parse`（:: Total energy/Geometry/Mulliken Charges；psi4 教学级近似声明）
+- 核性质：`cclib_nuclear_stoichiometry`（Hill 体系）、`cclib_nuclear_repulsion_energy`（Å→bohr，eV）、`cclib_nuclear_center_of_mass`、`cclib_nuclear_moment_of_inertia`、`cclib_nuclear_principal_moments`（Jacobi 特征分解，g_cm_2 单位换算）、`cclib_nuclear_rotational_constants`（GHz/cm^-1；最丰同位素质量表 Z 1..20，其余需传 atommasses）
+- 热化学与输出：`cclib_thermo_zero_point_energy`（cm^-1→hartree）、`cclib_thermo_total_energy_0k`、`cclib_write_xyz`（官方 writexyz 对齐）
+
+## PyEMMA/deeptime MSM API
+
+BioSeqs 的 `msm_*` 马尔可夫态模型层主要入口（deeptime/PyEMMA 语义教学级对齐）：
+
+- 特征分解：`msm_tica_fit`/`msm_tica_transform`（TICA：滞后协方差对 + 对称化广义特征问题，Jacobi 求解器教学级；特征值降序 + 时滞尺度）
+- 计数：`msm_count_matrix`（sliding window）、`msm_count_matrix_symmetrized`
+- 转移矩阵：`msm_transition_matrix_mle_reversible`（详平衡迭代缩放教学级）、`msm_stationary_distribution`（幂迭代）
+- 分析：`msm_relaxation_timescales`（对称化特征值 + t=-lag/ln λ）、`msm_mfpt`（(I-Q)B=1 线性求解）、`msm_forward_committor`
+- 粗粒化与检验：`msm_pcca`（教学级硬分配二分：主非平衡特征向量符号二分 + PCCA 粗粒化恒等式；官方 PCCA+ 软 membership 优化教学级声明）、`msm_ck_test`（T^k 预测 vs 经验 k-lag 计数，绝对偏差）
+
+## NetworkX 图算法族 API
+
+BioSeqs 的 `nx_*` 图算法层主要入口（NetworkX 3.7 官方语义对齐，邻接表/矩阵教学级输入）：
+
+- 链接分析：`nx_pagerank`（alpha=0.85 默认、dangling 按 personalization 分配、L1 收敛判据 n·tol、不收敛返回 None）、`nx_hits`（authority/hub 幂迭代 L2 归一）
+- 社区：`nx_label_propagation`（异步多数传播，tie 用确定性 LCG 打破对齐官方随机语义）、`nx_modularity`（Newman Q，含非边度惩罚项）
+- 流与匹配：`nx_max_flow`（Edmonds-Karp BFS 增广，返回 (值, 残差)）、`nx_min_cut_source_set`（残差 BFS 恢复官方 minimum_cut 源侧集合）、`nx_bipartite_max_matching`（Kuhn 增广路径，与官方 Hopcroft-Karp 同最优值）
+- 结构：`nx_topological_sort`（Kahn，环返回 None）、`nx_has_cycle`、`nx_is_bipartite`（BFS 二染色）
+
+## ViennaRNA RNAfold API
+
+BioSeqs 的 `rnafold_*` RNA 结构层主要入口（ViennaRNA 结构文法教学级对齐，Nussinov 计分模型）：
+
+- `rnafold_nussinov_mfe`（GC=3/AU=2/GU=1、环长 ≥5、无假结 DP 最大分数；官方 Turner 最近邻能量模型教学级声明）
+- `rnafold_nussinov_structure`（DP 回溯单条最优结构点对）
+- `rnafold_pair_probs`（独立对 Boltzmann 近似配对概率；官方 RNAplfold McCaskill 配分函数教学级声明）
+
+## primer3 最近邻 Tm API
+
+BioSeqs 的 `primer3_nn_tm`（SantaLucia 1998 统一 NN 参数表 ΔH/ΔS + 起始/对称项 + 经典盐修正 `16.6 log10[Na+]`；官方 oligotm 的 Mg/dNTP/dMSO 修正教学级声明）。基础引物能力见 `primer3.mbt`（Wallace/salt Tm、hairpin/dimer、design_primers、amplicon）。
+
+## phytools 性状演化 API
+
+BioSeqs 的 `phytools_*` 性状演化层主要入口（教学级对齐）：
+
+- 模拟：`phytools_sim_bm`（fastBM：子值=父值+N(0, σ²bl)）、`phytools_sim_ou`（OU 均值回归 θ + exp(−αbl) 衰减方差）
+- 重建：`phytools_ancestral_ml`（加权邻居均值迭代，官方 fastAnc ML Felsenstein pruning 教学级声明）
+- PGLS：`phytools_pgls`（GLS β=(X'V⁻¹X)⁻¹X'V⁻¹y，V 为 MRCA 共享深度；官方 phylolm 的 λ 变换教学级声明）
+
+## deepTools computeMatrix API
+
+BioSeqs 的 `deeptools_*` 信号矩阵层主要入口（deepTools 3.x 语义教学级对齐）：
+
+- `deeptools_compute_matrix`（scale-regions：region body 重缩放 body_bins + 固定 flank_bins 上下游，逐 bin 均值聚合）
+- `deeptools_profile`（per-bin mean/median 聚合，官方 plotProfile 数据层）
+- `deeptools_row_order`（按行均值降序的 heatmap 排序）
+
+## scVelo 动力学 API
+
+BioSeqs 的 `scvelo_*` RNA 速度动力学层主要入口（scVelo 语义教学级对齐；基础 velocity/graph/pseudotime 见 `scanpy_velocity.mbt`）：
+
+- `scvelo_steady_state_gamma`（官方两端分位最小二乘稳态拟合：按 spliced 排序上下 q_quantile 段各拟合 u=γs−r，残差小者胜）
+- `scvelo_latent_time`（流势迭代时间排序；官方 dynamical latent time 教学级声明）
+- `scvelo_terminal_states`（低速度汇端状态）
+
+## ASE 分子模拟 API
+
+BioSeqs 的 `ase_*` 分子模拟层主要入口（ASE 3.x 语义教学级对齐，`grad` 注入式能量面）：
+
+- Atoms 数据层：`ase_atoms_new`（symbols/positions/cell/pbc，质量由 Z 1–20 教学表派生）、`ase_atoms_get_center_of_mass`（质权均值）、`ase_atoms_min_distance`、`ase_atoms_get_total_mass`
+- 计算器：`ase_lennard_jones`（E=4ε[(σ/r)¹²−(σ/r)⁶]，截断 rc 官方默认 3σ 教学级声明）、`ase_morse`（D_e=5/alpha=1.36/r0=1.27 官方默认）
+- 优化器：`ase_bfgs`（rank-2 逆 Hessian 更新 + 官方 maxstep=0.2 逐分量步长上限 + 曲率崩塌重置）、`ase_fire`（Bitzek 2006 官方默认 dt=0.1/maxstep=0.2/vmax=0.1/Nmin=5/finc=1.1/fexp=0.99/astart=0.1/fa=0.99；力向速度累积 + |v| 整体速率 cap + power 连续为正 Nmin 步后投影力方向；官方真 MD 时间单位教学级声明）
+- NEB：`ase_neb_image_force`（弹簧力 k=0.1 沿简单差分切线 + 势力垂直分量投影）、`ase_neb_relax`（climbing image 倍乘切向力，Henkelman & Jonsson 2000；官方按真实能量排序鞍点教学级声明）
+- MD：`ase_md_velocity_verlet_step/_run`（官方 `VelocityVerlet.step` 逐项：半步踢 p+=0.5·dt·f → 漂移 x+=dt·p/m → 力重算 → 二次半步踢，零力辛守恒）+ `ase_md_get_time`（nsteps·dt 官方）；`ase_md_langevin_step`（官方 `Langevin` Bussi–Parrinello Eq.23 传播子：updatevars c1=dt/2−dt²fr/8、c2=dt·fr/2−dt²fr²/8、c3/c5 噪声系数逐项，rnd_pos=c5·eta 与 rnd_vel=c3·xi−c4·eta 两半步共享、fixcm=true 质心校正 √(n/(n−1))〔官方 deprecated 语义逐字保持〕、教学确定性 RNG xorshift32+splitmix32——Box-Muller 对需独立均匀流，裸 LCG 仿射输出破坏独立性实测 std 4.26 教学级声明）、`ase_md_nvt_berendsen_step`（官方 `NVTBerendsen`：Berendsen 速度重标定 scl=√(1+(T/T_now−1)·dt/taut) 钳 [0.9,1.1]、先缩放后取力、fixcm 平均动量扣除）、`ase_md_thermalize_momenta`（官方 `_maxwellboltzmanndistribution`：p=xi·√(m·kB·T)、exact_temperature=true 精确重标定 3/2·N·kB·T）、`ase_md_force_temperature`（官方逐字：momenta×√(T_target/T_now)、0 K 起点升级拒绝）、`ase_md_stationary`（官方：减质心*速度* v0=Σp/Σm 非质心动量、preserve_temperature 重标定回原温）、`ase_md_kinetic_energy`/`ase_md_temperature`（2·Ekin/(3N·kB) 官方）；时间单位教学级声明（dt/friction 教学时间单位、kB 取官方 units.kB 值、力 eV/Å 对接 `ase_lennard_jones`/`ase_morse`）；官方 deprecated 的 MaxwellBoltzmannDistribution 与惯性张量版 ZeroRotation 不移植声明
+
+## statsmodels 统计与 Bayesian MCMC API
+
+BioSeqs 的 `sm_*` 统计层主要入口（statsmodels/pymc 语义教学级对齐）：
+
+- OLS：`sm_ols_fit`（官方 `sm.OLS().fit()` 数据层：隐式 add_constant 前置、β=(X'X)⁻¹X'y、bse=√(s²·diag((X'X)⁻¹))、t 值、双侧 p/R²/adj R²/F 统计量；p 值与 conf_int 临界值用正态近似，官方精确 Student-t 教学级声明）、`sm_ols_conf_int`
+- 时间序列：`sm_acf`（默认除以总方差的官方 `adjusted=False` 语义）、`sm_pacf`（Yule-Walker Durbin-Levinson 递归）、`sm_ljung_box`（Q=n(n+2)Σr²ₖ/(n−k)，Wilson-Hilferty χ² 近似教学级声明）、`sm_adfuller`（regression='c' OLS t 统计量 + MacKinnon 5%/1%/10% 临界值线性映射 p 值教学级声明）、`sm_autoreg_fit`（AutoReg 条件最小二乘）
+- MCMC：`sm_metropolis_hastings`（对称随机游走 + log 空间接受，确定性 LCG+Box-Muller 替代 numpy RNG 教学级声明）、`sm_gibbs_bivariate_normal`（双变量标准正态共轭条件分布）、`sm_chain_mean`/`sm_chain_var`（收敛检查助手）
+- 稳健协方差：`sm_ols_robust_cov`（官方 `OLSResults.cov_HC0/HC1/HC2/HC3` 逐字公式——White 1980 sandwich、HC1 的 n/(n−p) 校正、HC2/HC3 的 leverage h_ii 修正 + 官方 `cov_type='HAC'` Newey-West：Bartlett/uniform 核、Ω₀+Σw_l(Ω_l+Ω_l′) 对称化、use_correction 小样本校正 n/(n−k)；官方 get_robustcov_results 默认 HC1、robust 推断默认正态分布声明）
+- ARIMA：`sm_arima_fit`（官方 `ARIMA(order=(p,d,q))` teaching port：trend 默认规则 d=0 常数/d>0 无、"regression with ARIMA errors" 规范、CSS 条件最小二乘 + Nelder-Mead〔官方 start_params 初始化器语义〕、AIC/BIC 用 CSS 伪似然声明）+`sm_arima_forecast`（差分尺度递归、未来残差期望 0、d 阶差分反演回原尺度）+`sm_arima_css_residuals`（条件残差递归助手）
+- ARIMA 精确似然：`sm_arima_fit_exact` + `sm_arima_kalman_loglik`（官方 `ARIMA.fit(method='statespace')` 对齐：Harvey(1989) 状态空间表示 r=max(p,q+1)、T=companion 第一列 φ、R=[1,θ…]、平稳初始化 Lyapunov 迭代 P0=T P0 T′+σ²RR′（发散拒绝=官方 enforce_stationarity 效果、可逆性不 enforce 声明）、σ² 不集中进优化（官方 concentrate_scale=False）、近似 diffuse burn=k_diff=差分尺度似然恒等、CSS 解作 start_params、Nelder-Mead 替代官方 L-BFGS-B 声明、resid=单步 innovations、精确 llf/AIC/BIC）
+- 状态空间：`sm_local_level_filter`（官方 `LocalLevel` 语义：局部水平模型 Kalman 预测-校正、approximate_diffuse 初始化 p0=1e6 声明）+ RTS smoother + `sm_local_level_em`（Shumway-Stoffer 闭式 EM：观测/状态方差 M 步含 J 增益交叉协方差项）
+- GEE：`sm_gee_fit`（官方 `GEE` teaching port：Gaussian identity link、Independence/Exchangeable/AR1/Unstructured/Stationary/Nested 六种工作相关〔官方 cov_struct 类对应；Unstructured 按簇内位置对、Stationary 按 lag 深度从标准化残差乘积跨簇平均估计，教学级声明；AR1 官方 `_update_nogrid` 语义——全部簇内残差对按 time 距离 d 加权非线性最小二乘 min Σw(r_j1−a^d·r_j2)²、w∝1/var、var=(1−a^{2d})/(1−a²) 依赖当前 α，官方 bracket 收缩 + 黄金分割对齐官方 Brent、time 数组默认簇内位置〕、Nested 方差分量〔官方 `cov_struct.Nested`：簇内标准化残差积对 0/1 共享层级 design 的最小二乘、截断非负、active 列正规方程对齐官方截断 SVD、工作相关 c[ilabel]/scale、weights 官方未实现声明〕、块对角广义 LS 迭代 β=(ΣX′R⁻¹X)⁻¹ΣX′R⁻¹y、官方 offset/exposure（eta += offset+log(exposure)）/weights（case weights 进 solve 右端、外层 dmat 不带 w 官方约定；官方各结构 update 的 weights 支持现状原样复刻：Exchangeable/Unstructured 乘对积权重〔上游 numpy 广播有 bug、教学版按意图对称 w_a·w_b〕、Stationary 上游完全无 weights 处理保持未加权、AR1/Nested/GOR 官方 NotImplementedWarning 未加权）参数、加权 Pearson scale Σf·r²·N/(Σf·(N−p))、Liang-Zeger robust sandwich + naive 双协方差〔官方 `_covmat` 逐行对齐：meat 为簇级 score 外积 Σ(D′V⁻¹resid)(…)′〕、`cov_bc0=true` 的 Mancl-DeRouen 偏差缩减协方差〔官方 `_bc_covmat` 源码对齐：簇内 m×m 帽子矩阵 H=(V⁻¹D·cov_naive·D′)ᵀ、aresid=(I−H)⁻¹resid 先行再投影；单簇 sandwich 退化为 0 属官方行为〕；α 由簇内残差相关估计、无钳制（官方 update 从不钳 dep_params），工作协方差求解对齐官方 `covariance_matrix_solve`：Cholesky 尝试 → `cov_nearest` clipped PSD 投影（threshold 1e-2 起翻倍 20 次、Jacobi 特征值 clip）→ 对角兜底、GEE 无隐式截距列）
+- GEE 族扩展：`sm_gee_fit_family`（Binomial logit / Poisson log / Gaussian identity 三族 × 六种工作相关；Gauss-Seidel 增量步 β += (ΣX′BR⁻¹BX)⁻¹ΣX′BR⁻¹r、B=diag(√V(μ))、r=(y−μ)/√V(μ)，官方 `params_niter=1` 语义；Binomial/Poisson 官方 scale=1 默认、Gaussian 加权 Pearson；independence IRLS 起步对齐官方 `first_dep_update` 指引；offset/exposure/weights/time/dep_data 全参数面；均值钳制保方差正声明）
+- 全局优势比：`working=GlobalOddsRatio`（官方 `cov_struct.GlobalOddsRatio` 二值指示教学嫁接：2×2 表逆方差加权 log OR 池化 + 乘法更新 dep *= crude_or/expected_or、`get_eyy` 联合概率闭式 E[YY']−μμ′ 作完整工作协方差、仅 Binomial 族；官方裸 log 无平滑——零格观测表经 ln(0)/var=inf/0·inf=NaN 官方传播链使 crude OR 为 NaN、isfinite 重置将 dep_params 恒保持 1（完美关联数据的官方行为）、无 [0.01,100] 钳制——比值爆发由 solve 侧 PSD 投影恢复、get_eyy 裸闭式 or==1.0 精确分支）
+- Score 检验：`sm_gee_score_test`（官方 `ParameterConstraint` + `_handle_constraint` 教学级：约束 Lβ=R 行空间正交分裂对齐官方全 SVD〔LLᵀ Jacobi 特征分解实现伪 SVD——分解恒可做无满行秩要求；rank-deficient L 的官方 param0 除零奇异值产生 inf/NaN 属上游未定义、教学版按官方意图修复为有效秩 r 的最小范数解 L⁺R、缩减空间 X·comp 取 p−r 维、df 返回有效秩 r（官方 rank-deficient 无有效 df 语义）〕、缩减空间拟合 + offset 增量 X·param0、全变换空间 score/ncov1/cmat 分块 score_cov = B22 − A12′A11⁻¹B12 − B12′A11⁻¹A12 + A12′(A11⁻¹B11)(A11⁻¹A12)、χ² p 值为精确上尾 1−chi2.cdf（正则化上不完全 gamma：级数 + Lentz 连分数收敛 1e-12，复用 tradeseq_adv_chi_square_q；Wilson-Hilferty 近似已清除——df=2 时 sf=exp(−stat/2) 指数恒等式机器精度成立）、支持全部七种工作结构——关联状态经结果对象传递（alpha_pos/alpha_lag/vcomp/nest_scale 字段，镜像官方 cov_struct 实例的 cov_struct_save/restore 语义）：GOR 需 Binomial 族、Nested 需 dep_data 标签参数；q=p 时缩减空间零列（官方缩减 exog 同为空）拒绝）
+- QIC：`sm_gee_qic`（Pan 2001：Wedderburn 准似然数值梯形积分 QL=Σ∫(y−t)/V(t)dt〔官方默认 n_step=1000〕+ QIC=−2QL+2·trace(Ω⁻¹V̂ᴿ) + QICu=−2QL+2p；仅同数据跨模型 QIC 差值有意义声明）

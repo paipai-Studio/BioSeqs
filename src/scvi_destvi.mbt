@@ -16,7 +16,7 @@ pub struct DestVIModel {
   // Reference cell-type signatures (gene x cell_type)
   cell_type_profiles : Array[Array[Double]]
   // Spatial spot proportions (spot x cell_type)
-  mut spot_proportions : Array[Array[Double]]
+  spot_proportions : Array[Array[Double]]
   // Cell-type scale factors
   scale_factors : Array[Double]
   n_genes : Int32
@@ -199,18 +199,38 @@ pub fn destvi_get_spatial_factor(
 }
 
 ///|
-/// Train DestVI model
+/// Train DestVI with real gradients (ScviAgTape reverse-mode AD + Adam):
+/// per-spot cell-type proportions are learnable vector parameters; the
+/// expected spot expression Σ_ct prop_ct·profile_g_ct·scale_ct (a constant
+/// mixing matrix rebuilt each epoch from the profile and the moment-updated
+/// scale factors) is fitted to the observed spot counts with a Poisson
+/// negative log-likelihood, followed by a simplex renormalisation of the
+/// proportions. Replaces the correlation-heuristic update.
 pub fn destvi_train(
   model : DestVIModel,
   spatial_x : Array[Array[Double]],
   n_epochs : Int32,
 ) -> DestVIModel {
   let m = model
-  for epoch in 0..<n_epochs {
-    // Update proportions
-    m.spot_proportions = destvi_deconvolve(m, spatial_x)
-    // Update scale factors
-    for ct in 0..<m.config.n_cell_types {
+  let n_spots = if spatial_x.length() < m.spot_proportions.length() {
+    spatial_x.length()
+  } else {
+    m.spot_proportions.length()
+  }
+  if n_spots == 0 {
+    m.trained = true
+    return m
+  }
+  let n_ct = m.config.n_cell_types
+  // Adam moment buffers: one vector parameter per spot
+  let template = ScviAgTape::new()
+  for s in 0..<n_spots {
+    ignore(template.vector_param(m.spot_proportions[s]))
+  }
+  let adam = scvi_adam_init(template, m.config.learning_rate)
+  for _epoch in 0..<n_epochs {
+    // Closed-form scale-factor moment update (kept from the previous plan)
+    for ct in 0..<n_ct {
       let mut total_expected = 0.0
       let mut total_observed = 0.0
       for s in 0..<spatial_x.length() {
@@ -222,10 +242,46 @@ pub fn destvi_train(
       }
       if total_expected > 0.0 {
         m.scale_factors[ct] = total_observed /
-          (total_expected * m.config.n_cell_types.to_double())
+          (total_expected * n_ct.to_double())
       }
     }
-    ignore(epoch)
+    // Constant mixing matrix M[g][ct] = profile[g][ct] * scale[ct]
+    let mix = Array(capacity=m.n_genes)
+    for g in 0..<m.n_genes {
+      let row = Array(capacity=n_ct)
+      for ct in 0..<n_ct {
+        row.push(m.cell_type_profiles[g][ct] * m.scale_factors[ct])
+      }
+      mix.push(row)
+    }
+    let t = ScviAgTape::new()
+    let zero_b = Array::make(m.n_genes, 0.0)
+    for s in 0..<n_spots {
+      let vid = t.vector_param(m.spot_proportions[s])
+      // 参数作为可微输入节点（vecs ID 与 vals 节点空间不同——直接把
+      // vecs ID 传给节点槽位会错位读 vals）
+      let prop = t.param_vector(vid)
+      let expected = t.linear_const(prop, mix, zero_b)
+      let nll = t.poisson_nll(expected, spatial_x[s])
+      t.backward(nll)
+      ignore(t.clip_grad_norm(5.0))
+      scvi_adam_step(t, adam)
+    }
+    // Simplex renormalisation of the proportions
+    for s in 0..<n_spots {
+      let mut sum = 0.0
+      for ct in 0..<n_ct {
+        if m.spot_proportions[s][ct] < 0.0 {
+          m.spot_proportions[s][ct] = 0.0
+        }
+        sum += m.spot_proportions[s][ct]
+      }
+      if sum > 0.0 {
+        for ct in 0..<n_ct {
+          m.spot_proportions[s][ct] /= sum
+        }
+      }
+    }
   }
   m.trained = true
   m
@@ -266,6 +322,17 @@ pub fn stereoscope_deconvolve(
 }
 
 ///|
+pub fn DestVIConfig::new(
+  n_latent : Int32,
+  n_cell_types : Int32,
+  learning_rate : Double,
+  max_epochs : Int32,
+) -> DestVIConfig {
+  { n_latent, n_cell_types, learning_rate, max_epochs, }
+}
+
+///|
+/// Official defaults (scvi-tools DestVI: lr=0.005, max_epochs=400).
 pub fn DestVIConfig::default() -> DestVIConfig {
-  { n_latent: 0, n_cell_types: 0, learning_rate: 0.0, max_epochs: 0, }
+  { n_latent: 0, n_cell_types: 0, learning_rate: 0.005, max_epochs: 400, }
 }

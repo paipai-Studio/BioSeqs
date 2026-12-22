@@ -1926,6 +1926,53 @@ pub fn bedtools_getfasta(
 }
 
 ///|
+/// Stranded getfasta (`bedtools getfasta -s` 对照): `strands` parallels
+/// `intervals` ("+"/"-" 为有向, "."/"" 为无向; 长度不足的部分按无向).
+/// "-" 区间返回反向互补 (IUPAC 全补配, 未知字符→N, 输出上规范化 —
+/// 复用 skbio_revcomp_str) 并加 "(-)" header 后缀; "+" 加 "(+)";
+/// 无向保持原样 header (与 bedtools_getfasta 一致). 越界/缺染色体
+/// 跳过规则同 bedtools_getfasta.
+pub fn bedtools_getfasta_stranded(
+  fasta : Fasta,
+  intervals : Array[BedInterval],
+  strands~ : Array[String],
+) -> Array[GetFastaRecord] {
+  let out : Array[GetFastaRecord] = Array(capacity=0)
+  for i = 0; i < intervals.length(); i = i + 1 {
+    let iv = intervals[i]
+    let strand = if i < strands.length() { strands[i] } else { "." }
+    match fasta.get_seq(iv.chrom) {
+      None => ()
+      Some(seq) => {
+        let full = seq.to_string()
+        let len = full.length()
+        if iv.start >= 0 && iv.end <= len && iv.start <= iv.end {
+          let sub = full[iv.start:iv.end].to_owned()
+          let mut seq_out = sub
+          let suffix = match strand {
+            "-" => {
+              seq_out = skbio_revcomp_str(sub)
+              "(-)"
+            }
+            "+" => "(+)"
+            _ => ""
+          }
+          let header = ">" +
+            iv.chrom +
+            ":" +
+            iv.start.to_string() +
+            "-" +
+            iv.end.to_string() +
+            suffix
+          out.push(GetFastaRecord::{ header, seq: seq_out, })
+        }
+      }
+    }
+  }
+  out
+}
+
+///|
 pub struct NucResult {
   a : Int32
   c : Int32

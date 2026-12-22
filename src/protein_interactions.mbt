@@ -328,9 +328,9 @@ pub fn find_pi_stacking(
           if d <= centroid_cutoff {
             let angle = angle_between_normals(n1, n2)
             let stacking_type = if angle < angle_tolerance {
-              Parallel
+              PiStackingType::Parallel
             } else if angle > 180.0 - angle_tolerance {
-              Antiparallel
+              PiStackingType::Antiparallel
             } else {
               Tilted
             }

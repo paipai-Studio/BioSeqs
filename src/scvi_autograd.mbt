@@ -20,6 +20,7 @@ pub enum ScviAgOp {
   AgScale(Int32, Double)
   AgDense(Int32, Int32, Int32) // input node, weight matrix, bias vector
   AgRelu(Int32)
+  AgLeakyRelu(Int32, Double) // input node, negative slope (PeakVI encoder: 0.01)
   AgSigmoid(Int32)
   AgSoftmax(Int32)
   AgLog(Int32)
@@ -32,6 +33,10 @@ pub enum ScviAgOp {
   AgKl(Int32, Int32)
   AgNbNll(Int32, Array[Double], Array[Double]) // mu node, counts, theta
   AgPoissonNll(Int32, Array[Double]) // mu node, counts
+  AgConcat(Int32, Int32) // vector concatenation
+  AgSoftplus(Int32)
+  AgLinearConst(Int32, Array[Array[Double]], Array[Double]) // x node, constant weight, constant bias
+  AgParam(Int32) // trainable vector parameter used as a node input
 }
 
 // ===========================================================================
@@ -301,6 +306,23 @@ pub fn ScviAgTape::relu(self : ScviAgTape, a : Int32) -> Int32 {
 }
 
 ///|
+/// Leaky ReLU with a negative slope (scvi-tools PeakVI encoder uses
+/// `nn.LeakyReLU()`, i.e. default slope 0.01).
+pub fn ScviAgTape::leaky_relu(
+  self : ScviAgTape,
+  a : Int32,
+  slope : Double,
+) -> Int32 {
+  scvi_ag_unary(self, a, AgLeakyRelu(a, slope), fn(x) {
+    if x > 0.0 {
+      x
+    } else {
+      x * slope
+    }
+  })
+}
+
+///|
 pub fn ScviAgTape::sigmoid(self : ScviAgTape, a : Int32) -> Int32 {
   scvi_ag_unary(self, a, AgSigmoid(a), fn(x) {
     if x >= 0.0 {
@@ -447,6 +469,68 @@ pub fn ScviAgTape::poisson_nll(
   scvi_ag_push(self, [loss], AgPoissonNll(mu, x))
 }
 
+///|
+/// Vector concatenation: value = a ++ b; gradients split at the boundary.
+pub fn ScviAgTape::concat(self : ScviAgTape, a : Int32, b : Int32) -> Int32 {
+  let av = self.vals[a]
+  let bv = self.vals[b]
+  let out = Array(capacity=av.length() + bv.length())
+  for i in 0..<av.length() {
+    out.push(av[i])
+  }
+  for i in 0..<bv.length() {
+    out.push(bv[i])
+  }
+  scvi_ag_push(self, out, AgConcat(a, b))
+}
+
+///|
+/// Softplus activation ln(1 + e^x), numerically stable for large |x|.
+pub fn ScviAgTape::softplus(self : ScviAgTape, a : Int32) -> Int32 {
+  scvi_ag_unary(self, a, AgSoftplus(a), fn(x) {
+    if x > 30.0 {
+      x
+    } else {
+      @math.ln(1.0 + @math.exp(x))
+    }
+  })
+}
+
+///|
+/// Register a trainable vector parameter **as a differentiable input node**:
+/// the node value aliases the parameter storage (in-place Adam updates are
+/// visible) and backward accumulates into the parameter gradient. Required
+/// whenever a parameter feeds an operator through its *node* slot (e.g.
+/// element-wise terms) rather than the dedicated weight/bias slots of
+/// `dense`/`linear_const`.
+pub fn ScviAgTape::param_vector(self : ScviAgTape, vec_id : Int32) -> Int32 {
+  scvi_ag_push(self, self.vecs[vec_id].value, AgParam(vec_id))
+}
+
+///|
+/// Affine layer with **constant** (non-trainable) weight/bias: the gradient
+/// flows into the input only. Useful for fixed mixing matrices such as the
+/// DestVI cell-type signatures.
+pub fn ScviAgTape::linear_const(
+  self : ScviAgTape,
+  x_id : Int32,
+  w : Array[Array[Double]],
+  b : Array[Double],
+) -> Int32 {
+  let x = self.vals[x_id]
+  let out = Array(capacity=w.length())
+  for o in 0..<w.length() {
+    let mut s = if o < b.length() { b[o] } else { 0.0 }
+    let row = w[o]
+    let n_in = if row.length() < x.length() { row.length() } else { x.length() }
+    for i in 0..<n_in {
+      s += row[i] * x[i]
+    }
+    out.push(s)
+  }
+  scvi_ag_push(self, out, AgLinearConst(x_id, w, b))
+}
+
 // ===========================================================================
 // Backward pass
 // ===========================================================================
@@ -526,6 +610,18 @@ pub fn ScviAgTape::backward(self : ScviAgTape, out_id : Int32) -> Unit {
             ga.push(g[i])
           } else {
             ga.push(0.0)
+          }
+        }
+        scvi_ag_accum(self, a, ga)
+      }
+      AgLeakyRelu(a, slope) => {
+        let av = self.vals[a]
+        let ga = Array(capacity=g.length())
+        for i in 0..<g.length() {
+          if av[i] > 0.0 {
+            ga.push(g[i])
+          } else {
+            ga.push(g[i] * slope)
           }
         }
         scvi_ag_accum(self, a, ga)
@@ -632,6 +728,56 @@ pub fn ScviAgTape::backward(self : ScviAgTape, out_id : Int32) -> Unit {
           gm.push((1.0 - x[i] / mu_i) * g[0])
         }
         scvi_ag_accum(self, mu, gm)
+      }
+      AgConcat(a, b) => {
+        let na = self.vals[a].length()
+        let ga = Array(capacity=na)
+        let gb = Array(capacity=g.length() - na)
+        for i in 0..<g.length() {
+          if i < na {
+            ga.push(g[i])
+          } else {
+            gb.push(g[i])
+          }
+        }
+        scvi_ag_accum(self, a, ga)
+        scvi_ag_accum(self, b, gb)
+      }
+      AgSoftplus(a) => {
+        let av = self.vals[a]
+        let ga = Array(capacity=g.length())
+        for i in 0..<g.length() {
+          // d/dx ln(1+e^x) = sigmoid(x)
+          let s = if av[i] >= 0.0 {
+            1.0 / (1.0 + @math.exp(-av[i]))
+          } else {
+            let e = @math.exp(av[i])
+            e / (1.0 + e)
+          }
+          ga.push(g[i] * s)
+        }
+        scvi_ag_accum(self, a, ga)
+      }
+      AgLinearConst(x_id, w, _b) => {
+        let xlen = self.vals[x_id].length()
+        let dx = Array::make(xlen, 0.0)
+        for o in 0..<g.length() {
+          let go = g[o]
+          let row = w[o]
+          let n_in = if row.length() < xlen { row.length() } else { xlen }
+          for i in 0..<n_in {
+            dx[i] += row[i] * go
+          }
+        }
+        scvi_ag_accum(self, x_id, dx)
+      }
+      AgParam(v) => {
+        let vg = self.vecs[v].grad
+        for i in 0..<g.length() {
+          if i < vg.length() {
+            vg[i] += g[i]
+          }
+        }
       }
     }
   }

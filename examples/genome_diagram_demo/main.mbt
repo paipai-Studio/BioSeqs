@@ -169,5 +169,59 @@ fn main {
   }
 
   println("")
+  println("=== Graph data track + circular rendering ===")
+  // GC skew 曲线轨道 + 环形布局 (Biopython GraphSet 对应)
+  let genome = @bio.gd_demo_sequence(600)
+  let skew = @bio.gd_gc_skew(genome, window=60, step=30)
+  let skew_pts = skew.map(fn(kv) { "\"\{kv.0}:\{kv.1}\"" })
+  println("GC skew points: \{skew_pts.length()} (window=60, step=30)")
+  let graph_track = @bio.Track::new("GC skew").set_graph(@bio.DiagramGraph::{
+    points: skew,
+    color: "#2166AC",
+    fill: true,
+    baseline: 0.0,
+  })
+  let feature_track = @bio.Track::new("CDS")
+    .add_feature(
+      @bio.TrackFeature::new(
+        50,
+        180,
+        strand="+",
+        label="geneA",
+        color="#4DAF4A",
+        shape=@bio.gd_arrow_shape(),
+      ),
+    )
+    .add_feature(
+      @bio.TrackFeature::new(
+        300,
+        420,
+        strand="-",
+        label="geneB",
+        color="#E41A1C",
+        shape=@bio.gd_arrow_shape(),
+      ),
+    )
+  let circular_diagram = @bio.Diagram::add_track_object(
+    @bio.Diagram::add_track_object(
+      @bio.gd_create_diagram("synthetic_genome", 1, 600),
+      feature_track,
+    ),
+    graph_track,
+  ).with_style(@bio.DiagramStyle::new(circular=true))
+  let circular_svg = circular_diagram.to_svg(640, 640)
+  println(
+    "circular SVG: \{circular_svg.length()} bytes (ticks=\{circular_svg.contains("<circle")}, arcs=\{circular_svg.contains("<path")}, graph=\{circular_svg.contains("<polyline")})",
+  )
+  let g_opt = graph_track.graph()
+  match g_opt {
+    Some(g) => {
+      let range = g.value_range()
+      println("GC skew value range: [\{range.0}, \{range.1}]")
+    }
+    None => println("GC skew: no graph")
+  }
+
+  println("")
   println("Demo completed successfully!")
 }

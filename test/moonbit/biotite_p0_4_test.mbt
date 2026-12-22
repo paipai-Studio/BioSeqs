@@ -164,8 +164,10 @@ test "p0_4_aromatic_ring_and_stacking" {
   assert_eq(rings.length(), 2)
   let stacks = array.find_stacking_interactions()
   assert_eq(stacks.length(), 1)
-  assert_eq(stacks[0].stacking_type(), "parallel")
-  let cations = array.find_pi_cation_interactions()
+  assert_eq(stacks[0].stacking_type, @src.BiotiteRingPiStacking::Parallel)
+  // charge 注解由 SDF 导入路径写入（int 轨道），缺失时官方
+  // BadStructureError 对应教学版 None
+  let cations = array.find_pi_cation_interactions().unwrap()
   assert_eq(cations.length(), 1)
-  assert_eq(cations[0].atom_index(), 12)
+  assert_eq(cations[0].atom_index, 12)
 }

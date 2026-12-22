@@ -383,3 +383,452 @@ pub fn scvi_train_with_plan(
   m.trained = true
   m
 }
+
+// ================================================================
+// SemiSupervisedAdversarialTrainingPlanConfig
+// (official scvi.train.SemiSupervisedAdversarialTrainingPlanConfig)
+// ================================================================
+
+///|
+/// Semi-supervised adversarial training plan configuration — the MoonBit
+/// mapping of the official
+/// `scvi.train.SemiSupervisedAdversarialTrainingPlanConfig` dataclass
+/// (src/scvi/train/_config.py L207-253), combining the semi-supervised and
+/// adversarial knobs for `SemiSupervisedAdversarialTrainingPlan`.  The
+/// existing `ScviTrainingPlanConfig` (with `.semisupervised` and
+/// `.adversarial` constructors) is kept untouched — this separate struct
+/// maps the official dataclass field-for-field.  The official
+/// `optimizer_creator` (Callable) and `loss_kwargs` (dict) fields have no
+/// MoonBit analogue and are omitted (teaching-level omission).
+pub struct ScviSemiSupervisedAdversarialPlanConfig {
+  /// The obs key the adversarial classifier targets (official 'batch').
+  key_adversarial : String
+  /// Official Literal 'Adam' | 'AdamW' | 'Custom' (default 'Adam').
+  optimizer : String
+  /// Weight of the classification loss (official classification_ratio=50).
+  classification_ratio : Int32
+  /// Learning rate (official lr=0.001).
+  lr : Double
+  /// Optimizer weight decay (official weight_decay=1e-06).
+  weight_decay : Double
+  /// KL warm-up in steps; 0 encodes the official None.
+  n_steps_kl_warmup : Int32
+  /// KL warm-up in epochs; 0 encodes the official None (default 400).
+  n_epochs_kl_warmup : Int32
+  /// Reduce-LR-on-plateau switch (official reduce_lr_on_plateau=False).
+  reduce_lr_on_plateau : Bool
+  /// Plateau LR factor (official lr_factor=0.6).
+  lr_factor : Double
+  /// Plateau LR patience (official lr_patience=30).
+  lr_patience : Int32
+  /// Plateau LR threshold (official lr_threshold=0.0).
+  lr_threshold : Double
+  /// Scheduler metric — official Literal 'elbo_validation' |
+  /// 'reconstruction_loss_validation' | 'kl_local_validation'.
+  lr_scheduler_metric : String
+  /// Plateau LR floor (official lr_min=0.0).
+  lr_min : Double
+  /// Use an adversarially-trained classifier head (official False).
+  adversarial_classifier : Bool
+  /// Official float | Literal['auto'] — "auto" or a non-negative numeric
+  /// string.
+  scale_adversarial_loss : String
+}
+
+///|
+/// Official default configuration (every field at its official default).
+pub fn ScviSemiSupervisedAdversarialPlanConfig::default() -> ScviSemiSupervisedAdversarialPlanConfig {
+  {
+    key_adversarial: "batch",
+    optimizer: "Adam",
+    classification_ratio: 50,
+    lr: 0.001,
+    weight_decay: 0.000001,
+    n_steps_kl_warmup: 0,
+    n_epochs_kl_warmup: 400,
+    reduce_lr_on_plateau: false,
+    lr_factor: 0.6,
+    lr_patience: 30,
+    lr_threshold: 0.0,
+    lr_scheduler_metric: "elbo_validation",
+    lr_min: 0.0,
+    adversarial_classifier: false,
+    scale_adversarial_loss: "auto",
+  }
+}
+
+///|
+/// Parse a non-negative decimal number (the teaching-level counterpart of
+/// the official scale_adversarial_loss float branch).  Returns None when
+/// the string is not a valid non-negative decimal number.
+fn scvi_ssadv_parse_scale(s : String) -> Double? {
+  let n = s.length()
+  if n == 0 {
+    return None
+  }
+  let mut value = 0.0
+  let mut seen_digit = false
+  let mut seen_dot = false
+  let mut scale = 1.0
+  let mut i = 0
+  while i < n {
+    let c = s.unsafe_get(i).to_int()
+    if c >= 48 && c <= 57 {
+      seen_digit = true
+      value = value * 10.0 + (c - 48).to_double()
+      if seen_dot {
+        scale = scale / 10.0
+      }
+    } else if c == 46 {
+      // '.'
+      if seen_dot {
+        return None
+      }
+      seen_dot = true
+    } else {
+      return None
+    }
+    i = i + 1
+  }
+  if !seen_digit {
+    return None
+  }
+  Some(value * scale)
+}
+
+///|
+/// Validated constructor with the official Literal restrictions — returns
+/// None when optimizer is not 'Adam'/'AdamW'/'Custom', when
+/// lr_scheduler_metric is not one of the three official validation
+/// metrics, or when scale_adversarial_loss is neither "auto" nor a valid
+/// non-negative numeric string.
+pub fn scvi_semi_supervised_adversarial_plan_config_new(
+  key_adversarial~ : String = "batch",
+  optimizer~ : String = "Adam",
+  classification_ratio~ : Int32 = 50,
+  lr~ : Double = 0.001,
+  weight_decay~ : Double = 0.000001,
+  n_steps_kl_warmup~ : Int32 = 0,
+  n_epochs_kl_warmup~ : Int32 = 400,
+  reduce_lr_on_plateau~ : Bool = false,
+  lr_factor~ : Double = 0.6,
+  lr_patience~ : Int32 = 30,
+  lr_threshold~ : Double = 0.0,
+  lr_scheduler_metric~ : String = "elbo_validation",
+  lr_min~ : Double = 0.0,
+  adversarial_classifier~ : Bool = false,
+  scale_adversarial_loss~ : String = "auto",
+) -> ScviSemiSupervisedAdversarialPlanConfig? {
+  if optimizer != "Adam" && optimizer != "AdamW" && optimizer != "Custom" {
+    return None
+  }
+  if lr_scheduler_metric != "elbo_validation" &&
+    lr_scheduler_metric != "reconstruction_loss_validation" &&
+    lr_scheduler_metric != "kl_local_validation" {
+    return None
+  }
+  if scale_adversarial_loss != "auto" {
+    match scvi_ssadv_parse_scale(scale_adversarial_loss) {
+      Some(v) => if v < 0.0 { return None }
+      None => return None
+    }
+  }
+  Some({
+    key_adversarial,
+    optimizer,
+    classification_ratio,
+    lr,
+    weight_decay,
+    n_steps_kl_warmup,
+    n_epochs_kl_warmup,
+    reduce_lr_on_plateau,
+    lr_factor,
+    lr_patience,
+    lr_threshold,
+    lr_scheduler_metric,
+    lr_min,
+    adversarial_classifier,
+    scale_adversarial_loss,
+  })
+}
+
+///|
+/// `to_kwargs()` — the official method converting the config into plan
+/// keyword arguments.  MoonBit teaching-level mapping: a string-valued map
+/// (values stringified), with the None-sentinel keys (KL warm-up values 0)
+/// dropped.  The official optimizer_creator (Callable) and loss_kwargs
+/// expansion are not modeled.
+pub fn ScviSemiSupervisedAdversarialPlanConfig::to_kwargs(
+  self : ScviSemiSupervisedAdversarialPlanConfig,
+) -> Map[String, String] {
+  let kwargs : Map[String, String] = Map([])
+  kwargs["key_adversarial"] = self.key_adversarial
+  kwargs["optimizer"] = self.optimizer
+  kwargs["classification_ratio"] = self.classification_ratio.to_string()
+  kwargs["lr"] = self.lr.to_string()
+  kwargs["weight_decay"] = self.weight_decay.to_string()
+  if self.n_steps_kl_warmup > 0 {
+    kwargs["n_steps_kl_warmup"] = self.n_steps_kl_warmup.to_string()
+  }
+  if self.n_epochs_kl_warmup > 0 {
+    kwargs["n_epochs_kl_warmup"] = self.n_epochs_kl_warmup.to_string()
+  }
+  kwargs["reduce_lr_on_plateau"] = if self.reduce_lr_on_plateau {
+    "true"
+  } else {
+    "false"
+  }
+  kwargs["lr_factor"] = self.lr_factor.to_string()
+  kwargs["lr_patience"] = self.lr_patience.to_string()
+  kwargs["lr_threshold"] = self.lr_threshold.to_string()
+  kwargs["lr_scheduler_metric"] = self.lr_scheduler_metric
+  kwargs["lr_min"] = self.lr_min.to_string()
+  kwargs["adversarial_classifier"] = if self.adversarial_classifier {
+    "true"
+  } else {
+    "false"
+  }
+  kwargs["scale_adversarial_loss"] = self.scale_adversarial_loss
+  kwargs
+}
+
+// ================================================================
+// PyroTrainingPlanConfig (official scvi.train.PyroTrainingPlanConfig)
+// ================================================================
+
+///|
+/// Pyro training plan configuration — the MoonBit mapping of the official
+/// `scvi.train.PyroTrainingPlanConfig` dataclass (src/scvi/train/
+/// _config.py L278-299), packaging the settings for `PyroTrainingPlan`.
+/// MoonBit has no Pyro framework: the Pyro objects (`loss_fn`/`optim`)
+/// are represented as description tags ("" encodes the official None; a
+/// non-empty string is a repr-like label such as "Trace_ELBO" or
+/// "ClippedAdam"), `optim_kwargs` (official dict) is a key-value pair
+/// list, and `blocked` (official list) is a string list; an empty list or
+/// empty string encodes the official None.
+pub struct ScviPyroPlanConfig {
+  /// Pyro inference loss description: "" (official None) or a repr label
+  /// such as "Trace_ELBO".
+  loss_fn : String
+  /// Pyro optimizer description: "" (official None) or a repr label such
+  /// as "ClippedAdam".
+  optim : String
+  /// Optimizer keyword arguments (official optim_kwargs dict | None;
+  /// empty list encodes None).
+  optim_kwargs : Array[(String, String)]
+  /// KL warm-up in steps; 0 encodes the official None.
+  n_steps_kl_warmup : Int32
+  /// KL warm-up in epochs; 0 encodes the official None (official default
+  /// 400).  When both warm-up values are provided the official
+  /// PyroTrainingPlan prioritizes the step-based schedule.
+  n_epochs_kl_warmup : Int32
+  /// ELBO scale factor (official scale_elbo=1.0).
+  scale_elbo : Double
+  /// Blocked module names (official blocked list | None; empty encodes
+  /// None).
+  blocked : Array[String]
+}
+
+///|
+/// Official default configuration (every field at its official default).
+pub fn ScviPyroPlanConfig::default() -> ScviPyroPlanConfig {
+  {
+    loss_fn: "",
+    optim: "",
+    optim_kwargs: [],
+    n_steps_kl_warmup: 0,
+    n_epochs_kl_warmup: 400,
+    scale_elbo: 1.0,
+    blocked: [],
+  }
+}
+
+///|
+/// Full constructor (all fields at caller-supplied values).  The official
+/// fields are Any | None without Literal restrictions, so this constructor
+/// performs no validation — None sentinels are "" for the object tags,
+/// empty list for optim_kwargs/blocked, and 0 for n_steps_kl_warmup.
+pub fn scvi_pyro_plan_config_new(
+  loss_fn~ : String = "",
+  optim~ : String = "",
+  optim_kwargs~ : Array[(String, String)] = [],
+  n_steps_kl_warmup~ : Int32 = 0,
+  n_epochs_kl_warmup~ : Int32 = 400,
+  scale_elbo~ : Double = 1.0,
+  blocked~ : Array[String] = [],
+) -> ScviPyroPlanConfig {
+  {
+    loss_fn,
+    optim,
+    optim_kwargs,
+    n_steps_kl_warmup,
+    n_epochs_kl_warmup,
+    scale_elbo,
+    blocked,
+  }
+}
+
+///|
+/// `to_kwargs()` — the official method converting the config into plan
+/// keyword arguments (dropping None-valued fields so PyroTrainingPlan
+/// defaults apply).  MoonBit teaching-level mapping: a string-valued map
+/// (lists/dicts stringified as comma-joined entries, dict entries as
+/// "k=v"); the None-sentinel keys (empty loss_fn/optim, empty
+/// optim_kwargs, n_steps_kl_warmup 0, empty blocked) are dropped; the
+/// default n_epochs_kl_warmup 400 is always included (official non-None).
+pub fn ScviPyroPlanConfig::to_kwargs(
+  self : ScviPyroPlanConfig,
+) -> Map[String, String] {
+  let kwargs : Map[String, String] = Map([])
+  if self.loss_fn != "" {
+    kwargs["loss_fn"] = self.loss_fn
+  }
+  if self.optim != "" {
+    kwargs["optim"] = self.optim
+  }
+  if self.optim_kwargs.length() > 0 {
+    let mut parts = ""
+    let mut first = true
+    for pair in self.optim_kwargs {
+      if !first {
+        parts = parts + ","
+      }
+      parts = parts + pair.0 + "=" + pair.1
+      first = false
+    }
+    kwargs["optim_kwargs"] = parts
+  }
+  if self.n_steps_kl_warmup > 0 {
+    kwargs["n_steps_kl_warmup"] = self.n_steps_kl_warmup.to_string()
+  }
+  if self.n_epochs_kl_warmup > 0 {
+    kwargs["n_epochs_kl_warmup"] = self.n_epochs_kl_warmup.to_string()
+  }
+  kwargs["scale_elbo"] = self.scale_elbo.to_string()
+  if self.blocked.length() > 0 {
+    let mut parts = ""
+    let mut first = true
+    for b in self.blocked {
+      if !first {
+        parts = parts + ","
+      }
+      parts = parts + b
+      first = false
+    }
+    kwargs["blocked"] = parts
+  }
+  kwargs
+}
+
+// ================================================================
+// LowLevelPyroTrainingPlanConfig
+// (official scvi.train.LowLevelPyroTrainingPlanConfig)
+// ================================================================
+
+///|
+/// Low-level Pyro training plan configuration — the MoonBit mapping of the
+/// official `scvi.train.LowLevelPyroTrainingPlanConfig` dataclass (src/
+/// scvi/train/_config.py L256-275), packaging the settings for
+/// `LowLevelPyroTrainingPlan`.  Identical to `ScviPyroPlanConfig` except
+/// the official LowLevel variant has no `blocked` field.  MoonBit has no
+/// Pyro framework: the Pyro objects (`loss_fn`/`optim`) are represented as
+/// description tags ("" encodes the official None; a non-empty string is a
+/// repr-like label such as "Trace_ELBO" or "ClippedAdam"), and
+/// `optim_kwargs` (official dict) is a key-value pair list; an empty list
+/// or empty string encodes the official None.
+pub struct ScviLowLevelPyroPlanConfig {
+  /// Pyro inference loss description: "" (official None) or a repr label
+  /// such as "Trace_ELBO".
+  loss_fn : String
+  /// Pyro optimizer description: "" (official None) or a repr label such
+  /// as "ClippedAdam".
+  optim : String
+  /// Optimizer keyword arguments (official optim_kwargs dict | None;
+  /// empty list encodes None).
+  optim_kwargs : Array[(String, String)]
+  /// KL warm-up in steps; 0 encodes the official None.
+  n_steps_kl_warmup : Int32
+  /// KL warm-up in epochs; 0 encodes the official None (official default
+  /// 400).
+  n_epochs_kl_warmup : Int32
+  /// ELBO scale factor (official scale_elbo=1.0).
+  scale_elbo : Double
+}
+
+///|
+/// Official default configuration (every field at its official default).
+pub fn ScviLowLevelPyroPlanConfig::default() -> ScviLowLevelPyroPlanConfig {
+  {
+    loss_fn: "",
+    optim: "",
+    optim_kwargs: [],
+    n_steps_kl_warmup: 0,
+    n_epochs_kl_warmup: 400,
+    scale_elbo: 1.0,
+  }
+}
+
+///|
+/// Full constructor (all fields at caller-supplied values).  The official
+/// fields are Any | None without Literal restrictions, so this constructor
+/// performs no validation — None sentinels are "" for the object tags,
+/// empty list for optim_kwargs, and 0 for n_steps_kl_warmup.
+pub fn scvi_low_level_pyro_plan_config_new(
+  loss_fn~ : String = "",
+  optim~ : String = "",
+  optim_kwargs~ : Array[(String, String)] = [],
+  n_steps_kl_warmup~ : Int32 = 0,
+  n_epochs_kl_warmup~ : Int32 = 400,
+  scale_elbo~ : Double = 1.0,
+) -> ScviLowLevelPyroPlanConfig {
+  {
+    loss_fn,
+    optim,
+    optim_kwargs,
+    n_steps_kl_warmup,
+    n_epochs_kl_warmup,
+    scale_elbo,
+  }
+}
+
+///|
+/// `to_kwargs()` — the official method converting the config into plan
+/// keyword arguments (dropping None-valued fields so LowLevelPyroTraining
+/// Plan defaults apply).  MoonBit teaching-level mapping: a string-valued
+/// map (dicts stringified as "k=v" comma-joined entries); the
+/// None-sentinel keys (empty loss_fn/optim, empty optim_kwargs,
+/// n_steps_kl_warmup 0) are dropped; the default n_epochs_kl_warmup 400 is
+/// always included (official non-None).  No blocked key exists (the
+/// official LowLevel variant has no such field — the observable difference
+/// from `ScviPyroPlanConfig`).
+pub fn ScviLowLevelPyroPlanConfig::to_kwargs(
+  self : ScviLowLevelPyroPlanConfig,
+) -> Map[String, String] {
+  let kwargs : Map[String, String] = Map([])
+  if self.loss_fn != "" {
+    kwargs["loss_fn"] = self.loss_fn
+  }
+  if self.optim != "" {
+    kwargs["optim"] = self.optim
+  }
+  if self.optim_kwargs.length() > 0 {
+    let mut parts = ""
+    let mut first = true
+    for pair in self.optim_kwargs {
+      if !first {
+        parts = parts + ","
+      }
+      parts = parts + pair.0 + "=" + pair.1
+      first = false
+    }
+    kwargs["optim_kwargs"] = parts
+  }
+  if self.n_steps_kl_warmup > 0 {
+    kwargs["n_steps_kl_warmup"] = self.n_steps_kl_warmup.to_string()
+  }
+  if self.n_epochs_kl_warmup > 0 {
+    kwargs["n_epochs_kl_warmup"] = self.n_epochs_kl_warmup.to_string()
+  }
+  kwargs["scale_elbo"] = self.scale_elbo.to_string()
+  kwargs
+}

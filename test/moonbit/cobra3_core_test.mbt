@@ -346,3 +346,400 @@ test "cobra3 core to fba keeps gpr sidecar" {
     None => fail("gpr missing")
   }
 }
+
+// ============================================================
+// 第 38 项：knock_out 基因敲除（gene.knock_out() 对照）
+// ============================================================
+
+///|
+fn ko_gene(id : String) -> @src.Cobra3Gene {
+  let ann : Map[String, String] = Map([], capacity=2)
+  { id, name: id, annotation: ann, functional: true, }
+}
+
+///|
+fn ko_reaction(id : String, gpr : @src.Cobra3Gpr?) -> @src.Cobra3Reaction {
+  let met : Map[String, Double] = Map([], capacity=4)
+  let ann : Map[String, String] = Map([], capacity=2)
+  {
+    id,
+    name: id,
+    metabolites: met,
+    lower_bound: -10.0,
+    upper_bound: 10.0,
+    objective: 0.0,
+    subsystem: "",
+    gpr,
+    annotation: ann,
+  }
+}
+
+///|
+fn ko_fixture() -> @src.Cobra3Model {
+  let met : Array[@src.Cobra3Metabolite] = []
+  let genes = [ko_gene("g1"), ko_gene("g2")]
+  let gpr_or = @src.Cobra3Gpr::Or([
+    @src.Cobra3Gpr::Gene("g1"),
+    @src.Cobra3Gpr::Gene("g2"),
+  ])
+  let gpr_and = @src.Cobra3Gpr::And([
+    @src.Cobra3Gpr::Gene("g1"),
+    @src.Cobra3Gpr::Gene("g2"),
+  ])
+  let reactions = [
+    ko_reaction("R_or", Some(gpr_or)),
+    ko_reaction("R_and", Some(gpr_and)),
+    ko_reaction("R_single", Some(@src.Cobra3Gpr::Gene("g1"))),
+    ko_reaction("R_nogpr", None),
+  ]
+  let comp : Map[String, String] = Map([], capacity=2)
+  let ann : Map[String, String] = Map([], capacity=2)
+  let undo : Array[@src.Cobra3Snapshot] = []
+  {
+    id: "ko",
+    name: "ko",
+    metabolites: met,
+    genes,
+    reactions,
+    compartments: comp,
+    annotation: ann,
+    undo_stack: undo,
+  }
+}
+
+///|
+test "cobra3_knock_out_or_semantics" {
+  // Or(Gene g1, Gene g2) knock g1：g2 未敲仍活 → R_or bounds 不变
+  let model = ko_fixture()
+  let (out, affected) = @src.cobra3_model_knock_out_gene(model, "g1")
+  // R_or 在 reactions[0]
+  assert_true(out.reactions[0].lower_bound == -10.0)
+  assert_true(out.reactions[0].upper_bound == 10.0)
+  // affected 不含 R_or
+  let mut has_or = false
+  for a in affected {
+    if a == "R_or" {
+      has_or = true
+    }
+  }
+  assert_true(has_or is false)
+}
+
+///|
+test "cobra3_knock_out_and_semantics" {
+  // And knock g1 → false → bounds (0, 0)
+  let model = ko_fixture()
+  let (out, affected) = @src.cobra3_model_knock_out_gene(model, "g1")
+  assert_true(out.reactions[1].lower_bound == 0.0)
+  assert_true(out.reactions[1].upper_bound == 0.0)
+  let mut has_and = false
+  for a in affected {
+    if a == "R_and" {
+      has_and = true
+    }
+  }
+  assert_true(has_and)
+}
+
+///|
+test "cobra3_knock_out_single_gene" {
+  // Gene(g1) 单基因 knock g1 → false → bounds (0, 0)
+  let model = ko_fixture()
+  let (out, affected) = @src.cobra3_model_knock_out_gene(model, "g1")
+  assert_true(out.reactions[2].lower_bound == 0.0)
+  assert_true(out.reactions[2].upper_bound == 0.0)
+  let mut has_single = false
+  for a in affected {
+    if a == "R_single" {
+      has_single = true
+    }
+  }
+  assert_true(has_single)
+}
+
+///|
+test "cobra3_knock_out_functional_flag" {
+  // genes 中 g1 的 functional 置 false，g2 保持 true
+  let model = ko_fixture()
+  let (out, _) = @src.cobra3_model_knock_out_gene(model, "g1")
+  assert_true(out.genes[0].functional is false)
+  assert_true(out.genes[1].functional is true)
+}
+
+///|
+test "cobra3_knock_out_no_gpr_and_no_match" {
+  // 无 GPR 反应不受影响；knock 不存在基因零反应受影响
+  let model = ko_fixture()
+  let (out, _) = @src.cobra3_model_knock_out_gene(model, "g1")
+  assert_true(out.reactions[3].lower_bound == -10.0)
+  assert_true(out.reactions[3].upper_bound == 10.0)
+  let (out2, affected2) = @src.cobra3_model_knock_out_gene(model, "nope")
+  assert_eq(affected2.length(), 0)
+  assert_true(out2.reactions[1].lower_bound == -10.0)
+  // affected 精确列表（knock g1）：["R_and", "R_single"]
+  let (out3, affected3) = @src.cobra3_model_knock_out_gene(model, "g1")
+  assert_eq(out3.reactions.length(), 4)
+  assert_eq(affected3.length(), 2)
+  assert_eq(affected3[0], "R_and")
+  assert_eq(affected3[1], "R_single")
+}
+
+// ============================================================
+// 第 39 项：build_reaction_from_string（化学计量式字符串解析）
+// ============================================================
+
+///|
+test "cobra3_build_reaction_basic" {
+  // "glucose + o2 -> co2"：底物负、产物正、forward bounds (0, 1000)
+  let model = @src.cobra3_build_reaction_from_string(
+    @src.cobra3_model_new("br"),
+    "glucose + o2 -> co2",
+  )
+  // 反应 id 自动生成（0 反应 → R_auto_1）
+  let idx = @src.cobra3_model_reaction_index(model, "R_auto_1")
+  assert_true(idx >= 0)
+  let r = model.reactions[idx]
+  match r.metabolites.get("glucose") {
+    Some(v) => assert_true(@moonbit.assert_num_close(v, -1.0, 1.0e-12))
+    None => fail("glucose missing")
+  }
+  match r.metabolites.get("o2") {
+    Some(v) => assert_true(@moonbit.assert_num_close(v, -1.0, 1.0e-12))
+    None => fail("o2 missing")
+  }
+  match r.metabolites.get("co2") {
+    Some(v) => assert_true(@moonbit.assert_num_close(v, 1.0, 1.0e-12))
+    None => fail("co2 missing")
+  }
+  assert_true(r.lower_bound == 0.0)
+  assert_true(r.upper_bound == 1000.0)
+  // metabolite 自动注册
+  assert_true(@src.cobra3_model_metabolite_index(model, "glucose") >= 0)
+}
+
+///|
+test "cobra3_build_reaction_directions" {
+  // reversible <=> → (-1000, 1000)
+  let m1 = @src.cobra3_build_reaction_from_string(
+    @src.cobra3_model_new("br1"),
+    "a <=> b",
+    id="R_rev",
+  )
+  let i1 = @src.cobra3_model_reaction_index(m1, "R_rev")
+  assert_true(m1.reactions[i1].lower_bound == -1000.0)
+  assert_true(m1.reactions[i1].upper_bound == 1000.0)
+  // reverse <-- → (-1000, 0)
+  let m2 = @src.cobra3_build_reaction_from_string(
+    @src.cobra3_model_new("br2"),
+    "a <-- b",
+    id="R_bwd",
+  )
+  let i2 = @src.cobra3_model_reaction_index(m2, "R_bwd")
+  assert_true(m2.reactions[i2].lower_bound == -1000.0)
+  assert_true(m2.reactions[i2].upper_bound == 0.0)
+}
+
+///|
+test "cobra3_build_reaction_coeffs" {
+  // 整数系数: 2 atp + 3 adp -> 5 amp → {atp: -2, adp: -3, amp: 5}
+  let model = @src.cobra3_build_reaction_from_string(
+    @src.cobra3_model_new("br3"),
+    "2 atp + 3 adp -> 5 amp",
+  )
+  let idx = @src.cobra3_model_reaction_index(model, "R_auto_1")
+  let r = model.reactions[idx]
+  match r.metabolites.get("atp") {
+    Some(v) => assert_true(@moonbit.assert_num_close(v, -2.0, 1.0e-12))
+    None => fail("atp missing")
+  }
+  match r.metabolites.get("adp") {
+    Some(v) => assert_true(@moonbit.assert_num_close(v, -3.0, 1.0e-12))
+    None => fail("adp missing")
+  }
+  match r.metabolites.get("amp") {
+    Some(v) => assert_true(@moonbit.assert_num_close(v, 5.0, 1.0e-12))
+    None => fail("amp missing")
+  }
+  // 小数系数: 1.5 glucose -> out → {glucose: -1.5, out: 1}
+  let model2 = @src.cobra3_build_reaction_from_string(
+    @src.cobra3_model_new("br4"),
+    "1.5 glucose -> out",
+  )
+  let idx2 = @src.cobra3_model_reaction_index(model2, "R_auto_1")
+  match model2.reactions[idx2].metabolites.get("glucose") {
+    Some(v) => assert_true(@moonbit.assert_num_close(v, -1.5, 1.0e-12))
+    None => fail("glucose missing")
+  }
+}
+
+///|
+test "cobra3_build_reaction_compartment" {
+  // "[c]" 后缀 → met id = name_compartment
+  let model = @src.cobra3_build_reaction_from_string(
+    @src.cobra3_model_new("br5"),
+    "glucose[c] -> co2[c]",
+    id="R_comp",
+  )
+  assert_true(@src.cobra3_model_metabolite_index(model, "glucose_c") >= 0)
+  assert_true(@src.cobra3_model_metabolite_index(model, "co2_c") >= 0)
+  assert_true(@src.cobra3_model_metabolite_index(model, "glucose") < 0)
+  let idx = @src.cobra3_model_reaction_index(model, "R_comp")
+  match model.reactions[idx].metabolites.get("glucose_c") {
+    Some(v) => assert_true(@moonbit.assert_num_close(v, -1.0, 1.0e-12))
+    None => fail("glucose_c missing")
+  }
+}
+
+///|
+test "cobra3_build_reaction_auto_id_and_existing_met" {
+  // 自动 id 递增（R_auto_1 → R_auto_2）+ 已存在 metabolite 不重复注册
+  let m = @src.cobra3_model_new("br6")
+  let m1 = @src.cobra3_build_reaction_from_string(m, "a -> b")
+  let m2 = @src.cobra3_build_reaction_from_string(m1, "b -> c")
+  let i1 = @src.cobra3_model_reaction_index(m2, "R_auto_1")
+  let i2 = @src.cobra3_model_reaction_index(m2, "R_auto_2")
+  assert_true(i1 >= 0)
+  assert_true(i2 >= 0)
+  // a/b/c 三个 metabolite（b 共享不重复）
+  assert_true(@src.cobra3_model_metabolite_index(m2, "a") >= 0)
+  assert_true(@src.cobra3_model_metabolite_index(m2, "b") >= 0)
+  assert_true(@src.cobra3_model_metabolite_index(m2, "c") >= 0)
+  assert_eq(m2.metabolites.length(), 3)
+}
+
+///|
+test "cobra3_build_reaction_custom_bounds" {
+  // forward 显式 bounds 覆盖
+  let model = @src.cobra3_build_reaction_from_string(
+    @src.cobra3_model_new("br7"),
+    "a -> b",
+    id="R_custom",
+    lower_bound=5.0,
+    upper_bound=50.0,
+  )
+  let idx = @src.cobra3_model_reaction_index(model, "R_custom")
+  assert_true(model.reactions[idx].lower_bound == 5.0)
+  assert_true(model.reactions[idx].upper_bound == 50.0)
+}
+
+///|
+test "cobra3_build_reaction_no_arrow" {
+  // 无方向符 → 原 model 不加（教学级容错）
+  let m = @src.cobra3_model_new("br8")
+  let out = @src.cobra3_build_reaction_from_string(m, "a b c")
+  assert_eq(out.reactions.length(), 0)
+  assert_eq(out.metabolites.length(), 0)
+}
+
+// ============================================================
+// 第 40 项：add_boundary（model.add_boundary 对照——三类型边界反应）
+// ============================================================
+
+///|
+test "cobra3_add_boundary_exchange" {
+  // exchange：id "EX_glucose"、bounds (-1000, 1000)、metabolites {glucose: -1.0}
+  let model = @src.cobra3_model_new("bd")
+  let out = @src.cobra3_model_add_boundary(model, "glucose")
+  let idx = @src.cobra3_model_reaction_index(out, "EX_glucose")
+  assert_true(idx >= 0)
+  assert_true(out.reactions[idx].lower_bound == -1000.0)
+  assert_true(out.reactions[idx].upper_bound == 1000.0)
+  match out.reactions[idx].metabolites.get("glucose") {
+    Some(v) => assert_true(@moonbit.assert_num_close(v, -1.0, 1.0e-12))
+    None => fail("glucose missing")
+  }
+  // metabolite 自动注册
+  assert_true(@src.cobra3_model_metabolite_index(out, "glucose") >= 0)
+}
+
+///|
+test "cobra3_add_boundary_sink_demand" {
+  let model = @src.cobra3_model_new("bd")
+  let s1 = @src.cobra3_model_add_boundary(model, "acetate", kind="sink")
+  let i1 = @src.cobra3_model_reaction_index(s1, "SK_acetate")
+  assert_true(i1 >= 0)
+  assert_true(s1.reactions[i1].lower_bound == -1000.0)
+  assert_true(s1.reactions[i1].upper_bound == 1000.0)
+  let d1 = @src.cobra3_model_add_boundary(s1, "co2", kind="demand")
+  let i2 = @src.cobra3_model_reaction_index(d1, "DM_co2")
+  assert_true(i2 >= 0)
+  assert_true(d1.reactions[i2].lower_bound == 0.0)
+  assert_true(d1.reactions[i2].upper_bound == 1000.0)
+}
+
+///|
+test "cobra3_add_boundary_conflict" {
+  // id 已存在 → 原 model 返回（教学级容错，不覆盖既有反应）
+  let model = @src.cobra3_model_new("bd")
+  let s1 = @src.cobra3_model_add_boundary(model, "glucose")
+  let n = s1.reactions.length()
+  let s2 = @src.cobra3_model_add_boundary(s1, "glucose")
+  assert_eq(s2.reactions.length(), n)
+}
+
+///|
+test "cobra3 from_fba_model_with_gpr roundtrip preserves and logic" {
+  let mut m = @src.cobra3_model_new("gpr_rt")
+  m = @src.cobra3_model_add_reaction(
+    m,
+    cobra3_make_rxn("EX_A", [("A", -1.0)], -10.0, 10.0, ""),
+  )
+  m = @src.cobra3_model_add_reaction(
+    m,
+    cobra3_make_rxn("R1", [("A", -1.0), ("B", 1.0)], 0.0, 10.0, "g1"),
+  )
+  m = @src.cobra3_model_add_reaction(
+    m,
+    cobra3_make_rxn("R2", [("B", -1.0), ("C", 1.0)], 0.0, 10.0, "g1 and g2"),
+  )
+  m = @src.cobra3_model_add_reaction(
+    m,
+    cobra3_make_rxn("BIO", [("C", -1.0)], 0.0, 1000.0, ""),
+  )
+  let (fba, gprs) = @src.cobra3_to_fba_model_with_gpr(m)
+  // sidecar 重建：R2 的 AND 结构无损（字符串还原一致 + 语义正确）
+  let back = @src.cobra3_from_fba_model_with_gpr(fba, gprs)
+  let all_on : Map[String, Bool] = Map([], capacity=4)
+  all_on["g1"] = true
+  all_on["g2"] = true
+  let g2_off : Map[String, Bool] = Map([], capacity=4)
+  g2_off["g1"] = true
+  g2_off["g2"] = false
+  let mut r2_found = false
+  for r in back.reactions {
+    if r.id == "R2" {
+      r2_found = true
+      match r.gpr {
+        Some(g) => {
+          assert_eq(@src.cobra3_gpr_to_string(g), gprs["R2"])
+          // AND 语义：单敲 g2 即关闭 R2（无 sidecar 的 OR 退化版会误判仍活跃）
+          assert_true(@src.cobra3_gpr_eval(g, all_on))
+          assert_true(!@src.cobra3_gpr_eval(g, g2_off))
+        }
+        None => assert_true(false)
+      }
+    }
+  }
+  assert_true(r2_found)
+  // sidecar 缺失的反应回退单层 OR（与 from_fba_model 一致）
+  let partial : Map[String, String] = Map([], capacity=1)
+  partial["R1"] = "g1"
+  let back2 = @src.cobra3_from_fba_model_with_gpr(fba, partial)
+  let one_on : Map[String, Bool] = Map([], capacity=4)
+  one_on["g1"] = true
+  one_on["g2"] = false
+  let mut r2_or = false
+  for r in back2.reactions {
+    if r.id == "R2" {
+      match r.gpr {
+        Some(g) => {
+          // 无 sidecar → OR(g1, g2)：g2 关而 g1 开时仍活跃
+          assert_true(@src.cobra3_gpr_eval(g, one_on))
+          r2_or = true
+        }
+        None => assert_true(false)
+      }
+    }
+  }
+  assert_true(r2_or)
+}

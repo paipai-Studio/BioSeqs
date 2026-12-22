@@ -1,17 +1,27 @@
 ///|
-/// Outlier-robust superimposition — iteratively removes conformational
-/// outliers (flexible regions) to find the optimal structural alignment
-/// of the rigid core.
+/// Outlier-robust superimposition — official-semantics port of Biotite's
+/// `superimpose_without_outliers` (superimpose.py): the mobile structure is
+/// iteratively superimposed onto the fixed structure, conformational
+/// outliers are removed based on the interpercentile range (IPR) of the
+/// squared anchor distances —
 ///
-/// Biotite provides `superimpose_without_outliers()` and
-/// `superimpose_homologs()` for this purpose. This module implements
-/// an iterative approach:
-/// 1. Superimpose all atoms
-/// 2. Compute per-atom deviations
-/// 3. Remove atoms with deviation > threshold
-/// 4. Repeat until convergence
+///   d² > P_upper(d²) + (P_upper(d²) − P_lower(d²)) · T
 ///
-/// Reference: Biotite `superimpose_without_outliers` documentation.
+/// with defaults quantiles (0.25, 0.75) and T = 1.5 (the usual box-plot
+/// outlier fence) — and the anchors are superimposed again until no
+/// outlier remains, fewer than `min_anchors` anchors would be left, or
+/// `max_iterations` rounds have elapsed (1 = no removal).
+///
+/// Teaching deviations (documented at each site):
+/// - Official returns (RigidTransformation, anchor_indices); the teaching
+///   container keeps the transformed anchor coordinates, the RMSD over the
+///   anchors and the anchor indices.
+/// - Official raises ValueError for max_iterations < 1; the teaching port
+///   clamps the value to 1.
+/// - The official `superimpose_homologs` selects CA/P backbone anchors via
+///   pairwise sequence alignment (positive-score residue pairs only) with
+///   an all-backbone fallback; the teaching version assumes already
+///   residue-corresponding (equal-length) inputs and delegates directly.
 
 ///|
 /// Result of outlier-robust superimposition.
@@ -24,7 +34,7 @@ pub struct RobustSuperimpositionResult {
 }
 
 ///|
-/// Get the transformed coordinates.
+/// Get the transformed coordinates (the superimposed anchor subset).
 pub fn RobustSuperimpositionResult::get_transformed(
   self : RobustSuperimpositionResult,
 ) -> Array[AtomCoordinate] {
@@ -40,7 +50,8 @@ pub fn RobustSuperimpositionResult::get_rmsd(
 }
 
 ///|
-/// Get indices of atoms kept in the final alignment.
+/// Get indices of atoms kept in the final alignment (official
+/// anchor_indices).
 pub fn RobustSuperimpositionResult::get_kept_indices(
   self : RobustSuperimpositionResult,
 ) -> Array[Int32] {
@@ -78,150 +89,158 @@ fn per_atom_deviations(
 }
 
 ///|
-/// Compute mean of an array.
-fn mean(arr : Array[Double]) -> Double {
-  if arr.length() == 0 {
+/// Linear-interpolation quantile of sorted values (official
+/// np.quantile default method="linear": position (n−1)·q interpolated
+/// between neighboring order statistics).
+fn robust_linear_quantile(sorted : Array[Double], q : Double) -> Double {
+  let n = sorted.length()
+  if n == 0 {
     return 0.0
   }
-  let mut sum = 0.0
-  for v in arr {
-    sum = sum + v
+  if n == 1 {
+    return sorted[0]
   }
-  sum / arr.length().to_double()
+  let pos = (n - 1).to_double() * q
+  let lo = pos.to_int()
+  let hi = if lo + 1 < n { lo + 1 } else { lo }
+  let frac = pos - lo.to_double()
+  sorted[lo] + frac * (sorted[hi] - sorted[lo])
 }
 
 ///|
-/// Compute standard deviation of an array.
-fn stddev(arr : Array[Double]) -> Double {
-  if arr.length() <= 1 {
-    return 0.0
-  }
-  let m = mean(arr)
-  let mut sum_sq = 0.0
-  for v in arr {
-    let diff = v - m
-    sum_sq = sum_sq + diff * diff
-  }
-  (sum_sq / (arr.length() - 1).to_double()).sqrt()
-}
-
-///|
-/// Superimpose without outliers — iteratively removes atoms whose
-/// deviation exceeds `threshold_sigma` standard deviations from the
-/// mean, re-superimposing after each removal.
-///
-/// Parameters:
-/// - `threshold_sigma`: outlier cutoff in units of sigma (default 2.5)
-/// - `max_iterations`: maximum iterative removal rounds (default 10)
-/// - `min_atoms`: minimum atoms to keep (default 3)
+/// Superimpose without outliers — official-semantics port of Biotite's
+/// `superimpose_without_outliers`: iteratively superimpose the anchor
+/// subset, remove anchors whose squared distance exceeds
+/// P_upper + outlier_threshold · (P_upper − P_lower), repeat. The returned
+/// transform and anchor set always come from the same iteration round
+/// (official invariant).
 pub fn superimpose_without_outliers(
   atoms1 : Array[AtomCoordinate],
   atoms2 : Array[AtomCoordinate],
-  threshold_sigma~ : Double = 2.5,
+  min_anchors~ : Int32 = 3,
   max_iterations~ : Int32 = 10,
-  min_atoms~ : Int32 = 3,
+  lower_quantile~ : Double = 0.25,
+  upper_quantile~ : Double = 0.75,
+  outlier_threshold~ : Double = 1.5,
 ) -> RobustSuperimpositionResult {
   let n = atoms1.length()
-  if n < min_atoms {
-    let (transformed, rmsd) = superimpose(atoms1, atoms2)
-    return RobustSuperimpositionResult::{
-      transformed,
-      rmsd,
-      kept_indices: {
-        let a : Array[Int32] = []
-        for i in 0..<n {
-          a.push(i)
-        }
-        a
-      },
-      removed_indices: [],
-      n_iterations: 0,
-    }
+  // official sorted(quantiles) — ensure the lower bound is the smaller one
+  let lo_q = if lower_quantile < upper_quantile {
+    lower_quantile
+  } else {
+    upper_quantile
   }
-  // Start with all atoms
-  let mut kept : Array[Int32] = []
-  for i in 0..<n {
-    kept.push(i)
+  let hi_q = if lower_quantile < upper_quantile {
+    upper_quantile
+  } else {
+    lower_quantile
   }
-  let removed : Array[Int32] = []
-  let mut iteration = 0
-
-  while iteration < max_iterations && kept.length() > min_atoms {
-    // Extract subsets
+  // official ValueError for max_iterations < 1 → teaching clamp to 1
+  let rounds = if max_iterations < 1 { 1 } else { max_iterations }
+  let mut updated : Array[Bool] = Array::make(n, true)
+  let mut inlier : Array[Bool] = Array::make(n, true)
+  let mut transformed_final : Array[AtomCoordinate] = []
+  let mut rmsd_final = 0.0
+  let mut iterations = 0
+  for _ in 0..<rounds {
+    // the anchors superimposed this round are the previous inliers
+    inlier = updated
     let subset1 : Array[AtomCoordinate] = []
     let subset2 : Array[AtomCoordinate] = []
-    for idx in kept {
-      subset1.push(atoms1[idx])
-      subset2.push(atoms2[idx])
-    }
-    // Superimpose
-    let (transformed, _) = superimpose(subset1, subset2)
-
-    // Compute per-atom deviations
-    let deviations = per_atom_deviations(transformed, subset2)
-    let m = mean(deviations)
-    let sd = stddev(deviations)
-    if sd < 0.0000000001 {
-      // All deviations are the same — converged
-      break
-    }
-    // Identify outliers
-    let threshold = m + threshold_sigma * sd
-    let new_kept : Array[Int32] = []
-    for i in 0..<kept.length() {
-      if deviations[i] <= threshold {
-        new_kept.push(kept[i])
-      } else {
-        removed.push(kept[i])
+    for i in 0..<n {
+      if inlier[i] {
+        subset1.push(atoms1[i])
+        subset2.push(atoms2[i])
       }
     }
-    if new_kept.length() == kept.length() {
-      // No outliers found — converged
+    // official: superimpose(fixed, mobile) applied to mobile — the teaching
+    // superimpose(mobile, fixed) moves the first argument onto the second
+    let (transformed, rmsd) = superimpose(subset1, subset2)
+    transformed_final = transformed
+    rmsd_final = rmsd
+    iterations = iterations + 1
+    // squared distances of the superimposed anchors (official
+    // distance(...)² per anchor)
+    let sq_dist = per_atom_deviations(transformed, subset2)
+    let sorted = sq_dist.copy()
+    sorted.sort()
+    let upper_quantile_value = robust_linear_quantile(sorted, hi_q)
+    let lower_quantile_value = robust_linear_quantile(sorted, lo_q)
+    let ipr = upper_quantile_value - lower_quantile_value
+    let threshold = upper_quantile_value + outlier_threshold * ipr
+    // update the mask only for the atoms covered by this round's distances
+    let new_updated = updated.copy()
+    let mut pos = 0
+    for i in 0..<n {
+      if inlier[i] {
+        new_updated[i] = sq_dist[pos] <= threshold
+        pos = pos + 1
+      }
+    }
+    updated = new_updated
+    // no outliers anymore → early termination
+    let mut all_inlier = true
+    for v in updated {
+      if !v {
+        all_inlier = false
+        break
+      }
+    }
+    if all_inlier {
       break
     }
-    if new_kept.length() < min_atoms {
-      // Would remove too many atoms — stop
+    // fewer than min_anchors anchors would be left → early termination
+    let mut remaining = 0
+    for v in updated {
+      if v {
+        remaining = remaining + 1
+      }
+    }
+    if remaining < min_anchors {
       break
     }
-    kept = new_kept
-    iteration = iteration + 1
   }
-  // Final superimposition with kept atoms
-  let subset1 : Array[AtomCoordinate] = []
-  let subset2 : Array[AtomCoordinate] = []
-  for idx in kept {
-    subset1.push(atoms1[idx])
-    subset2.push(atoms2[idx])
+  let kept : Array[Int32] = []
+  let removed : Array[Int32] = []
+  for i in 0..<n {
+    if inlier[i] {
+      kept.push(i)
+    } else {
+      removed.push(i)
+    }
   }
-  let (final_transformed, final_rmsd) = superimpose(subset1, subset2)
   RobustSuperimpositionResult::{
-    transformed: final_transformed,
-    rmsd: final_rmsd,
+    transformed: transformed_final,
+    rmsd: rmsd_final,
     kept_indices: kept,
     removed_indices: removed,
-    n_iterations: iteration,
+    n_iterations: iterations,
   }
 }
 
 ///|
-/// Superimpose homologs — handles sequences of different lengths by
-/// first finding the correspondence (matching residues by index), then
-/// applying outlier-robust superimposition.
-///
-/// This is a simplified version that assumes atoms1 and atoms2 are
-/// already corresponding (same length). For sequences of different
-/// lengths, the caller should first align and extract matching positions.
+/// Superimpose homologs — official `superimpose_homologs` first matches
+/// CA/P backbone anchors by pairwise sequence alignment (only positive
+/// substitution-score pairs become anchors, with an all-backbone fallback)
+/// and then runs the IPR-based iterative outlier removal. The teaching
+/// version assumes the inputs are already residue-corresponding (equal
+/// length) and delegates to `superimpose_without_outliers`.
 pub fn superimpose_homologs(
   atoms1 : Array[AtomCoordinate],
   atoms2 : Array[AtomCoordinate],
-  threshold_sigma~ : Double = 3.0,
+  min_anchors~ : Int32 = 3,
   max_iterations~ : Int32 = 10,
+  lower_quantile~ : Double = 0.25,
+  upper_quantile~ : Double = 0.75,
+  outlier_threshold~ : Double = 1.5,
 ) -> RobustSuperimpositionResult {
-  // For same-length sequences, delegate to outlier-robust
   superimpose_without_outliers(
     atoms1,
     atoms2,
-    threshold_sigma~,
+    min_anchors~,
     max_iterations~,
+    lower_quantile~,
+    upper_quantile~,
+    outlier_threshold~,
   )
 }
