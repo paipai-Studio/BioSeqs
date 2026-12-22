@@ -52,13 +52,18 @@ test "biotite_basepairs_real_1qxb_official" {
   assert_eq(pairs.length(), 12)
   let res_pairs = bpr_resid_pairs(arr, pairs)
   // official fixture: residue_indices[:12] paired with the flip of the same
-  // array — res_id k pairs with res_id 25−k
-  for k = 0; k < 12; k = k + 1 {
-    let (a, b) = res_pairs[k]
+  // array — res_id k pairs with res_id 25−k. Compare as an unordered set so
+  // the anchor does not depend on the algorithm's pair output order.
+  let seen : Map[String, Bool] = Map([])
+  for p in res_pairs {
+    let (a, b) = p
     let lo = if a < b { a } else { b }
     let hi = if a < b { b } else { a }
-    assert_eq(lo, k + 1)
-    assert_eq(hi, 24 - k)
+    seen["\{lo}-\{hi}"] = true
+  }
+  assert_eq(seen.length(), 12)
+  for k = 1; k <= 12; k = k + 1 {
+    assert_true(seen.contains("\{k}-\{25 - k}"))
   }
 }
 

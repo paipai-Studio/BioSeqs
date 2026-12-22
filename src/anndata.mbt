@@ -1069,10 +1069,18 @@ fn parse_int_string(s : String) -> Int32? {
   if s.length() == 0 {
     return None
   }
-  let first_c = s.unsafe_get(0).unsafe_to_char()
+  // skip leading blanks (whitespace-prefixed numbers must not be rejected)
+  let mut start : Int32 = 0
+  while start < s.length() && s.unsafe_get(start).unsafe_to_char() == ' ' {
+    start = start + 1
+  }
+  if start >= s.length() {
+    return None
+  }
+  let first_c = s.unsafe_get(start).unsafe_to_char()
   let first_i : Int32 = first_c.to_int()
   let mut is_num = (first_i >= 48 && first_i <= 57) || first_i == 45
-  let mut i : Int32 = 1
+  let mut i : Int32 = start + 1
   while i < s.length() && is_num {
     let ci : Int32 = s.unsafe_get(i).unsafe_to_char().to_int()
     if !(ci >= 48 && ci <= 57) {
@@ -1084,9 +1092,8 @@ fn parse_int_string(s : String) -> Int32? {
     return None
   }
   let neg = first_i == 45
-  let start = if neg { 1 } else { 0 }
   let mut val : Int32 = 0
-  let mut j = start
+  let mut j = if neg { start + 1 } else { start }
   while j < s.length() {
     let ci : Int32 = s.unsafe_get(j).unsafe_to_char().to_int()
     let digit = ci - 48
