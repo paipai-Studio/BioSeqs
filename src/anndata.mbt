@@ -1094,6 +1094,11 @@ fn parse_int_string(s : String) -> Int32? {
   let neg = first_i == 45
   let mut val : Int32 = 0
   let mut j = if neg { start + 1 } else { start }
+  // a lone sign with no digits is not a number — keep the pre-hardening
+  // None contract so "  -" does not collapse to Some(0)
+  if neg && j >= s.length() {
+    return None
+  }
   while j < s.length() {
     let ci : Int32 = s.unsafe_get(j).unsafe_to_char().to_int()
     let digit = ci - 48

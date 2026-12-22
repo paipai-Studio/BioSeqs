@@ -378,3 +378,65 @@ test "biotite_superimpose_ipr_max_iterations_one" {
     @moonbit.assert_num_close(result.get_rmsd(), 19.97381089170959, 1.0e-9),
   )
 }
+
+///|
+/// Lowercase residue-name edge anchor (regression for the
+/// bp_get_edge_matrix to_uppercase bug): a Watson-Crick G–C pair built
+/// with lowercase residue names ("g"/"c") must still classify as
+/// (WATSON_CRICK, WATSON_CRICK) = (1,1). Before the fix the non-uppercased
+/// res_name made bp_watson_crick_edge("g") return [] → (0,0) INVALID.
+test "biotite_basepairs_edge_lowercase_resname" {
+  let guanine : Array[@src.Atom] = []
+  let g_names = [
+    "N9", "C8", "N7", "C5", "C6", "O6", "N1", "C2", "N2", "N3", "C4",
+  ]
+  let g_coords : Array[(Double, Double, Double)] = [
+    (-1.289, 4.551, 0.0),
+    (0.023, 4.962, 0.0),
+    (0.870, 3.969, 0.0),
+    (0.071, 2.833, 0.0),
+    (0.424, 1.460, 0.0),
+    (1.554, 0.955, 0.0),
+    (-0.700, 0.641, 0.0),
+    (-1.999, 1.087, 0.0),
+    (-2.949, 0.139, -0.001),
+    (-2.342, 2.364, 0.001),
+    (-1.265, 3.177, 0.0),
+  ]
+  for i = 0; i < 11; i = i + 1 {
+    let c = g_coords[i]
+    let element = if g_names[i] == "O6" { "O" } else { "N" }
+    guanine.push(bpb_atom(g_names[i], c.0, c.1, c.2, element, "g", 'A', 1))
+  }
+  guanine.push(bpb_atom("H1", -0.700, -0.359, 0.0, "H", "g", 'A', 1))
+  let cytosine : Array[@src.Atom] = []
+  let c_names = ["N1", "C2", "O2", "N3", "C4", "N4", "C5", "C6"]
+  let c_coords : Array[(Double, Double, Double)] = [
+    (-1.285, 4.542, 0.0),
+    (-1.472, 3.158, 0.0),
+    (-2.628, 2.709, 0.0),
+    (-0.391, 2.344, 0.0),
+    (0.837, 2.868, 0.0),
+    (1.875, 2.027, 0.0),
+    (1.056, 4.275, 0.0),
+    (-0.023, 5.068, 0.0),
+  ]
+  let tx = -1.091
+  let ty = 0.085
+  for i = 0; i < 8; i = i + 1 {
+    let c = c_coords[i]
+    let element = if c_names[i] == "O2" { "O" } else { "N" }
+    cytosine.push(
+      bpb_atom(c_names[i], -c.0 + tx, -c.1 + ty, c.2, element, "c", 'B', 2),
+    )
+  }
+  let arr = bpb_array(guanine + cytosine)
+  let mut bl = @src.BondList::new(n_atoms=arr.len())
+  bl = bl.add(6, 11, bond_type=@src.BondType::Single)
+  arr.set_bonds(bl)
+  let pairs = arr.biotite_base_pairs()
+  assert_eq(pairs.length(), 1)
+  let edges = @src.biotite_base_pairs_edge(arr, pairs)
+  assert_eq(edges.length(), 1)
+  assert_eq(edges[0], (1, 1))
+}

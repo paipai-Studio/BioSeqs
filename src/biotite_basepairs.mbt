@@ -1171,7 +1171,7 @@ fn bp_get_edge_matrix(
     let (d, _, a) = t
     for atom_sub_idx in [d, a] {
       let name = to_uppercase(sub.names[atom_sub_idx])
-      let res_name = sub.res_names[atom_sub_idx]
+      let res_name = to_uppercase(sub.res_names[atom_sub_idx])
       if !bp_reference_nucleotide(res_name) {
         continue
       }
